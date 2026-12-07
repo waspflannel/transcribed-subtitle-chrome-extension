@@ -5,8 +5,11 @@ namespace App\Services\Transcription;
 use App\Exceptions\SubtitleProcessingException;
 use App\Models\SubtitleJob;
 use App\Services\Audio\TemporaryAudioFile;
+use App\Services\Subtitles\ProviderAdmission;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\PendingRequest;
+use Illuminate\Http\Client\Response;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Throwable;
 
@@ -44,7 +47,7 @@ class CohereLocalTranscriptionService implements TranscriptionProvider
     {
         $host = strtolower((string) parse_url($this->baseUrl(), PHP_URL_HOST));
 
-        return in_array($host, ['127.0.0.1', 'localhost', '::1'], true);
+        return in_array($host, ['127.0.0.1', 'localhost', '::1', '[::1]'], true);
     }
 
     public function assertAudioCanBePrepared(TemporaryAudioFile $audio): void
@@ -68,40 +71,55 @@ class CohereLocalTranscriptionService implements TranscriptionProvider
     public function healthSummary(): array
     {
         $configuredModel = $this->defaultModel();
-        $base = [
-            'available' => false,
-            'configured' => false,
-            'model' => $configuredModel,
-            'languages' => CohereLanguageSupport::CODES,
-        ];
-
-        try {
-            $response = $this->client(timeoutSeconds: 1)->get($this->baseUrl().'/health');
-            if ($response->failed()) {
-                return $base;
-            }
-            $data = $response->json();
-            if (! is_array($data)) {
-                return $base;
-            }
-            $ok = (bool) ($data['ok'] ?? false);
-            $loaded = (bool) ($data['loaded'] ?? false);
-            $summary = [
-                'available' => $ok,
-                'configured' => $ok && $loaded,
-                'model' => is_string($data['model'] ?? null) && $data['model'] !== '' ? $data['model'] : $configuredModel,
+        $probe = function () use ($configuredModel): array {
+            $base = [
+                'available' => false,
+                'configured' => false,
+                'model' => $configuredModel,
                 'languages' => CohereLanguageSupport::CODES,
             ];
-            if (is_string($data['backend'] ?? null) && $data['backend'] !== '') {
-                $summary['backend'] = $data['backend'];
-            }
-            if (is_string($data['device'] ?? null) && $data['device'] !== '') {
-                $summary['device'] = $data['device'];
-            }
 
-            return $summary;
+            try {
+                $response = $this->client(timeoutSeconds: 1)->get($this->baseUrl().'/health');
+                if ($response->failed()) {
+                    return $base;
+                }
+                $data = $response->json();
+                if (! is_array($data)) {
+                    return $base;
+                }
+                $ok = (bool) ($data['ok'] ?? false);
+                $loaded = (bool) ($data['loaded'] ?? false);
+                $summary = [
+                    'available' => $ok,
+                    'configured' => $ok && $loaded,
+                    'model' => $configuredModel,
+                    'languages' => CohereLanguageSupport::CODES,
+                ];
+                if (is_string($data['backend'] ?? null) && $data['backend'] !== '') {
+                    $summary['backend'] = $data['backend'];
+                }
+                if (is_string($data['device'] ?? null) && $data['device'] !== '') {
+                    $summary['device'] = $data['device'];
+                }
+
+                return $summary;
+            } catch (Throwable) {
+                return $base;
+            }
+        };
+
+        if (app()->runningUnitTests()) {
+            return $probe();
+        }
+
+        try {
+            $cached = Cache::remember('cohere_local_health:'.md5($this->baseUrl()), 5, $probe);
+            $cached['model'] = $configuredModel;
+
+            return $cached;
         } catch (Throwable) {
-            return $base;
+            return $probe();
         }
     }
 
@@ -125,39 +143,26 @@ class CohereLocalTranscriptionService implements TranscriptionProvider
         $timeout = max(5, (int) config('subtitles.cohere.timeout_seconds', 120));
 
         try {
-            if ($this->supportsDirectAudioSlices() && $startSeconds !== null && $endSeconds !== null) {
-                $response = $this->client($timeout)->post($this->baseUrl().'/v1/transcribe', [
-                    'audio_path' => $audio->path,
-                    'language' => $sourceLanguage,
-                    'start_seconds' => $startSeconds,
-                    'end_seconds' => $endSeconds,
-                    'verbatim' => true,
-                ]);
-            } elseif ($this->supportsDirectAudioSlices()) {
-                $response = $this->client($timeout)->post($this->baseUrl().'/v1/transcribe', [
-                    'audio_path' => $audio->path,
-                    'language' => $sourceLanguage,
-                    'verbatim' => true,
-                ]);
-            } else {
-                $stream = fopen($audio->path, 'rb');
-                if ($stream === false) {
-                    throw SubtitleProcessingException::transcriptionFailed('Audio file could not be opened for Cohere upload.', [
-                        'provider' => $this->providerId(),
-                        'adapter' => self::ADAPTER,
-                    ]);
+            $response = app(ProviderAdmission::class)->run('cohere_local', $job, function () use ($audio, $sourceLanguage, $model, $timeout, $startSeconds, $endSeconds): Response {
+                if ($this->supportsDirectAudioSlices()) {
+                    $payload = [
+                        'audio_path' => $audio->path,
+                        'language' => $sourceLanguage,
+                        'verbatim' => true,
+                        'model' => $model,
+                    ];
+                    if ($startSeconds !== null && $endSeconds !== null) {
+                        $payload['start_seconds'] = $startSeconds;
+                        $payload['end_seconds'] = $endSeconds;
+                    }
+                    $directResponse = $this->client($timeout)->post($this->baseUrl().'/v1/transcribe', $payload);
+                    if ($directResponse->status() !== 403) {
+                        return $directResponse;
+                    }
                 }
-                try {
-                    $response = $this->client($timeout)
-                        ->attach('file', $stream, basename($audio->path), ['Content-Type' => $audio->mimeType])
-                        ->post($this->baseUrl().'/v1/transcribe/upload', [
-                            'language' => $sourceLanguage,
-                            'verbatim' => 'true',
-                        ]);
-                } finally {
-                    fclose($stream);
-                }
-            }
+
+                return $this->uploadForTranscription($audio, $sourceLanguage, $model, $timeout);
+            });
         } catch (ConnectionException $exception) {
             throw SubtitleProcessingException::providerUnavailable(
                 'Local Cohere ASR sidecar is unavailable.',
@@ -187,61 +192,32 @@ class CohereLocalTranscriptionService implements TranscriptionProvider
         return $this->payloadNormalizer->normalize($payload, $this->providerId(), self::ADAPTER, $model);
     }
 
-    /**
-     * @param  list<array{chunkIndex: int, startSeconds: float, endSeconds: float}>  $slices
-     * @return array<int, array<string, mixed>>
-     */
-    public function transcribeBatch(TemporaryAudioFile $audio, array $slices, string $sourceLanguage, ?SubtitleJob $job = null): array
-    {
-        if ($slices === []) {
-            return [];
-        }
-
-        $model = $job?->transcription_model ?: $this->defaultModel();
-        $timeout = max(5, (int) config('subtitles.cohere.timeout_seconds', 120));
-
-        try {
-            $response = $this->client($timeout)->post($this->baseUrl().'/v1/transcribe-batch', [
-                'audio_path' => $audio->path,
-                'language' => $sourceLanguage,
-                'verbatim' => true,
-                'slices' => array_map(fn (array $slice): array => [
-                    'chunk_index' => $slice['chunkIndex'],
-                    'start_seconds' => $slice['startSeconds'],
-                    'end_seconds' => $slice['endSeconds'],
-                ], $slices),
-            ]);
-        } catch (ConnectionException $exception) {
-            throw SubtitleProcessingException::providerUnavailable(
-                'Local Cohere ASR sidecar is unavailable.',
-                ['provider' => $this->providerId(), 'adapter' => self::ADAPTER, 'model' => $model],
-                $exception,
-            );
-        }
-
-        if ($response->failed()) {
-            throw SubtitleProcessingException::transcriptionFailed('Local Cohere ASR batch request failed.', [
+    private function uploadForTranscription(
+        TemporaryAudioFile $audio,
+        string $sourceLanguage,
+        string $model,
+        int $timeout,
+    ): Response {
+        $stream = fopen($audio->path, 'rb');
+        if ($stream === false) {
+            throw SubtitleProcessingException::transcriptionFailed('Audio file could not be opened for Cohere upload.', [
                 'provider' => $this->providerId(),
                 'adapter' => self::ADAPTER,
                 'model' => $model,
-                'status' => $response->status(),
             ]);
         }
 
-        $results = [];
-        foreach ((array) $response->json('results', []) as $row) {
-            if (! is_array($row) || ! is_int($row['chunk_index'] ?? null) || ! is_array($row['payload'] ?? null)) {
-                continue;
-            }
-            $results[$row['chunk_index']] = $this->payloadNormalizer->normalize(
-                $row['payload'],
-                $this->providerId(),
-                self::ADAPTER,
-                $model,
-            );
+        try {
+            return $this->client($timeout)
+                ->attach('file', $stream, basename($audio->path), ['Content-Type' => $audio->mimeType])
+                ->post($this->baseUrl().'/v1/transcribe/upload', [
+                    'language' => $sourceLanguage,
+                    'verbatim' => 'true',
+                    'model' => $model,
+                ]);
+        } finally {
+            fclose($stream);
         }
-
-        return $results;
     }
 
     private function baseUrl(): string

@@ -3,6 +3,7 @@
 namespace App\Services\Subtitles;
 
 use App\Ai\SubtitleModel;
+use App\Exceptions\SubtitleProcessingException;
 use App\Jobs\RefineSubtitleTrackJob;
 use App\Models\SubtitleJob;
 use App\Models\SubtitleTrack;
@@ -42,15 +43,25 @@ class SubtitleRefinementPipeline
 
         $indexed = [];
         $positionByCueIndex = [];
+        $preparedByIndex = $this->tokenizer->prepareBatch(
+            cues: $batch,
+            sourceLanguage: $language,
+            includeRomanization: $job->include_romanization && SubtitleText::hasNonLatinCues($batch),
+        );
 
         foreach (array_values($batch) as $pos => $sourceCue) {
             $cue = $sourceCue;
             $cueIndex = (int) $cue['index'];
             $sourceText = (string) $cue['sourceText'];
-            $cue['tokens'] = $this->tokenizer->tokenize($sourceText, $language);
+            $prepared = $preparedByIndex[$cueIndex] ?? null;
+            $cue['tokens'] = is_array($prepared['tokens'] ?? null)
+                ? $prepared['tokens']
+                : $this->tokenizer->tokenize($sourceText, $language);
 
             if ($job->include_romanization && SubtitleText::hasNonLatinCues([$cue])) {
-                $romanization = $this->romanizer->romanize($sourceText, $language);
+                $romanization = is_string($prepared['romanization'] ?? null) && $prepared['romanization'] !== ''
+                    ? $prepared['romanization']
+                    : $this->romanizer->romanize($sourceText, $language);
                 if ($romanization !== null) {
                     $cue['romanization'] = $romanization;
                 } else {
@@ -66,27 +77,44 @@ class SubtitleRefinementPipeline
         }
 
         if ($includeTranslation) {
-            $translations = $this->streamingTranslator->translateBatch(
-                job: $job,
-                cues: $batch,
-                onCueTranslated: function (int $cueIndex, string $translatedText) use (&$indexed, $positionByCueIndex, $onCueUpdated): void {
+            try {
+                $translations = $this->streamingTranslator->translateBatch(
+                    job: $job,
+                    cues: $batch,
+                    onCueTranslated: function (int $cueIndex, string $translatedText) use (&$indexed, $positionByCueIndex, $onCueUpdated): void {
+                        $pos = $positionByCueIndex[$cueIndex] ?? null;
+                        if ($pos === null) {
+                            return;
+                        }
+
+                        $indexed[$pos]['translatedText'] = $translatedText;
+                        if ($onCueUpdated !== null) {
+                            $onCueUpdated($indexed[$pos]);
+                        }
+                    },
+                );
+
+                foreach ($translations as $cueIndex => $translatedText) {
                     $pos = $positionByCueIndex[$cueIndex] ?? null;
-                    if ($pos === null) {
-                        return;
+                    if ($pos !== null) {
+                        $indexed[$pos]['translatedText'] = $translatedText;
                     }
-
-                    $indexed[$pos]['translatedText'] = $translatedText;
-                    if ($onCueUpdated !== null) {
-                        $onCueUpdated($indexed[$pos]);
-                    }
-                },
-            );
-
-            foreach ($translations as $cueIndex => $translatedText) {
-                $pos = $positionByCueIndex[$cueIndex] ?? null;
-                if ($pos !== null) {
-                    $indexed[$pos]['translatedText'] = $translatedText;
                 }
+            } catch (SubtitleProcessingException $exception) {
+                if (($exception->context['reason'] ?? null) !== 'incomplete_compact_translation') {
+                    throw $exception;
+                }
+
+                return $this->translationAnalysis->analyzeCueBatch(
+                    batch: $batch,
+                    allCues: $batch,
+                    sourceLanguage: $job->source_language,
+                    targetLanguage: $job->target_language,
+                    includeTranslation: true,
+                    includeRomanization: $job->include_romanization && SubtitleText::hasNonLatinCues($batch),
+                    selection: SubtitleModel::forJob($job),
+                    job: $job,
+                );
             }
         }
 
@@ -106,7 +134,12 @@ class SubtitleRefinementPipeline
             return false;
         }
 
-        $needsAiRefinement = $job->include_translation
+        $selection = SubtitleModel::forJob($job);
+        if (in_array($selection->provider, ['codex', 'claude'], true)) {
+            return false;
+        }
+
+        $needsAiRefinement = ($job->include_translation && $job->source_language !== $job->target_language)
             || ($job->include_romanization && SubtitleText::hasNonLatinCues($track->cues));
         if (! $needsAiRefinement) {
             return false;
@@ -157,7 +190,7 @@ class SubtitleRefinementPipeline
                 return;
             }
 
-            $batchSize = max(1, (int) config('subtitles.enrichment.cue_batch_max_cues', 20));
+            $batchSize = max(1, (int) config('subtitles.two_speed.refinement_batch_max_cues', 25));
             $includeTranslation = $job->include_translation && $job->source_language !== $job->target_language;
             $selection = SubtitleModel::forJob($job);
             $refinedCues = [];
@@ -211,8 +244,10 @@ class SubtitleRefinementPipeline
                     return null;
                 }
 
+                $mergedCues = $this->preserveWordCards($lockedTrack->cues, $refinedCues);
+
                 $lockedTrack->update([
-                    'cues' => $refinedCues,
+                    'cues' => $mergedCues,
                     'quality_tier' => 'refined',
                     'refinement_status' => 'completed',
                 ]);
@@ -230,25 +265,47 @@ class SubtitleRefinementPipeline
                 app(SubtitleJobEventBus::class)->publish($swapped->public_id);
             }
         } catch (Throwable $exception) {
+            if ($exception instanceof SubtitleProcessingException
+                && ($exception->isTransient() || ($exception->context['reason'] ?? null) === 'provider_admission')) {
+                throw $exception;
+            }
+
             Log::warning('backend.subtitle_refinement_failed', [
                 'job_id' => $job->public_id,
                 'refinement_run_id' => $refinementRunId,
                 'exception' => $exception::class,
             ]);
 
-            DB::transaction(function () use ($subtitleJobId, $refinementRunId): void {
-                $lockedJob = SubtitleJob::query()->whereKey($subtitleJobId)->lockForUpdate()->first();
-                if ($lockedJob?->refinement_run_id !== $refinementRunId) {
-                    return;
-                }
-
-                $lockedJob->update([
-                    'refinement_status' => 'failed',
-                    'refinement_run_id' => null,
-                ]);
-                $lockedJob->track()?->update(['refinement_status' => 'failed']);
-            }, attempts: 5);
+            $this->markFailed($subtitleJobId, $refinementRunId);
         }
+    }
+
+    public function markFailed(int $subtitleJobId, string $refinementRunId): bool
+    {
+        $publicJobId = DB::transaction(function () use ($subtitleJobId, $refinementRunId): ?string {
+            $lockedJob = SubtitleJob::query()->whereKey($subtitleJobId)->lockForUpdate()->first();
+            if (! $lockedJob instanceof SubtitleJob || $lockedJob->refinement_run_id !== $refinementRunId) {
+                return null;
+            }
+
+            $lockedJob->update([
+                'refinement_status' => 'failed',
+                'refinement_run_id' => null,
+            ]);
+            if ($lockedJob->track instanceof SubtitleTrack) {
+                $lockedJob->track->update(['refinement_status' => 'failed']);
+            }
+
+            return $lockedJob->public_id;
+        }, attempts: 5);
+
+        if ($publicJobId !== null) {
+            app(SubtitleJobEventBus::class)->publish($publicJobId);
+
+            return true;
+        }
+
+        return false;
     }
 
     public function cancelActiveRefinement(SubtitleJob $job, ?SubtitleTrack $track = null): void
@@ -266,6 +323,56 @@ class SubtitleRefinementPipeline
         if ($track instanceof SubtitleTrack) {
             $track->forceFill(['refinement_status' => 'cancelled'])->save();
         }
+
+        app(SubtitleJobEventBus::class)->publish($job->public_id);
+    }
+
+    /**
+     * Carry over Word Cards created on Speed 1 tokens when Speed 2 produces matching tokens.
+     *
+     * @param  array<int, array<string, mixed>>  $existingCues
+     * @param  array<int, array<string, mixed>>  $refinedCues
+     * @return array<int, array<string, mixed>>
+     */
+    private function preserveWordCards(array $existingCues, array $refinedCues): array
+    {
+        $cardsByCueId = [];
+        foreach ($existingCues as $cue) {
+            $cueId = $cue['cueId'] ?? null;
+            if (! is_string($cueId) || ! is_array($cue['tokens'] ?? null)) {
+                continue;
+            }
+            foreach ($cue['tokens'] as $token) {
+                if (is_array($token) && isset($token['wordCard']) && is_string($token['text'] ?? null)) {
+                    $key = ($token['normalizedText'] ?? '') !== '' ? (string) $token['normalizedText'] : (string) $token['text'];
+                    $cardsByCueId[$cueId][$key] = $token['wordCard'];
+                }
+            }
+        }
+
+        if ($cardsByCueId === []) {
+            return $refinedCues;
+        }
+
+        foreach ($refinedCues as &$cue) {
+            $cueId = $cue['cueId'] ?? null;
+            if (! is_string($cueId) || ! isset($cardsByCueId[$cueId]) || ! is_array($cue['tokens'] ?? null)) {
+                continue;
+            }
+            foreach ($cue['tokens'] as &$token) {
+                if (! is_array($token) || ! is_string($token['text'] ?? null)) {
+                    continue;
+                }
+                $key = ($token['normalizedText'] ?? '') !== '' ? (string) $token['normalizedText'] : (string) $token['text'];
+                if (isset($cardsByCueId[$cueId][$key])) {
+                    $token['wordCard'] = $cardsByCueId[$cueId][$key];
+                }
+            }
+            unset($token);
+        }
+        unset($cue);
+
+        return $refinedCues;
     }
 
     private function isStillActive(int $subtitleJobId, string $refinementRunId, string $expectedTrackId): bool

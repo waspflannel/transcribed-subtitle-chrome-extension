@@ -226,6 +226,7 @@ it('shows an empty message when no transcription providers are configured and al
   document.querySelector<HTMLButtonElement>('[data-provider-remove="whisper_compatible"]')!.click();
   await vi.waitFor(() => expect(submissions).toHaveLength(3));
   expect(submissions[2]).toEqual({
+    transcriptionProvider: 'elevenlabs',
     providers: {
       whisper_compatible: { apiKey: null, baseUrl: null, model: null, label: null },
     },

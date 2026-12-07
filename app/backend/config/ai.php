@@ -54,7 +54,7 @@ return [
             'driver' => 'groq',
             'key' => env('GROQ_API_KEY'),
             'url' => env('GROQ_URL'),
-            'models' => ['text' => ['default' => 'llama-3.3-70b-versatile']],
+            'models' => ['text' => ['default' => 'openai/gpt-oss-120b']],
         ],
 
         'mistral' => [

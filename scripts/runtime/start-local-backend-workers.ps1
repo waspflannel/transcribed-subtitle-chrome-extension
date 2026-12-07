@@ -120,6 +120,8 @@ function Get-ExistingRuntimeProcesses {
         } elseif ($process.ExecutablePath -eq $script:PhpBinary -and
             "$($process.CommandLine)".Replace('\', '/') -match $pattern) {
             $kind = if ($Matches[1] -eq 'serve') { 'backend' } else { 'worker' }
+        } elseif ("$($process.CommandLine)" -match 'uvicorn\s+cohere_asr\.server:app') {
+            $kind = 'asr'
         }
         if ($kind) { $pending.Enqueue(@{ process = $process; kind = $kind; depth = 0 }) }
     }
@@ -230,19 +232,28 @@ function Start-LocalAsrServer {
     New-Item -ItemType Directory -Force -Path $RuntimeLogDir | Out-Null
     $stdout = Join-Path $RuntimeLogDir "cohere-asr-$Timestamp.log"
     $stderr = Join-Path $RuntimeLogDir "cohere-asr-$Timestamp.err.log"
-    $env:SUBTITLE_COHERE_MODEL = $LocalAsrModel
-    $env:COHERE_ASR_PRELOAD = "true"
-    $env:SUBTITLE_AUDIO_TEMP_DIR = Join-Path $Backend "storage\app\private\audio-processing"
+    $prevModel = $env:SUBTITLE_COHERE_MODEL
+    $prevPreload = $env:COHERE_ASR_PRELOAD
+    $prevTempDir = $env:SUBTITLE_AUDIO_TEMP_DIR
     $args = @("-m", "uvicorn", "cohere_asr.server:app", "--host", "127.0.0.1", "--port", "$LocalAsrPort", "--workers", "1")
 
-    $process = Start-Process `
-        -FilePath $pythonExe `
-        -ArgumentList $args `
-        -WorkingDirectory $asrDir `
-        -WindowStyle Hidden `
-        -RedirectStandardOutput $stdout `
-        -RedirectStandardError $stderr `
-        -PassThru
+    try {
+        $env:SUBTITLE_COHERE_MODEL = $LocalAsrModel
+        $env:COHERE_ASR_PRELOAD = "true"
+        $env:SUBTITLE_AUDIO_TEMP_DIR = Join-Path $Backend "storage\app\private\audio-processing"
+        $process = Start-Process `
+            -FilePath $pythonExe `
+            -ArgumentList $args `
+            -WorkingDirectory $asrDir `
+            -WindowStyle Hidden `
+            -RedirectStandardOutput $stdout `
+            -RedirectStandardError $stderr `
+            -PassThru
+    } finally {
+        $env:SUBTITLE_COHERE_MODEL = $prevModel
+        $env:COHERE_ASR_PRELOAD = $prevPreload
+        $env:SUBTITLE_AUDIO_TEMP_DIR = $prevTempDir
+    }
 
     return [pscustomobject]@{
         kind = "asr"
@@ -349,7 +360,7 @@ function Test-StartedProcesses {
 
 if ($DryRun) {
     Write-Host "Dry run: would select the local Postgres/Redis profile with APP_URL=http://${HostName}:$Port."
-    Write-Host "Docker startup: $(!$SkipDocker); migrations: $(!$SkipMigrate); restart backend: $(!$SkipBackend); restart workers: $(!$SkipWorkers)."
+    Write-Host "Docker startup: $(!$SkipDocker); migrations: $(!$SkipMigrate); restart backend: $(!$SkipBackend); restart workers: $(!$SkipWorkers); local ASR: $WithLocalAsr (port $LocalAsrPort)."
     return
 }
 
@@ -388,26 +399,35 @@ Write-Host "Worker mode: configured groups"
 Write-Host "Queue connection: $queueConnection"
 Write-Host "Planned workers: $plannedWorkerCount"
 
+$stopAsr = $WithLocalAsr -or (-not $SkipBackend -and -not $SkipWorkers)
 $existing = @(Get-ExistingRuntimeProcesses | Where-Object {
-    ($_.Kind -eq 'backend' -and -not $SkipBackend) -or ($_.Kind -eq 'worker' -and -not $SkipWorkers) -or ($_.Kind -eq 'asr' -and $WithLocalAsr)
+    ($_.Kind -eq 'backend' -and -not $SkipBackend) -or ($_.Kind -eq 'worker' -and -not $SkipWorkers) -or ($_.Kind -eq 'asr' -and $stopAsr)
 })
 $preservedRecords = @(Get-RecordedRuntimeProcesses | Where-Object {
-    ($_.kind -eq 'backend' -and $SkipBackend) -or ($_.kind -eq 'worker' -and $SkipWorkers) -or ($_.kind -eq 'asr' -and -not $WithLocalAsr)
+    ($_.kind -eq 'backend' -and $SkipBackend) -or ($_.kind -eq 'worker' -and $SkipWorkers) -or ($_.kind -eq 'asr' -and -not $stopAsr)
 })
 Stop-ExistingProcesses -Processes $existing -RestartQueueWorkersFirst:(!$SkipWorkers)
 
 $startedProcesses = [System.Collections.Generic.List[object]]::new()
-$backendProcess = Start-BackendServer
-if ($backendProcess -ne $null) {
-    $startedProcesses.Add($backendProcess) | Out-Null
-}
-$asrProcess = Start-LocalAsrServer
-if ($asrProcess -ne $null) {
-    $startedProcesses.Add($asrProcess) | Out-Null
-}
+$previousCohereAsrUrl = $env:COHERE_ASR_URL
+try {
+    if ($WithLocalAsr) {
+        $env:COHERE_ASR_URL = "http://127.0.0.1:$LocalAsrPort"
+    }
+    $backendProcess = Start-BackendServer
+    if ($backendProcess -ne $null) {
+        $startedProcesses.Add($backendProcess) | Out-Null
+    }
+    $asrProcess = Start-LocalAsrServer
+    if ($asrProcess -ne $null) {
+        $startedProcesses.Add($asrProcess) | Out-Null
+    }
 
-foreach ($workerProcess in (Start-WorkerProcesses -WorkerGroups $workerGroups)) {
-    $startedProcesses.Add($workerProcess) | Out-Null
+    foreach ($workerProcess in (Start-WorkerProcesses -WorkerGroups $workerGroups)) {
+        $startedProcesses.Add($workerProcess) | Out-Null
+    }
+} finally {
+    $env:COHERE_ASR_URL = $previousCohereAsrUrl
 }
 
 Test-StartedProcesses -StartedProcesses @($startedProcesses)

@@ -10,7 +10,7 @@ COPY cohere_asr ./cohere_asr
 ARG COHERE_ASR_EXTRAS=onnx,nlp
 RUN pip install --no-cache-dir ".[${COHERE_ASR_EXTRAS}]"
 
-ENV COHERE_ASR_PRELOAD=true \
+ENV COHERE_ASR_PRELOAD=false \
     SUBTITLE_COHERE_MODEL=cohere-transcribe-2.0-nano \
     SUBTITLE_COHERE_BACKEND=auto
 

@@ -29,6 +29,7 @@ class ScribeChunkPayloadMerger
         }
 
         $chunks = array_values($chunks);
+        usort($chunks, static fn (array $a, array $b): int => ($a['chunkIndex'] ?? $a['nominalStartSeconds'] ?? $a['audioStartSeconds'] ?? 0) <=> ($b['chunkIndex'] ?? $b['nominalStartSeconds'] ?? $b['audioStartSeconds'] ?? 0));
         $chunkWords = [];
         $keep = [];
         $nextWordId = 0;
@@ -104,7 +105,8 @@ class ScribeChunkPayloadMerger
                         - max($word['start'], $chunk['nominalStartSeconds']));
                 }
             }
-            $confidence = $chunk['payload']['language_probability'] ?? 1.0;
+            $rawConfidence = $chunk['payload']['language_probability'] ?? 1.0;
+            $confidence = is_numeric($rawConfidence) ? (float) $rawConfidence : 1.0;
             $languageWeights[$language] = ($languageWeights[$language] ?? 0.0) + $speechSeconds * $confidence;
         }
         if ($languageWeights !== []) {

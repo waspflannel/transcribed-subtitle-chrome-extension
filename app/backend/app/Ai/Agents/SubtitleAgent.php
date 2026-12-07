@@ -29,6 +29,9 @@ abstract class SubtitleAgent implements Agent, HasProviderOptions, HasStructured
     /** Set per request from the job's selection; only the Claude API reads it. */
     public bool $fastMode = false;
 
+    /** Set per request from the job's selection so agents can enforce provider-specific caps. */
+    public ?string $selectedProvider = null;
+
     public function providerOptions(Lab|string $provider): array
     {
         $name = $provider instanceof Lab ? $provider->value : $provider;

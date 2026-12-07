@@ -1636,7 +1636,7 @@ export interface TrackResponse {
 
 // Source: schemas/partial-track-response.schema.json
 /**
- * Cues available for a still-running subtitle job. Stable source cues append as contiguous transcription chunks arrive; translations and romanization fill in per batch as the pipeline progresses. Tokens are never included: word cards need the finalized track.
+ * Cues available for a still-running subtitle job. Stable source cues append as contiguous transcription chunks arrive; translations, romanization, and fast-tier tokenized words fill in per batch as the pipeline progresses.
  */
 export interface PartialTrackResponse {
   jobId: string;

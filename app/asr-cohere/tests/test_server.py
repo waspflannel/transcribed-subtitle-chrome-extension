@@ -111,3 +111,84 @@ def test_bearer_token_and_batch_and_nlp_prepare(tmp_path: Path) -> None:
     )
     assert nlp.status_code == 200
     assert [t["text"] for t in nlp.json()["cues"][0]["tokens"]] == ["Hello", "world"]
+
+
+def test_auth_handles_non_ascii_header_and_slice_bounds_without_start(tmp_path: Path) -> None:
+    audio = tmp_path / "Sample.m4a"
+    audio.write_bytes(b"fake-audio")
+    client = _client(tmp_path, auth_token="secret-token")
+
+    # Non-ASCII bearer token (e.g., latin-1 decoded HTTP header) must return 401 rather than 500 TypeError.
+    bad_auth = client.post(
+        "/v1/transcribe",
+        headers=[(b"authorization", b"Bearer caf\xc3\xa9")],
+        json={"audio_path": str(audio), "language": "eng"},
+    )
+    assert bad_auth.status_code == 401
+
+    # Omitted start_seconds with end_seconds > 35s must still enforce MAX_CHUNK_SECONDS.
+    headers = {"Authorization": "Bearer secret-token"}
+    too_long = client.post(
+        "/v1/transcribe",
+        headers=headers,
+        json={"audio_path": str(audio), "language": "eng", "end_seconds": 120.0},
+    )
+    assert too_long.status_code == 422
+
+    # Case-variant path on Windows / case-insensitive roots still resolves inside allowed_audio_root.
+    case_variant = str(audio).replace(str(tmp_path), str(tmp_path).upper(), 1) if str(tmp_path)[0].isalpha() else str(audio)
+    ok = client.post(
+        "/v1/transcribe",
+        headers=headers,
+        json={"audio_path": case_variant, "language": "eng", "end_seconds": 5.0},
+    )
+    assert ok.status_code == 200
+
+
+def test_upload_endpoint_and_normalize_cohere_output(tmp_path: Path, monkeypatch) -> None:
+    from cohere_asr import server as server_mod
+    from cohere_asr.transcriber import OnnxCohereBackend, normalize_cohere_output
+
+    client = _client(tmp_path)
+    resp = client.post(
+        "/v1/transcribe/upload",
+        data={"language": "spa", "verbatim": "true"},
+        files={"file": ("clip.m4a", b"fake-audio", "audio/mp4")},
+    )
+    assert resp.status_code == 200
+    assert resp.json()["language_code"] == "spa"
+
+    monkeypatch.setattr(server_mod, "MAX_UPLOAD_BYTES", 8)
+    too_large = client.post(
+        "/v1/transcribe/upload",
+        data={"language": "eng"},
+        files={"file": ("big.m4a", b"123456789", "audio/mp4")},
+    )
+    assert too_large.status_code == 413
+
+    normalized = normalize_cohere_output(
+        {
+            "language": "ja",
+            "chunks": [{"text": "こんにちは", "timestamp": [0.1, 0.5]}],
+        },
+        fallback_language="auto",
+    )
+    assert normalized["language_code"] == "jpn"
+    assert normalized["words"][0]["text"] == "こんにちは"
+
+    # When neither cohere_transcribe nor torch+transformers is present, OnnxCohereBackend raises RuntimeError instead of ImportError.
+    import sys
+    import types
+
+    monkeypatch.setitem(
+        sys.modules,
+        "onnxruntime",
+        types.SimpleNamespace(get_available_providers=lambda: ["CPUExecutionProvider"]),
+    )
+    monkeypatch.setattr("importlib.util.find_spec", lambda name: None)
+    onnx_backend = OnnxCohereBackend("cohere-transcribe-2.0-nano")
+    try:
+        onnx_backend.load()
+        assert False, "Expected RuntimeError when no backend dependencies are installed"
+    except RuntimeError as exc:
+        assert "OnnxCohereBackend" in str(exc)

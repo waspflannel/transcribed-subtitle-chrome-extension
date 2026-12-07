@@ -13,7 +13,9 @@ class LyricsAlignmentAgent extends SubtitleAgent
     /** Room for reasoning plus about 20 output tokens per timing slot, within common provider caps. */
     public function maxTokens(): int
     {
-        return min(32000, 12000 + 20 * $this->cueCount);
+        $cap = $this->selectedProvider === 'deepseek' ? 8192 : 32000;
+
+        return min($cap, 12000 + 20 * $this->cueCount);
     }
 
     public function instructions(): Stringable|string

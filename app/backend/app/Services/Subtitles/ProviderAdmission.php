@@ -15,7 +15,9 @@ final class ProviderAdmission
 {
     public function run(string $provider, ?SubtitleJob $job, Closure $request): mixed
     {
-        app(InstanceSettings::class)->requireProviderKey($provider);
+        if ($provider !== 'cohere_local') {
+            app(InstanceSettings::class)->requireProviderKey($provider);
+        }
         $activeRequest = function () use ($job, $request): mixed {
             if ($job !== null && ! SubtitleJob::query()->whereKey($job->id)->where('run_id', $job->run_id)
                 ->whereIn('status', ['running', 'completed'])->exists()) {
@@ -51,6 +53,9 @@ final class ProviderAdmission
             return max(1, (int) config('subtitles.providers.local_llm_concurrency', 2));
         }
         if ($provider === 'whisper_compatible' && ProviderEndpointUrl::isLoopback(config('ai.providers.whisper_compatible.url'))) {
+            return max(1, (int) config('subtitles.providers.local_transcription_concurrency', 1));
+        }
+        if ($provider === 'cohere_local') {
             return max(1, (int) config('subtitles.providers.local_transcription_concurrency', 1));
         }
 

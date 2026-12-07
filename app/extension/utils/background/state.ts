@@ -5,7 +5,7 @@ import { stateWithBackendProgress } from '../backend-subtitle-state';
 import type { SubtitleJobHistoryItem,TrackResponse } from '../contracts';
 import { getInstanceContext,type InstanceContext } from '../instance-context';
 import { DEFAULT_SUBTITLE_STATE,type BackgroundRequest,type ContentRequest,type PageSnapshot,type PanelState,type SubtitleState } from '../messages';
-import { getExtensionSettings,getOrCreateInstallId,isSubtitleRecoveryBlocked } from '../settings';
+import { getExtensionSettings,getOrCreateInstallId,isSubtitleRecoveryBlocked,updateExtensionSettings } from '../settings';
 import { type ExtensionSettings } from '../settings-model';
 import { parseYoutubePage,type YoutubePageInfo } from '../youtube';
 import { cancelLyricsCorrectionFromPanel,enrichLearningTokenFromContent,quickFixTokenFromPanel,submitLyricsCorrectionFromPanel,tombstoneLyricsCorrectionState } from './corrections';
@@ -134,6 +134,7 @@ export async function handleRuntimeMessage(message: BackgroundRequest, sender: B
             if (sender.tab)
                 throw new Error('Provider settings can only be changed from the extension panel.');
             runtime.cachedInstanceSettings = await runtime.subtitleApi.updateInstanceSettings(await getOrCreateInstallId(), message.patch);
+            await fallbackRemovedActiveAiProvider(runtime.cachedInstanceSettings);
             return getPanelState({ syncBackend: true, windowId: message.windowId });
         case 'panel.clearLocalState':
             return clearLocalStateFromPanel(message.windowId);
@@ -176,6 +177,24 @@ export async function handleRuntimeMessage(message: BackgroundRequest, sender: B
     }
 }
 
+async function fallbackRemovedActiveAiProvider(instanceSettings: import('../contracts').InstanceSettings): Promise<void> {
+    const settings = await getExtensionSettings();
+    const active = settings.aiProvider;
+    const isConfigured = (id: import('../settings-model').AiProviderId): boolean => {
+        if (id === 'codex') return Boolean(runtime.cachedCodexAccount?.connected);
+        if (id === 'claude') return Boolean(instanceSettings.providers.claude.configured || runtime.cachedClaudeAccount?.connected);
+        return Boolean(instanceSettings.providers[id]?.configured);
+    };
+    if (isConfigured(active)) return;
+    const candidates: readonly import('../settings-model').AiProviderId[] = [
+        'openai', 'anthropic', 'gemini', 'openrouter', 'cerebras', 'groq', 'deepseek', 'mistral', 'xai', 'openai_compatible', 'claude', 'codex',
+    ];
+    const next = candidates.find(isConfigured);
+    if (next && next !== active) {
+        await updateExtensionSettings({ aiProvider: next });
+    }
+}
+
 export async function getContentState(sender: Browser.runtime.MessageSender, revalidateSavedGeneration = true): Promise<{
     installId: string;
     settings: ExtensionSettings;
@@ -197,19 +216,21 @@ export async function getContentState(sender: Browser.runtime.MessageSender, rev
     if (tabId !== null && subtitleState.type === 'no-track' && pageStatus.supported) {
         subtitleState = await recoverSubtitleStateFromBackend(tabId, pageStatus, subtitleState, installId, session);
     }
-    if (pageStatus.supported && subtitleState.type === 'no-track' && session) {
-        triggerPrefetchIfEligible(installId, pageStatus);
-    }
     const currentSession = await getInstanceContext();
     if (session?.sessionId !== currentSession?.sessionId) {
         subtitleState = DEFAULT_SUBTITLE_STATE;
     }
-    if (revalidateSavedGeneration && tabId !== null && subtitleState !== initialState
-        && runtime.tabSubtitleStates.get(tabId) === subtitleState && session?.sessionId === currentSession?.sessionId) {
+    if (tabId !== null && pageStatus.supported && session?.sessionId === currentSession?.sessionId) {
         const tab = await browser.tabs.get(tabId).catch(() => undefined);
         const currentPage = parseYoutubePage(tab?.url ?? '');
-        if (currentPage.supported && pageStatus.supported && currentPage.videoId === pageStatus.videoId) {
-            await sendTabMessage(tabId, { type: 'background.subtitleStateChanged', subtitleState });
+        if (currentPage.supported && currentPage.videoId === pageStatus.videoId) {
+            if (subtitleState.type === 'no-track') {
+                triggerPrefetchIfEligible(installId, currentPage);
+            }
+            if (revalidateSavedGeneration && subtitleState !== initialState
+                && runtime.tabSubtitleStates.get(tabId) === subtitleState) {
+                await sendTabMessage(tabId, { type: 'background.subtitleStateChanged', subtitleState });
+            }
         }
     }
     return { installId, settings, subtitleState };
@@ -273,6 +294,13 @@ async function revalidateSavedTrack(tabId: number, page: SupportedYoutubePageInf
         const refreshed: SubtitleState = { type: 'ready', track: validatedTrack };
         runtime.tabSubtitleStates.set(tabId, refreshed);
         await rememberActiveTrack(validatedTrack);
+        for (const port of runtime.panelPorts) {
+            try {
+                port.postMessage({ type: 'background.subtitleStateChanged', tabId, subtitleState: refreshed });
+            } catch {
+                runtime.panelPorts.delete(port);
+            }
+        }
         return refreshed;
     }
     await forgetRememberedTrack(page.videoId, state.track.trackId);
@@ -493,7 +521,7 @@ export async function getSubtitleStateForPage(tabId: number, pageStatus: Youtube
     const operation = runtime.tabOperations.get(tabId);
     const mutation = runtime.tabCorrectionMutationInFlight.get(tabId);
     const rememberedTrack = await getRememberedTrack(pageStatus.videoId);
-    if (!rememberedTrack) {
+    if (!rememberedTrack || isPendingDelete(rememberedTrack.jobId)) {
         return DEFAULT_SUBTITLE_STATE;
     }
     if (expectedSessionId !== undefined && !await isCurrentSession(expectedSessionId))
@@ -541,8 +569,7 @@ export async function publishSubtitleState(tabId: number, subtitleState: Subtitl
         return;
     runtime.tabSubtitleStates.set(tabId, subtitleState);
     if (sessionId !== undefined) {
-        if (sessionId !== undefined)
-            runtime.tabSubtitleStateSessions.set(tabId, sessionId);
+        runtime.tabSubtitleStateSessions.set(tabId, sessionId);
     }
     else {
         runtime.tabSubtitleStateSessions.delete(tabId);

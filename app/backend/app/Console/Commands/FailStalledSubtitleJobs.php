@@ -9,6 +9,7 @@ use App\Models\SubtitleTrackLyricsCorrection;
 use App\Services\Subtitles\LyricsCorrectionService;
 use App\Services\Subtitles\SubtitleJobFailureHandler;
 use App\Services\Subtitles\SubtitleQueue;
+use App\Services\Subtitles\SubtitleRefinementPipeline;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
@@ -97,6 +98,24 @@ class FailStalledSubtitleJobs extends Command
             $corrections->recoverStalledAttempt($correction, $correctionCutoff);
             if ($correction->fresh()?->status === 'failed') {
                 $failed++;
+            }
+        }
+
+        $refinementCutoff = $now->copy()->subSeconds(
+            max(60, (int) config('subtitles.queue.batch_worker_timeout_seconds', 330)) + $slackSeconds,
+        );
+
+        $stalledRefinements = SubtitleJob::query()
+            ->where('status', 'completed')
+            ->where('refinement_status', 'refining')
+            ->where('updated_at', '<=', $refinementCutoff)
+            ->get(['id', 'refinement_run_id']);
+
+        foreach ($stalledRefinements as $stalledJob) {
+            if (is_string($stalledJob->refinement_run_id) && $stalledJob->refinement_run_id !== '') {
+                if (app(SubtitleRefinementPipeline::class)->markFailed($stalledJob->id, $stalledJob->refinement_run_id)) {
+                    $failed++;
+                }
             }
         }
 

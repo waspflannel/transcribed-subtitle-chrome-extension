@@ -11,11 +11,11 @@ use App\Models\SubtitleJob;
 use App\Services\Audio\SubtitleAudioWorkspace;
 use App\Services\Audio\TemporaryAudioFile;
 use App\Services\Audio\YouTubeAudioSource;
+use App\Services\Transcription\CohereLanguageSupport;
 use App\Services\Transcription\TimestampedTranscript;
 use App\Services\Transcription\TimestampedTranscriptSegment;
 use App\Services\Transcription\VideoTranscriptCache;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
@@ -42,6 +42,17 @@ class StreamingHotPathOrchestratorTest extends TestCase
             'subtitles.cohere.model' => 'cohere-transcribe-2.0-nano',
             'subtitles.transcription.provider' => 'cohere_local',
             'ai.providers.openai.key' => 'test-openai-key',
+        ]);
+
+        Http::fake([
+            '127.0.0.1:8787/health' => Http::response([
+                'ok' => true,
+                'loaded' => true,
+                'model' => 'cohere-transcribe-2.0-nano',
+                'backend' => 'onnx',
+                'device' => 'cpu',
+                'languages' => CohereLanguageSupport::CODES,
+            ]),
         ]);
     }
 
@@ -81,6 +92,14 @@ class StreamingHotPathOrchestratorTest extends TestCase
         $this->app->instance(YouTubeAudioSource::class, $audioSource);
 
         Http::fake([
+            '127.0.0.1:8787/health' => Http::response([
+                'ok' => true,
+                'loaded' => true,
+                'model' => 'cohere-transcribe-2.0-nano',
+                'backend' => 'onnx',
+                'device' => 'cpu',
+                'languages' => CohereLanguageSupport::CODES,
+            ]),
             '127.0.0.1:8787/v1/transcribe*' => Http::sequence()
                 ->push([
                     'text' => 'Bonjour',

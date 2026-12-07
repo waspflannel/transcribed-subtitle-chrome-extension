@@ -102,10 +102,16 @@ class YouTubeCreatorCaptions
             return null;
         }
 
+        $maxCues = max(1, (int) config('subtitles.caption_fast_path.max_cues', 10000));
+        $maxCueLength = max(64, (int) config('subtitles.caption_fast_path.max_cue_length', 1000));
+        $maxTimestampSeconds = 86400.0;
         $rawSegments = [];
         $previousText = null;
 
         foreach (preg_split('/\R\s*\R/u', trim($vtt)) as $block) {
+            if (count($rawSegments) >= $maxCues) {
+                break;
+            }
             if (preg_match('/^(?:WEBVTT|NOTE|STYLE|REGION)(?:\s|$)/u', ltrim($block))) {
                 continue;
             }
@@ -117,21 +123,31 @@ class YouTubeCreatorCaptions
             $startSeconds = $this->parseVttTimestamp($match[1]);
             $endSeconds = $this->parseVttTimestamp($match[2]);
 
-            if ($startSeconds === null || $endSeconds === null || $endSeconds <= $startSeconds) {
+            if ($startSeconds === null || $endSeconds === null
+                || $endSeconds <= $startSeconds
+                || $endSeconds > $maxTimestampSeconds) {
                 continue;
             }
 
             $text = html_entity_decode(strip_tags($match[3]), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+            // Strip null numeric character references and ASCII C0/DEL + C1 control characters.
+            $text = (string) preg_replace('/&#(?:0+|x0+);/iu', '', $text);
+            $text = (string) preg_replace('/[\x00-\x1F\x7F\x{0080}-\x{009F}]/u', ' ', $text);
             $text = SubtitleText::collapseWhitespace($text);
 
             if ($text === '' || preg_match('/[\p{L}\p{N}]/u', $text) !== 1) {
                 continue;
             }
 
+            if (mb_strlen($text, 'UTF-8') > $maxCueLength) {
+                $text = rtrim(mb_substr($text, 0, $maxCueLength, 'UTF-8'));
+            }
+
             // Merge consecutive identical rolling caption lines instead of repeating cues.
             if ($rawSegments !== [] && $text === $previousText) {
                 $lastIndex = count($rawSegments) - 1;
                 $rawSegments[$lastIndex]['endSeconds'] = max($rawSegments[$lastIndex]['endSeconds'], $endSeconds);
+
                 continue;
             }
 
@@ -148,14 +164,35 @@ class YouTubeCreatorCaptions
         }
 
         $segments = [];
-        $previousEndMs = 0;
 
         foreach ($rawSegments as $segment) {
-            $startMs = max($previousEndMs, (int) round($segment['startSeconds'] * 1000));
+            $startMs = (int) round($segment['startSeconds'] * 1000);
             $endMs = (int) round($segment['endSeconds'] * 1000);
 
             if ($endMs <= $startMs) {
                 continue;
+            }
+
+            if ($segments !== []) {
+                $lastIdx = count($segments) - 1;
+                $prevStartMs = (int) round($segments[$lastIdx]->startSeconds * 1000);
+                $prevEndMs = (int) round($segments[$lastIdx]->endSeconds * 1000);
+
+                if ($startMs < $prevEndMs) {
+                    if ($endMs <= $prevEndMs && $startMs > $prevStartMs) {
+                        // Trim earlier enclosing banner/credit cue instead of dropping enclosed dialogue.
+                        $segments[$lastIdx] = new TimestampedTranscriptSegment(
+                            startSeconds: $segments[$lastIdx]->startSeconds,
+                            endSeconds: $startMs / 1000,
+                            text: $segments[$lastIdx]->text,
+                        );
+                    } else {
+                        $startMs = $prevEndMs;
+                        if ($endMs <= $startMs) {
+                            continue;
+                        }
+                    }
+                }
             }
 
             $segments[] = new TimestampedTranscriptSegment(
@@ -163,7 +200,6 @@ class YouTubeCreatorCaptions
                 endSeconds: $endMs / 1000,
                 text: $segment['text'],
             );
-            $previousEndMs = $endMs;
         }
 
         if ($segments === []) {

@@ -226,8 +226,9 @@ class ScribeAudioChunkerTest extends TestCase
         return new ScribeAudioChunker;
     }
 
-    public function test_raw_m4a_source_chunks_use_stream_copy_by_default(): void
+    public function test_raw_m4a_source_chunks_use_stream_copy_when_enabled(): void
     {
+        config(['subtitles.audio_preparation.stream_copy_m4a_chunks' => true]);
         $directory = storage_path('framework/testing/scribe-audio-chunker/'.(string) Str::uuid());
         File::ensureDirectoryExists($directory);
         $path = $directory.DIRECTORY_SEPARATOR.'source.m4a';

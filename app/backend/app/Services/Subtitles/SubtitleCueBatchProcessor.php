@@ -36,7 +36,8 @@ class SubtitleCueBatchProcessor
             ['batch' => $batch, 'context' => $context] = $this->artifacts->cueBatchWithContext($job, SubtitleJobArtifactStore::DRAFT_CUES, $batchIndex);
             $includeRomanization = $job->include_romanization && SubtitleText::hasNonLatinCues($batch);
 
-            if (config('subtitles.two_speed.enabled', true)) {
+            $selection = SubtitleModel::forJob($job);
+            if (config('subtitles.two_speed.enabled', true) && ! in_array($selection->provider, ['codex', 'claude'], true)) {
                 $result = app(SubtitleRefinementPipeline::class)->buildFastCues($job, $batch);
             } else {
                 $result = $this->translationAnalysis->analyzeCueBatch(
@@ -47,7 +48,7 @@ class SubtitleCueBatchProcessor
                     includeTranslation: $includeTranslation,
                     includeRomanization: $includeRomanization,
                     beforeRetry: fn (): bool => $this->loadRunningJob($subtitleJobId, $runId) !== null,
-                    selection: SubtitleModel::forJob($job),
+                    selection: $selection,
                     job: $job,
                 );
             }

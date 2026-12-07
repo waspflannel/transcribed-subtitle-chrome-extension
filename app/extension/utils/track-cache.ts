@@ -32,12 +32,15 @@ function resolveIndexedDb(options?: TrackCacheOptions): IDBFactory | null {
 }
 
 function isTrackExpired(track: TrackResponse, nowMs: number): boolean {
-  if (typeof track.expiresAt !== 'string' || track.expiresAt === '') {
+  if (track.expiresAt === null || track.expiresAt === undefined) {
     return false;
+  }
+  if (typeof track.expiresAt !== 'string' || track.expiresAt === '') {
+    return true;
   }
 
   const expiresAt = Date.parse(track.expiresAt);
-  return Number.isFinite(expiresAt) && expiresAt <= nowMs;
+  return !Number.isFinite(expiresAt) || expiresAt <= nowMs;
 }
 
 function openTrackCacheDb(factory: IDBFactory): Promise<IDBDatabase> {
@@ -62,6 +65,14 @@ function runRequest<T>(request: IDBRequest<T>): Promise<T> {
   });
 }
 
+function awaitTransaction(tx: IDBTransaction): Promise<void> {
+  return new Promise((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error ?? new Error('IndexedDB transaction failed'));
+    tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
+  });
+}
+
 export async function getCachedTrack(
   youtubeVideoId: string,
   options?: TrackCacheOptions,
@@ -77,15 +88,18 @@ export async function getCachedTrack(
   try {
     db = await openTrackCacheDb(factory);
     const tx = db.transaction(STORE_NAME, 'readwrite');
+    const txDone = awaitTransaction(tx);
     const store = tx.objectStore(STORE_NAME);
     const record = await runRequest<CachedTrackRecord | undefined>(store.get(youtubeVideoId));
 
     if (!record?.track) {
+      await txDone;
       return null;
     }
 
     if (isTrackExpired(record.track, nowMs)) {
       await runRequest(store.delete(youtubeVideoId));
+      await txDone;
       return null;
     }
 
@@ -93,6 +107,7 @@ export async function getCachedTrack(
       ...record,
       lastAccessedAt: nowMs,
     }));
+    await txDone;
 
     return record.track;
   } catch {
@@ -118,6 +133,7 @@ export async function putCachedTrack(
   try {
     db = await openTrackCacheDb(factory);
     const tx = db.transaction(STORE_NAME, 'readwrite');
+    const txDone = awaitTransaction(tx);
     const store = tx.objectStore(STORE_NAME);
 
     await runRequest(store.put({
@@ -126,29 +142,13 @@ export async function putCachedTrack(
       lastAccessedAt: nowMs,
     } satisfies CachedTrackRecord));
 
-    const allRecords = await runRequest<CachedTrackRecord[]>(store.getAll());
-    const expiredIds: string[] = [];
-    const liveRecords: CachedTrackRecord[] = [];
-
-    for (const entry of allRecords) {
-      if (!entry?.track || isTrackExpired(entry.track, nowMs)) {
-        expiredIds.push(entry.youtubeVideoId);
-      } else {
-        liveRecords.push(entry);
-      }
+    const totalCount = await runRequest<number>(store.count());
+    if (totalCount > maxEntries) {
+      const overflow = totalCount - maxEntries;
+      await evictOldestViaIndex(store, overflow, track.youtubeVideoId, nowMs);
     }
 
-    for (const videoId of expiredIds) {
-      await runRequest(store.delete(videoId));
-    }
-
-    if (liveRecords.length > maxEntries) {
-      liveRecords.sort((a, b) => a.lastAccessedAt - b.lastAccessedAt);
-      const evictCount = liveRecords.length - maxEntries;
-      for (const stale of liveRecords.slice(0, evictCount)) {
-        await runRequest(store.delete(stale.youtubeVideoId));
-      }
-    }
+    await txDone;
   } catch {
     // Cache writes are best-effort and must never fail track display.
   } finally {
@@ -156,10 +156,57 @@ export async function putCachedTrack(
   }
 }
 
+function evictOldestViaIndex(
+  store: IDBObjectStore,
+  targetEvictions: number,
+  protectedVideoId: string,
+  nowMs: number,
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const index = store.index(LAST_ACCESSED_INDEX);
+    const request = index.openCursor(null, 'next');
+    let evicted = 0;
+
+    request.onsuccess = () => {
+      const cursor = request.result;
+      if (!cursor) {
+        resolve();
+        return;
+      }
+
+      const entry = cursor.value as CachedTrackRecord | undefined;
+      const expired = !entry?.track || isTrackExpired(entry.track, nowMs);
+      const shouldEvict = expired || (evicted < targetEvictions && entry?.youtubeVideoId !== protectedVideoId);
+
+      if (shouldEvict) {
+        const delReq = cursor.delete();
+        delReq.onerror = () => reject(delReq.error ?? new Error('IndexedDB cursor delete failed'));
+        delReq.onsuccess = () => {
+          evicted += 1;
+          if (evicted >= targetEvictions) {
+            resolve();
+            return;
+          }
+          cursor.continue();
+        };
+        return;
+      }
+
+      if (evicted >= targetEvictions) {
+        resolve();
+        return;
+      }
+      cursor.continue();
+    };
+    request.onerror = () => reject(request.error ?? new Error('IndexedDB cursor failed'));
+  });
+}
+
 export async function deleteCachedTrack(
   youtubeVideoId: string,
   expectedTrackId?: string,
   options?: TrackCacheOptions,
+  expectedJobId?: string,
 ): Promise<void> {
   const factory = resolveIndexedDb(options);
   if (!factory) {
@@ -171,16 +218,21 @@ export async function deleteCachedTrack(
   try {
     db = await openTrackCacheDb(factory);
     const tx = db.transaction(STORE_NAME, 'readwrite');
+    const txDone = awaitTransaction(tx);
     const store = tx.objectStore(STORE_NAME);
 
-    if (expectedTrackId !== undefined) {
+    if (expectedTrackId !== undefined || expectedJobId !== undefined) {
       const existing = await runRequest<CachedTrackRecord | undefined>(store.get(youtubeVideoId));
-      if (!existing || existing.track.trackId !== expectedTrackId) {
+      const matchesTrack = expectedTrackId !== undefined && existing?.track.trackId === expectedTrackId;
+      const matchesJob = expectedJobId !== undefined && existing?.track.jobId === expectedJobId;
+      if (!existing || (!matchesTrack && !matchesJob)) {
+        await txDone;
         return;
       }
     }
 
     await runRequest(store.delete(youtubeVideoId));
+    await txDone;
   } catch {
     // Ignore cache delete errors.
   } finally {
@@ -199,7 +251,9 @@ export async function clearCachedTracks(options?: TrackCacheOptions): Promise<vo
   try {
     db = await openTrackCacheDb(factory);
     const tx = db.transaction(STORE_NAME, 'readwrite');
+    const txDone = awaitTransaction(tx);
     await runRequest(tx.objectStore(STORE_NAME).clear());
+    await txDone;
   } catch {
     // Ignore cache clear errors.
   } finally {

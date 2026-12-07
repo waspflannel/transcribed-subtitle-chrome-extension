@@ -37,10 +37,16 @@ services:
     ports:
       - "127.0.0.1:8787:8787"
     environment:
-      COHERE_ASR_PRELOAD: "true"
+      COHERE_ASR_PRELOAD: "${COHERE_ASR_PRELOAD:-false}"
+      COHERE_ASR_TOKEN: "${COHERE_ASR_TOKEN:-}"
       SUBTITLE_COHERE_MODEL: "${SUBTITLE_COHERE_MODEL:-cohere-transcribe-2.0-nano}"
       SUBTITLE_COHERE_BACKEND: "${SUBTITLE_COHERE_BACKEND:-auto}"
       SUBTITLE_AUDIO_TEMP_DIR: "/shared-audio"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8787/health', timeout=2)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
     volumes:
       - audio-processing:/shared-audio
 

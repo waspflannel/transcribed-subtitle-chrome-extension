@@ -2,6 +2,7 @@
 
 namespace App\Services\Subtitles;
 
+use App\Ai\SubtitleModel;
 use App\Exceptions\SubtitleProcessingException;
 use App\Models\CachedVideoTranscript;
 use App\Models\SubtitleJob;
@@ -43,6 +44,14 @@ class StreamingHotPathOrchestrator
             return false;
         }
 
+        if ($job->use_creator_captions && ! $hasBrowserCaptions) {
+            return false;
+        }
+
+        if (in_array(SubtitleModel::forJob($job)->provider, ['codex', 'claude'], true)) {
+            return false;
+        }
+
         if ($job->transcription_ingestion_mode !== 'upload') {
             return false;
         }
@@ -73,9 +82,17 @@ class StreamingHotPathOrchestrator
 
         $stage = 'acquiring-audio';
         $eventBus = app(SubtitleJobEventBus::class);
+        $shouldCleanupWorkspace = true;
 
         try {
-            [$transcript, $durationSeconds] = $this->resolveTranscript($job, $runId, $cached, $hasBrowserCaptions, $stage);
+            $resolved = $this->resolveTranscript($job, $runId, $cached, $hasBrowserCaptions, $stage);
+            if ($resolved === null) {
+                // Post-acquire duration exceeded hot_path.max_duration_seconds: hand off to parallel pipeline.
+                $shouldCleanupWorkspace = false;
+
+                return false;
+            }
+            [$transcript, $durationSeconds] = $resolved;
 
             if (! $this->isStillRunning($job->id, $runId)) {
                 return true;
@@ -133,7 +150,10 @@ class StreamingHotPathOrchestrator
                 }
 
                 $batch = $this->artifacts->cueBatch($current, SubtitleJobArtifactStore::DRAFT_CUES, $batchIndex);
-                $result = $this->refinement->buildFastCues($current, $batch);
+                $result = $this->withTransientRetry(
+                    fn () => $this->refinement->buildFastCues($current, $batch),
+                    fn (): bool => $this->isStillRunning($job->id, $runId),
+                );
 
                 $saved = DB::transaction(function () use ($job, $runId, $batchIndex, $result, $completedIndex, $batchCount): bool {
                     $locked = SubtitleJobLock::current($job->id, $runId);
@@ -161,7 +181,7 @@ class StreamingHotPathOrchestrator
             }
 
             $stage = 'finalizing';
-            $published = DB::transaction(function () use ($job, $runId, $durationSeconds): ?array {
+            $published = DB::transaction(function () use ($job, $runId): ?array {
                 app(InstanceSettings::class)->lockForUpdate();
                 $locked = SubtitleJobLock::current($job->id, $runId);
                 if (! $locked instanceof SubtitleJob || $locked->status !== 'running' || $locked->hasReadyTrack()) {
@@ -207,18 +227,22 @@ class StreamingHotPathOrchestrator
 
             return true;
         } catch (Throwable $exception) {
-            if ($this->isStillRunning($job->id, $runId)) {
-                $this->failureHandler->failJob($job->id, $stage, $exception, $runId);
+            if (! $this->isStillRunning($job->id, $runId)) {
+                return true;
             }
+
+            $this->failureHandler->failJob($job->id, $stage, $exception, $runId);
 
             throw $exception;
         } finally {
-            SubtitleAudioWorkspace::delete($runId);
+            if ($shouldCleanupWorkspace) {
+                SubtitleAudioWorkspace::delete($runId);
+            }
         }
     }
 
     /**
-     * @return array{TimestampedTranscript, int}
+     * @return array{TimestampedTranscript, int}|null
      */
     private function resolveTranscript(
         SubtitleJob $job,
@@ -226,7 +250,7 @@ class StreamingHotPathOrchestrator
         ?CachedVideoTranscript $cached,
         bool $hasBrowserCaptions,
         string &$stage,
-    ): array {
+    ): ?array {
         if ($hasBrowserCaptions) {
             $transcript = $this->artifacts->transcript($job);
             $duration = (int) ($job->video_duration_seconds ?? ceil($transcript->durationSeconds ?? 0));
@@ -245,6 +269,7 @@ class StreamingHotPathOrchestrator
 
         $stage = 'acquiring-audio';
         $this->telemetry->recordStageStarted($job, 'acquiring-audio');
+        $this->logger->audioAcquisitionStarted($job);
         $audioStartedAtMs = $this->telemetry->currentTimeMs();
         $audio = $this->audioSource->acquire(
             youtubeUrl: $job->youtube_url,
@@ -252,10 +277,18 @@ class StreamingHotPathOrchestrator
             videoId: $job->youtube_video_id,
         );
         $this->telemetry->recordStageCompleted($job, 'acquiring-audio', $audioStartedAtMs);
+        $this->logger->audioAcquisitionCompleted($job, $audio);
 
         $job->update(['video_duration_seconds' => $audio->durationSeconds]);
 
+        $maxDuration = max(1, (int) config('subtitles.hot_path.max_duration_seconds', 1800));
+        if ($audio->durationSeconds > $maxDuration) {
+            return null;
+        }
+
         $stage = 'transcribing';
+        $job->update(['stage' => 'transcribing', 'progress_percent' => max($job->progress_percent, 40)]);
+        $this->logger->transcriptionStarted($job);
         $this->telemetry->recordStageStarted($job, 'transcribing');
         $transcribingStartedAtMs = $this->telemetry->currentTimeMs();
 
@@ -280,22 +313,16 @@ class StreamingHotPathOrchestrator
             ];
         }
 
-        $orderedSlices = $this->chunker->orderChunksForPlayhead(
-            $indexedPlan,
-            $job->playhead_seconds,
-            static fn (array $slice): float => $slice['nominalStart'],
-            static fn (array $slice): ?float => $slice['nominalEnd'],
-        );
-
         $this->cohere->assertAudioCanBePrepared($audio);
         $preparedAudio = $this->cohere->supportsDirectAudioSlices()
             ? $audio
             : $this->cohere->prepareAudio($audio);
 
         $rawPayloads = [];
-        foreach ($orderedSlices as $slice) {
+        $totalChunks = max(1, count($indexedPlan));
+        foreach ($indexedPlan as $completedChunks => $slice) {
             if (! $this->isStillRunning($job->id, $runId)) {
-                throw SubtitleProcessingException::generationNotCancellable(['reason' => 'cancelled_mid_hot_path']);
+                return [$this->normalizer->normalize(['words' => [], 'language_code' => $job->source_language], $job->source_language, $audio->durationSeconds), $audio->durationSeconds];
             }
 
             $chunkIndex = $slice['chunkIndex'];
@@ -318,12 +345,15 @@ class StreamingHotPathOrchestrator
             }
 
             try {
-                $payload = $this->cohere->transcribeChunk(
-                    audio: $sliceAudio,
-                    sourceLanguage: $job->source_language,
-                    job: $job,
-                    startSeconds: $startOffset,
-                    endSeconds: $endOffset,
+                $payload = $this->withTransientRetry(
+                    fn () => $this->cohere->transcribeChunk(
+                        audio: $sliceAudio,
+                        sourceLanguage: $job->source_language,
+                        job: $job,
+                        startSeconds: $startOffset,
+                        endSeconds: $endOffset,
+                    ),
+                    fn (): bool => $this->isStillRunning($job->id, $runId),
                 );
             } finally {
                 if ($sliceFileToDelete instanceof TemporaryAudioFile) {
@@ -338,6 +368,11 @@ class StreamingHotPathOrchestrator
                 'nominalEndSeconds' => $slice['nominalEnd'],
                 'payload' => $payload,
             ];
+
+            $progress = min(64, 40 + (int) round((($completedChunks + 1) / $totalChunks) * 24));
+            SubtitleJob::query()->whereKey($job->id)->where('run_id', $runId)
+                ->where('status', 'running')
+                ->update(['progress_percent' => $progress, 'updated_at' => now()]);
         }
 
         ksort($rawPayloads);
@@ -381,10 +416,38 @@ class StreamingHotPathOrchestrator
     {
         $job = SubtitleJob::query()->with('track')->find($subtitleJobId);
 
-        if ($job === null || $job->run_id !== $runId || $job->status !== 'running' || $job->hasReadyTrack()) {
+        if (! $job instanceof SubtitleJob || $job->status !== 'running' || $job->run_id !== $runId || $job->hasReadyTrack()) {
             return null;
         }
 
         return $job;
+    }
+
+    /**
+     * @template T
+     *
+     * @param  callable(): T  $callback
+     * @param  callable(): bool  $isStillActive
+     * @return T
+     */
+    private function withTransientRetry(callable $callback, callable $isStillActive): mixed
+    {
+        $maxAttempts = 3;
+        for ($attempt = 1; $attempt <= $maxAttempts; $attempt++) {
+            try {
+                return $callback();
+            } catch (SubtitleProcessingException $exception) {
+                $isRetryable = $exception->isTransient()
+                    || ($exception->context['reason'] ?? null) === 'provider_admission';
+
+                if (! $isRetryable || $attempt >= $maxAttempts || ! $isStillActive()) {
+                    throw $exception;
+                }
+
+                usleep(250_000 * $attempt);
+            }
+        }
+
+        return $callback();
     }
 }

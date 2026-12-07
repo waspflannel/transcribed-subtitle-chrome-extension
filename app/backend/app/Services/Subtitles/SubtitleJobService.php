@@ -103,11 +103,19 @@ class SubtitleJobService
         $includeRomanization = $payload['includeRomanization'];
         $includeTranslation = $payload['includeTranslation'];
         $processingVersion = $this->processingVersion($includeRomanization, $includeTranslation);
+        $customAiUrl = $payload['aiProvider'] === 'openai_compatible'
+            ? (string) config('ai.providers.openai_compatible.url', '')
+            : null;
+        $customTxUrl = $payload['transcriptionProvider'] === 'whisper_compatible'
+            ? (string) config('ai.providers.whisper_compatible.url', '')
+            : null;
         $payload['reuseKey'] = hash('sha256', json_encode([
             $payload['youtubeVideoId'], $payload['sourceLanguage'], $payload['targetLanguage'],
             $processingVersion, $payload['transcriptionOptionsHash'],
             ...($payload['transcriptionProvider'] !== 'elevenlabs' ? [$payload['transcriptionProvider'], $payload['transcriptionModel']] : []),
+            ...($customTxUrl !== null ? [$customTxUrl] : []),
             $payload['aiProvider'], $payload['aiModel'],
+            ...($customAiUrl !== null ? [$customAiUrl] : []),
             ...(in_array($selection->provider, ['codex', 'anthropic'], true) ? [$selection->fastMode] : []),
         ], JSON_THROW_ON_ERROR));
         $dispatchState = self::DISPATCH_STATE_REUSED;
@@ -324,6 +332,8 @@ class SubtitleJobService
             ->where('ai_model', $payload['aiModel'])
             ->where('ai_fast_mode', $payload['aiFastMode'])
             ->where('transcription_provider', $payload['transcriptionProvider'])
+            ->where('transcription_model', $payload['transcriptionModel'])
+            ->where(fn ($query) => $query->where('reuse_key', $payload['reuseKey'])->orWhereNull('reuse_key'))
             ->where('processing_version', $processingVersion)
             ->orderByRaw('case when reuse_key is null then 1 else 0 end')
             ->orderByDesc('has_reusable_track')
@@ -407,6 +417,7 @@ class SubtitleJobService
 
         $job->forceFill([
             'youtube_url' => $payload['youtubeUrl'],
+            'reuse_key' => $payload['reuseKey'],
             'run_id' => (string) Str::uuid(),
             'video_duration_seconds' => $payload['videoDurationSeconds'] ?? null,
             'playhead_seconds' => $payload['playheadSeconds'] ?? null,

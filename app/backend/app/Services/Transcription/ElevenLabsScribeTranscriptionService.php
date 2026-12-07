@@ -168,9 +168,26 @@ class ElevenLabsScribeTranscriptionService implements TranscriptionProvider
             }
         }
 
+        $resolved = ProviderEndpointUrl::resolveAndValidate($baseUrl);
+        if ($resolved === false) {
+            throw SubtitleProcessingException::transcriptionFailed('Transcription provider URL failed security validation.', [
+                'provider' => 'whisper_compatible',
+                'adapter' => 'whisper-http',
+                'model' => $model,
+            ]);
+        }
+
         $stream = $this->openAudioStream($audio);
         try {
-            $request = Http::timeout((int) config('subtitles.transcription.timeout_seconds'));
+            $request = Http::timeout((int) config('subtitles.transcription.timeout_seconds'))
+                ->withoutRedirecting();
+            if (is_array($resolved)) {
+                $request = $request->withOptions([
+                    'curl' => [
+                        CURLOPT_RESOLVE => ["{$resolved['host']}:{$resolved['port']}:{$resolved['ip']}"],
+                    ],
+                ]);
+            }
             if ($apiKey !== '') {
                 $request = $request->withToken($apiKey);
             }

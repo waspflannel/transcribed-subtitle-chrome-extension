@@ -93,7 +93,7 @@ class InstanceSettings
         $txBaseKey = 'ai._base_default_for_transcription';
         $txAppliedKey = 'ai._applied_default_for_transcription';
         $tx = $values['transcriptionProvider'] ?? null;
-        if (is_string($tx) && in_array($tx, ['elevenlabs', 'whisper_compatible'], true)) {
+        if (is_string($tx) && in_array($tx, self::TRANSCRIPTION_PROVIDERS, true)) {
             $mapped = $tx === 'whisper_compatible' ? 'whisper_compatible' : 'eleven';
             if (! config()->has($txAppliedKey)) {
                 config([$txBaseKey => config('ai.default_for_transcription', 'eleven')]);
@@ -148,9 +148,12 @@ class InstanceSettings
         }
 
         $cohereModel = $values['cohereModel'] ?? null;
-        if (is_string($cohereModel) && in_array($cohereModel, CohereLanguageSupport::MODELS, true)) {
-            config(['subtitles.cohere.model' => $cohereModel]);
-        }
+        $this->applyOverridableConfig(
+            'subtitles.cohere.model',
+            'subtitles.cohere._base_model',
+            'subtitles.cohere._applied_model',
+            is_string($cohereModel) && in_array($cohereModel, CohereLanguageSupport::MODELS, true) ? $cohereModel : null,
+        );
     }
 
     public function transcriptionProvider(): string
@@ -211,6 +214,22 @@ class InstanceSettings
             $settings = $this->lockForUpdate();
             $values = $settings->values;
             foreach ($patch['providers'] ?? [] as $provider => $fields) {
+                $previousBaseUrl = $values['providers'][$provider]['baseUrl']
+                    ?? (isset(self::PROVIDERS[$provider]['url']) ? config(self::PROVIDERS[$provider]['url']) : null);
+                $hasNewApiKey = is_string($fields['apiKey'] ?? null) && trim($fields['apiKey']) !== '';
+                $incomingBaseUrl = array_key_exists('baseUrl', $fields) && is_string($fields['baseUrl'])
+                    ? trim($fields['baseUrl'])
+                    : null;
+
+                if (
+                    (self::PROVIDERS[$provider]['customEndpoint'] ?? false) === true
+                    && array_key_exists('baseUrl', $fields)
+                    && ! $hasNewApiKey
+                    && ProviderEndpointUrl::origin($incomingBaseUrl) !== ProviderEndpointUrl::origin($previousBaseUrl)
+                ) {
+                    $values['providers'][$provider]['apiKey'] = null;
+                }
+
                 foreach ($fields as $field => $value) {
                     if ($field === 'apiKey' && is_string($value) && trim($value) === '') {
                         continue;

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://transcribed-subtitle-extension.local/schemas/partial-track-response.schema.json",
   "title": "PartialTrackResponse",
-  "description": "Cues available for a still-running subtitle job. Stable source cues append as contiguous transcription chunks arrive; translations and romanization fill in per batch as the pipeline progresses. Tokens are never included: word cards need the finalized track.",
+  "description": "Cues available for a still-running subtitle job. Stable source cues append as contiguous transcription chunks arrive; translations, romanization, and fast-tier tokenized words fill in per batch as the pipeline progresses.",
   "type": "object",
   "additionalProperties": false,
   "required": [

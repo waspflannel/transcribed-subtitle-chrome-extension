@@ -1,6 +1,7 @@
 import { interfaceLocale, t } from '../../utils/i18n';
 import type { PanelState } from '../../utils/messages';
 import type { InstanceSettings, UpdateInstanceSettings } from '../../utils/contracts';
+import { escapeHtml } from '../../utils/html';
 import {
   API_PROVIDERS,
   isLoopbackEndpointUrl,
@@ -51,24 +52,34 @@ export function bindInstanceSettings(
   const setBusy = (next: boolean): void => {
     busy = next;
     for (const button of root.querySelectorAll<HTMLButtonElement>(
-      '[data-provider-form] button, [data-add-provider-form] button, [data-add-transcription-form] button, [data-retention-form] button',
+      '[data-provider-form] button, [data-add-provider-form] button, [data-add-transcription-form] button, [data-retention-form] button, [data-transcription-choice], [data-cohere-model]',
     )) {
       button.disabled = next;
     }
   };
 
   for (const button of transcriptionButtons) {
-    button.addEventListener('click', () => {
+    button.addEventListener('click', async () => {
       const choice = button.dataset.transcriptionChoice as TranscriptionProviderId | undefined;
       if (!choice || busy) return;
-      void save({ transcriptionProvider: choice });
+      setBusy(true);
+      try {
+        await save({ transcriptionProvider: choice });
+      } finally {
+        setBusy(false);
+      }
     });
   }
   for (const button of cohereModelButtons) {
-    button.addEventListener('click', () => {
+    button.addEventListener('click', async () => {
       const model = button.dataset.cohereModel as 'cohere-transcribe-2.0' | 'cohere-transcribe-2.0-nano' | undefined;
       if (!model || busy) return;
-      void save({ transcriptionProvider: 'cohere_local', cohereModel: model });
+      setBusy(true);
+      try {
+        await save({ transcriptionProvider: 'cohere_local', cohereModel: model });
+      } finally {
+        setBusy(false);
+      }
     });
   }
   const submitProviderPatch = async (
@@ -160,9 +171,10 @@ export function bindInstanceSettings(
       if (modelWrap) modelWrap.hidden = !spec.customizableModel;
 
       if (spec.customEndpoint) {
-        const savedLabel = providerState && 'label' in providerState && typeof providerState.label === 'string'
-          ? providerState.label
+        const rawLabel = providerState && 'label' in providerState && typeof providerState.label === 'string'
+          ? providerState.label.trim()
           : '';
+        const savedLabel = rawLabel && !['Custom', 'OpenAI Whisper'].includes(rawLabel) ? rawLabel : '';
         const savedBaseUrl = providerState && 'baseUrl' in providerState && typeof providerState.baseUrl === 'string'
           ? providerState.baseUrl
           : ('defaultBaseUrl' in spec ? spec.defaultBaseUrl ?? '' : '');
@@ -287,20 +299,20 @@ export function bindInstanceSettings(
               row.className = 'prow provider-field';
               row.dataset.providerRow = spec.id;
               const endpointFields = spec.customEndpoint
-                ? `<label class="field" for="${spec.id}Label"><span data-i18n="Name">${t('Name')}</span><input id="${spec.id}Label" type="text" name="${spec.id}Label" maxlength="60" autocomplete="off" spellcheck="false"></label>
-                   <label class="field" for="${spec.id}BaseUrl"><span data-i18n="Base URL">${t('Base URL')}</span><input id="${spec.id}BaseUrl" type="url" name="${spec.id}BaseUrl" maxlength="512" autocomplete="off" spellcheck="false" required></label>`
+                ? `<label class="field" for="${spec.id}Label"><span data-i18n="Name">${escapeHtml(t('Name'))}</span><input id="${spec.id}Label" type="text" name="${spec.id}Label" maxlength="60" autocomplete="off" spellcheck="false"></label>
+                   <label class="field" for="${spec.id}BaseUrl"><span data-i18n="Base URL">${escapeHtml(t('Base URL'))}</span><input id="${spec.id}BaseUrl" type="url" name="${spec.id}BaseUrl" maxlength="512" autocomplete="off" spellcheck="false" required></label>`
                 : '';
               const modelField = spec.customizableModel
-                ? `<label class="field" for="${spec.id}Model"><span data-i18n="desired-model-slug">${t('desired-model-slug')}</span><input id="${spec.id}Model" type="text" name="${spec.id}Model" placeholder="${spec.defaultModel || 'desired-model-slug'}" maxlength="128" autocomplete="off" spellcheck="false"></label>`
+                ? `<label class="field" for="${spec.id}Model"><span data-i18n="desired-model-slug">${escapeHtml(t('desired-model-slug'))}</span><input id="${spec.id}Model" type="text" name="${spec.id}Model" placeholder="${escapeHtml(spec.defaultModel || 'desired-model-slug')}" maxlength="128" autocomplete="off" spellcheck="false"></label>`
                 : '';
-              row.innerHTML = `<summary class="row"><span class="row-key"><b data-provider-title="${spec.id}" data-i18n="${spec.label}">${t(spec.label)}</b><small data-provider-subtitle="${spec.id}"></small></span><span class="spacer"></span>
-                  <span class="row-status"><span data-provider-status="${spec.id}" role="img">✓</span><span data-provider-label="${spec.id}">${t('Ready')}</span></span><span class="chev" data-icon="chevron" aria-hidden="true"></span></summary>
+              row.innerHTML = `<summary class="row"><span class="row-key"><b data-provider-title="${spec.id}" data-i18n="${escapeHtml(spec.label)}">${escapeHtml(t(spec.label))}</b><small data-provider-subtitle="${spec.id}"></small></span><span class="spacer"></span>
+                  <span class="row-status"><span data-provider-status="${spec.id}" role="img">✓</span><span data-provider-label="${spec.id}">${escapeHtml(t('Ready'))}</span></span><span class="chev" data-icon="chevron" aria-hidden="true"></span></summary>
                 <form class="prow-body" data-provider-form="${spec.id}">
                   ${endpointFields}
                   ${modelField}
-                  <label class="field" for="${spec.id}Key"><span data-i18n="API key">${t('API key')}</span><input id="${spec.id}Key" type="password" name="${spec.id}Key" autocomplete="new-password" maxlength="4096" placeholder="${t('Leave blank to keep saved key')}" data-i18n-placeholder="Leave blank to keep saved key"></label>
-                  <div class="hstack"><button type="submit" class="btn sm" data-i18n="Save changes">${t('Save changes')}</button>
-                    <button type="button" class="btn sm danger provider-remove" data-provider-remove="${spec.id}" name="${spec.id}Clear" data-i18n="Remove">${t('Remove')}</button></div>
+                  <label class="field" for="${spec.id}Key"><span data-i18n="API key">${escapeHtml(t('API key'))}</span><input id="${spec.id}Key" type="password" name="${spec.id}Key" autocomplete="new-password" maxlength="4096" placeholder="${escapeHtml(t('Leave blank to keep saved key'))}" data-i18n-placeholder="Leave blank to keep saved key"></label>
+                  <div class="hstack"><button type="submit" class="btn sm" data-i18n="Save changes">${escapeHtml(t('Save changes'))}</button>
+                    <button type="button" class="btn sm danger provider-remove" data-provider-remove="${spec.id}" name="${spec.id}Clear" data-i18n="Remove">${escapeHtml(t('Remove'))}</button></div>
                 </form>`;
 
               const form = row.querySelector<HTMLFormElement>(`[data-provider-form="${spec.id}"]`)!;
@@ -326,6 +338,18 @@ export function bindInstanceSettings(
                     baseUrlInput.reportValidity?.();
                     return;
                   }
+                  if (!isLoopbackEndpointUrl(nextBaseUrl) && !nextKeyVal) {
+                    const prevUrl = (latestInstanceSettings?.providers[spec.id] as { baseUrl?: string | null } | undefined)?.baseUrl ?? '';
+                    const originChanged = prevUrl !== '' && (() => {
+                      try { return new URL(prevUrl).origin !== new URL(nextBaseUrl).origin; } catch { return true; }
+                    })();
+                    if (originChanged) {
+                      keyInput.required = true;
+                      keyInput.reportValidity?.();
+                      keyInput.required = false;
+                      return;
+                    }
+                  }
                   fields.baseUrl = nextBaseUrl;
                   const nextLabel = labelInput.value.trim();
                   fields.label = nextLabel === '' ? null : nextLabel;
@@ -350,7 +374,10 @@ export function bindInstanceSettings(
                 const clearFields: ProviderPatchFields = spec.customEndpoint
                   ? { apiKey: null, baseUrl: null, model: null, label: null }
                   : { apiKey: null };
-                void submitProviderPatch(spec.id, clearFields, 'Key removed.', [keyInput]);
+                const extraPatch = spec.id === 'whisper_compatible' && latestInstanceSettings?.transcriptionProvider === 'whisper_compatible'
+                  ? { transcriptionProvider: 'elevenlabs' as const }
+                  : undefined;
+                void submitProviderPatch(spec.id, clearFields, 'Key removed.', [keyInput], extraPatch);
               });
 
               options.host.append(row);
@@ -370,9 +397,10 @@ export function bindInstanceSettings(
           const labelEl = options.host.querySelector<HTMLElement>(`[data-provider-label="${spec.id}"]`);
           if (labelEl) labelEl.textContent = t('Ready');
 
-          const savedLabel = providerState && 'label' in providerState && typeof providerState.label === 'string'
-            ? providerState.label
+          const rawLabel = providerState && 'label' in providerState && typeof providerState.label === 'string'
+            ? providerState.label.trim()
             : '';
+          const savedLabel = rawLabel && !['Custom', 'OpenAI Whisper'].includes(rawLabel) ? rawLabel : '';
           const titleEl = options.host.querySelector<HTMLElement>(`[data-provider-title="${spec.id}"]`);
           if (titleEl) {
             titleEl.textContent = spec.customEndpoint && savedLabel ? savedLabel : t(spec.label);
@@ -509,20 +537,28 @@ export function bindInstanceSettings(
       }
       if (transcriptionSummary) {
         transcriptionSummary.textContent = activeTranscription === 'cohere_local'
-          ? `Cohere ${cohere?.model === 'cohere-transcribe-2.0' ? '2.0' : '2.0 Nano'} (${cohere?.device ?? 'local'})`
+          ? t('Cohere {model} ({device})', {
+            model: cohere?.model === 'cohere-transcribe-2.0' ? '2.0' : '2.0 Nano',
+            device: cohere?.device ?? t('local'),
+          })
           : activeTranscription === 'whisper_compatible'
-            ? settings.providers.whisper_compatible?.label || 'OpenAI Whisper'
-            : 'ElevenLabs Scribe';
+            ? ((settings.providers.whisper_compatible?.label && settings.providers.whisper_compatible.label !== 'OpenAI Whisper')
+              ? settings.providers.whisper_compatible.label
+              : t('OpenAI Whisper'))
+            : t('ElevenLabs Scribe');
       }
       if (transcriptionBadge) {
         transcriptionBadge.textContent = activeTranscription === 'cohere_local'
-          ? (cohere?.configured ? '✓ Ready' : '✕ Offline')
+          ? (cohere?.configured ? `✓ ${t('Ready')}` : `✕ ${t('Offline')}`)
           : (settings.providers[activeTranscription]?.configured ? '✓' : '✕');
       }
       if (cohereStatus) {
         cohereStatus.textContent = cohere?.configured
-          ? `Local sidecar ready (${cohere.backend ?? 'auto'}/${cohere.device ?? 'cpu'}) · 14 native languages${settings.providers.elevenlabs.configured ? ' (ElevenLabs fallback active for others)' : ''}.`
-          : 'Start local Cohere ASR sidecar (-WithLocalAsr) or switch to ElevenLabs.';
+          ? t('Local sidecar ready ({backend}/{device}) · 14 native languages.', {
+            backend: cohere.backend ?? 'auto',
+            device: cohere.device ?? 'cpu',
+          }) + (settings.providers.elevenlabs.configured ? ` ${t('(ElevenLabs fallback active for others)')}` : '')
+          : t('Start local Cohere ASR sidecar (-WithLocalAsr) or switch to ElevenLabs.');
       }
 
       configuredTranscriptionList.render(settings);

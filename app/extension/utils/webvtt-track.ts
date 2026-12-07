@@ -107,6 +107,20 @@ export function bindWebVttTrackToVideo<TCue extends WebVttBindableCue>(
     if (shifted.cues.length <= track.cues.length) {
       return false;
     }
+    for (let index = 0; index < track.cues.length; index += 1) {
+      const prevCue = track.cues[index];
+      const nextCue = shifted.cues[index];
+      if (
+        !prevCue
+        || !nextCue
+        || prevCue.cueId !== nextCue.cueId
+        || prevCue.startMs !== nextCue.startMs
+        || prevCue.endMs !== nextCue.endMs
+        || prevCue.sourceText !== nextCue.sourceText
+      ) {
+        return false;
+      }
+    }
     const added = shifted.cues.slice(track.cues.length);
     for (const cue of added) {
       const vttCue = new VTTCue(cue.startMs / 1000, cue.endMs / 1000, webVttCueText(cue.sourceText));

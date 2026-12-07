@@ -67,7 +67,7 @@ async function sendJobDelete(job: PendingJobDelete): Promise<void> {
     } catch (error) {
       if (!(error instanceof SubtitleApiError && error.code === 'not_found')) throw error;
     }
-    if (job.trackId) await forgetRememberedTrack(job.youtubeVideoId, job.trackId);
+    if (job.trackId) await forgetRememberedTrack(job.youtubeVideoId, job.trackId, jobId);
     runtime.cachedPanelJobHistory = runtime.cachedPanelJobHistory.filter(item => item.jobId !== jobId);
   } catch (error) {
     console.warn('extension.pending_delete_failed', {

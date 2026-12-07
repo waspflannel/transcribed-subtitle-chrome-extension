@@ -5,6 +5,7 @@ namespace App\Jobs;
 use App\Services\Subtitles\SubtitleRefinementPipeline;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
+use Throwable;
 
 class RefineSubtitleTrackJob implements ShouldQueue
 {
@@ -25,5 +26,10 @@ class RefineSubtitleTrackJob implements ShouldQueue
     public function handle(SubtitleRefinementPipeline $pipeline): void
     {
         $pipeline->refine($this->subtitleJobId, $this->refinementRunId);
+    }
+
+    public function failed(Throwable $exception): void
+    {
+        app(SubtitleRefinementPipeline::class)->markFailed($this->subtitleJobId, $this->refinementRunId);
     }
 }

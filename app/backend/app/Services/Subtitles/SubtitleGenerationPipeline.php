@@ -2,6 +2,7 @@
 
 namespace App\Services\Subtitles;
 
+use App\Ai\SubtitleModel;
 use App\Exceptions\SubtitleProcessingException;
 use App\Jobs\AnalyzeSubtitleCueBatch;
 use App\Jobs\MergeSubtitleTranscript;
@@ -107,10 +108,13 @@ class SubtitleGenerationPipeline
                 $job->transcription_model,
             );
 
-            $hotPath = app(StreamingHotPathOrchestrator::class);
-            if ($hotPath->isEligible($job, $hasBrowserCaptions, $cached !== null)) {
-                $hotPath->execute($job, $runId, $cached, $hasBrowserCaptions);
+            if ($job->use_creator_captions && ! $hasBrowserCaptions && ! $this->artifacts->hasArtifact($job, 'creator_captions')) {
+                $this->artifacts->putCreatorCaptions($job, app(YouTubeCreatorCaptions::class)->fetch($job));
+            }
 
+            $hotPath = app(StreamingHotPathOrchestrator::class);
+            if ($hotPath->isEligible($job, $hasBrowserCaptions, $cached !== null)
+                && $hotPath->execute($job, $runId, $cached, $hasBrowserCaptions)) {
                 return;
             }
 
@@ -119,10 +123,6 @@ class SubtitleGenerationPipeline
                 $this->continueWithBrowserCaptions($job);
 
                 return;
-            }
-
-            if ($job->use_creator_captions && ! $this->artifacts->hasArtifact($job, 'creator_captions')) {
-                $this->artifacts->putCreatorCaptions($job, app(YouTubeCreatorCaptions::class)->fetch($job));
             }
             // A cached transcript for this video makes acquire, optimize, and
             // transcribe unnecessary -- roughly 45% of a job's wall time.
@@ -715,7 +715,8 @@ class SubtitleGenerationPipeline
                 $audioDurationSeconds = (int) ($job->video_duration_seconds
                     ?? $this->artifacts->transcript($job)->durationSeconds ?? 0);
                 $job->track()->delete();
-                $twoSpeed = (bool) config('subtitles.two_speed.enabled', true);
+                $twoSpeed = (bool) config('subtitles.two_speed.enabled', true)
+                    && ! in_array(SubtitleModel::forJob($job)->provider, ['codex', 'claude'], true);
                 $track = $this->tracks->generate(
                     job: $job,
                     enrichment: $analyzed,
@@ -804,12 +805,8 @@ class SubtitleGenerationPipeline
             ]);
         }
 
-        $orderedChunkJobs = array_values($this->chunker->orderChunksForPlayhead(
-            $chunkJobs,
-            $currentJob->playhead_seconds,
-            static fn (TranscribeSubtitleAudioChunk $chunk): float => $chunk->nominalStartSeconds,
-            static fn (TranscribeSubtitleAudioChunk $chunk): ?float => $chunk->nominalEndSeconds,
-        ));
+        // Keep chronological order so contiguous prefix streaming starts at chunk 0 without starvation.
+        $orderedChunkJobs = array_values($chunkJobs);
 
         $this->markJobRunning($currentJob, 'transcribing', 50);
         $this->logger->transcriptionStarted($currentJob);

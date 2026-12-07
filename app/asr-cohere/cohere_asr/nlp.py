@@ -122,7 +122,10 @@ def prepare_cues(
     """Tokenize and optionally romanize cues deterministically in-process."""
     prepared: list[dict[str, Any]] = []
     for cue in cues:
-        source_text = str(cue.get("sourceText", ""))
+        raw_text = cue.get("sourceText")
+        if raw_text is None:
+            raw_text = cue.get("text", "")
+        source_text = str(raw_text)
         raw_tokens = tokenize_text(source_text, source_language)
         tokens: list[dict[str, Any]] = []
         for idx, tok in enumerate(raw_tokens):

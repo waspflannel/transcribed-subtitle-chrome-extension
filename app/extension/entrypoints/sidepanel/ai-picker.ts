@@ -61,9 +61,13 @@ export function analysisReadiness(
   const providerState = state?.instanceSettings?.providers[selection.aiProvider];
   if (providerState && !providerState.configured) {
     const label = t(aiProviderLabel(selection.aiProvider));
-    const template = mode === 'lyrics'
-      ? 'Add a {provider} API key in Settings before replacing lyrics.'
-      : 'Add a {provider} API key in Settings before generating subtitles.';
+    const template = selection.aiProvider === 'openai_compatible'
+      ? (mode === 'lyrics'
+        ? 'Configure {provider} in Settings before replacing lyrics.'
+        : 'Configure {provider} in Settings before generating subtitles.')
+      : (mode === 'lyrics'
+        ? 'Add a {provider} API key in Settings before replacing lyrics.'
+        : 'Add a {provider} API key in Settings before generating subtitles.');
     return { message: t(template, { provider: label }), needsSettings: true };
   }
   return { message: '', needsSettings: false };
@@ -440,9 +444,17 @@ export function bindAiPicker(
 
         const titleEl = radio.closest('.provider-option')?.querySelector<HTMLElement>('.provider-main > b');
         const hint = root.querySelector<HTMLElement>(`[data-provider-hint="${id}"]`);
+        const spec = API_PROVIDERS.find(item => item.id === id);
         const providerState = id !== 'codex' && id !== 'claude' ? state?.instanceSettings?.providers[id] : undefined;
-        if (titleEl && id === 'openai_compatible' && providerState && 'label' in providerState && typeof providerState.label === 'string' && providerState.label.trim()) {
-          titleEl.textContent = providerState.label.trim();
+        if (titleEl && id === 'openai_compatible') {
+          const customLabel = providerState && 'label' in providerState && typeof providerState.label === 'string'
+            ? providerState.label.trim()
+            : '';
+          if (customLabel && customLabel !== 'Custom') {
+            titleEl.textContent = customLabel;
+          } else if (spec) {
+            titleEl.textContent = t(spec.label);
+          }
         }
         if (hint && providerState) {
           const model = 'model' in providerState && typeof providerState.model === 'string' ? providerState.model : '';
@@ -450,7 +462,11 @@ export function bindAiPicker(
           const summary = id === 'openai_compatible'
             ? [model, baseUrl].filter(Boolean).join(' · ')
             : model;
-          if (summary) hint.textContent = summary;
+          if (summary) {
+            hint.textContent = summary;
+          } else if (spec) {
+            hint.textContent = t(spec.hint);
+          }
         }
       }
 

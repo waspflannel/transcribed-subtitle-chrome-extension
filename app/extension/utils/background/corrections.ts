@@ -68,9 +68,13 @@ export async function enrichLearningTokenFromContent(message: Extract<Background
     if (!await isCurrentSession(sessionId))
         return { ok: true, stale: true };
     const freshState = runtime.tabSubtitleStates.get(tabId);
+    const matchingToken = freshState?.type === 'ready'
+        ? freshState.track.cues.find((cue) => cue.cueId === message.cueId)?.tokens.find((token) => token.index === message.tokenIndex)
+        : undefined;
     if (response.cueId !== message.cueId || response.token.index !== message.tokenIndex || freshState?.type !== 'ready' || freshState.track.trackId !== message.trackId
         || freshState.track.youtubeVideoId !== message.youtubeVideoId
-        || !freshState.track.cues.some((cue) => cue.cueId === message.cueId && cue.tokens.some((token) => token.index === message.tokenIndex))) {
+        || !matchingToken
+        || matchingToken.text !== response.token.text) {
         return { ok: true, stale: true };
     }
     const track = trackWithLearningToken(freshState.track, response.cueId, response.token);

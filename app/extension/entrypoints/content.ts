@@ -118,8 +118,25 @@ export default defineContentScript({
     window.addEventListener('scroll', schedulePlayerRecovery, true);
     const playerRecoveryTimer = window.setInterval(recoverPlayerBinding, 1000);
     let refinementRefreshPending = false;
+    let refinementRefreshAttempts = 0;
+    let refinementRefreshTrackKey = '';
+    const MAX_REFINEMENT_POLL_ATTEMPTS = 120;
     const refinementRefreshTimer = window.setInterval(() => {
-      if (refinementRefreshPending || subtitleState.type !== 'ready' || subtitleState.track.refinementStatus !== 'refining') return;
+      if (document.hidden || navigator.onLine === false) return;
+      if (refinementRefreshPending || subtitleState.type !== 'ready' || subtitleState.track.refinementStatus !== 'refining') {
+        if (subtitleState.type !== 'ready' || subtitleState.track.refinementStatus !== 'refining') {
+          refinementRefreshAttempts = 0;
+          refinementRefreshTrackKey = '';
+        }
+        return;
+      }
+      const trackKey = `${subtitleState.track.trackId}:${subtitleState.track.qualityTier ?? ''}`;
+      if (trackKey !== refinementRefreshTrackKey) {
+        refinementRefreshTrackKey = trackKey;
+        refinementRefreshAttempts = 0;
+      }
+      if (refinementRefreshAttempts >= MAX_REFINEMENT_POLL_ATTEMPTS) return;
+      refinementRefreshAttempts += 1;
       refinementRefreshPending = true;
       void hydrateContentState().finally(() => { refinementRefreshPending = false; });
     }, 3000);
@@ -179,9 +196,9 @@ export default defineContentScript({
       if (message.type === 'background.getPageSnapshot') {
         const videoDurationSeconds = currentVideoDurationSeconds();
         const playheadSeconds = currentPlayheadSeconds();
-        const captionTrack = findNonAsrPlayerCaptionTrack();
+        const page = parseYoutubePage(window.location.href);
 
-        if (!captionTrack) {
+        if (!page.supported) {
           sendResponse({
             ok: true,
             videoDurationSeconds,
@@ -191,7 +208,8 @@ export default defineContentScript({
           return false;
         }
 
-        void fetchCaptionTrackWebVtt(captionTrack)
+        void findNonAsrPlayerCaptionTrack(page.videoId)
+          .then((captionTrack) => (captionTrack ? fetchCaptionTrackWebVtt(captionTrack) : undefined))
           .then((prefetchedCaptions) => {
             sendResponse({
               ok: true,
@@ -548,7 +566,13 @@ export default defineContentScript({
         && activeVideo?.isConnected && activeVideo === findActiveYoutubeVideo(document)
         && subtitleStateMatchesCurrentPage(nextSubtitleState)
       ) {
+        const tierChanged = subtitleState.track.qualityTier !== nextSubtitleState.track.qualityTier;
         subtitleState = nextSubtitleState;
+        if (tierChanged) {
+          pendingTokenKeys.clear();
+          failedTokenKeys.clear();
+          overlay.clearPinnedToken();
+        }
         activeCue = nextSubtitleState.track.cues.find((cue) => cue.cueId === activeCue?.cueId) ?? null;
         updateOverlay();
         return;
@@ -1070,42 +1094,137 @@ export default defineContentScript({
       return Math.floor(currentTime);
     }
 
-    function findNonAsrPlayerCaptionTrack(): { languageCode: string; baseUrl: string } | undefined {
+    async function findNonAsrPlayerCaptionTrack(
+      videoId: string,
+    ): Promise<{ languageCode: string; baseUrl: string } | undefined> {
       try {
-        const globalPlayer = (window as unknown as {
-          ytInitialPlayerResponse?: {
-            captions?: {
-              playerCaptionsTracklistRenderer?: {
-                captionTracks?: Array<{ kind?: string; languageCode?: string; baseUrl?: string }>;
+        const bridgeResult = await requestMainWorldPlayerCaptions(videoId);
+        let tracks = bridgeResult?.tracks;
+        let defaultAudioLanguage = bridgeResult?.defaultAudioLanguage;
+
+        if (!tracks || tracks.length === 0) {
+          const globalPlayer = (window as unknown as {
+            ytInitialPlayerResponse?: {
+              videoDetails?: { videoId?: string };
+              captions?: {
+                playerCaptionsTracklistRenderer?: {
+                  captionTracks?: Array<{ kind?: string; languageCode?: string; baseUrl?: string; vssId?: string }>;
+                };
+              };
+              microformat?: {
+                playerMicroformatRenderer?: { defaultAudioLanguage?: string };
               };
             };
-          };
-        }).ytInitialPlayerResponse;
+          }).ytInitialPlayerResponse;
 
-        const tracks = globalPlayer?.captions?.playerCaptionsTracklistRenderer?.captionTracks;
-        if (!Array.isArray(tracks)) {
+          if (globalPlayer?.videoDetails?.videoId === videoId) {
+            defaultAudioLanguage = globalPlayer.microformat?.playerMicroformatRenderer?.defaultAudioLanguage;
+            const rawTracks = globalPlayer.captions?.playerCaptionsTracklistRenderer?.captionTracks;
+            if (Array.isArray(rawTracks)) {
+              tracks = rawTracks.filter(
+                (track): track is { kind?: string; languageCode: string; baseUrl: string; vssId?: string } =>
+                  Boolean(track)
+                  && track.kind !== 'asr'
+                  && typeof track.languageCode === 'string'
+                  && track.languageCode !== ''
+                  && typeof track.baseUrl === 'string'
+                  && track.baseUrl.startsWith('https://www.youtube.com/api/timedtext'),
+              );
+            }
+          }
+        }
+
+        if (!Array.isArray(tracks) || tracks.length === 0) {
           return undefined;
         }
 
-        for (const track of tracks) {
-          if (
-            track?.kind !== 'asr'
-            && typeof track?.languageCode === 'string'
-            && track.languageCode !== ''
-            && typeof track?.baseUrl === 'string'
-            && track.baseUrl.startsWith('https://www.youtube.com/api/timedtext')
-          ) {
-            return {
-              languageCode: track.languageCode,
-              baseUrl: track.baseUrl,
-            };
-          }
+        const requestedSource = settings.sourceLanguage;
+        if (requestedSource !== 'auto') {
+          const expectedTag = languageTag(requestedSource).toLowerCase();
+          return tracks.find((track) => captionLanguageMatches(track.languageCode, expectedTag));
         }
+
+        if (defaultAudioLanguage) {
+          return tracks.find((track) => captionLanguageMatches(track.languageCode, defaultAudioLanguage!));
+        }
+
+        return undefined;
       } catch {
         // Ignore unavailable player metadata.
       }
 
       return undefined;
+    }
+
+    function captionLanguageMatches(trackLanguage: string, expectedLanguage: string): boolean {
+      const a = trackLanguage.trim().toLowerCase().split(/[-_]/)[0];
+      const b = expectedLanguage.trim().toLowerCase().split(/[-_]/)[0];
+      return Boolean(a && b && a === b);
+    }
+
+    function requestMainWorldPlayerCaptions(videoId: string): Promise<{
+      tracks: Array<{ kind?: string; languageCode: string; baseUrl: string; vssId?: string }>;
+      defaultAudioLanguage?: string;
+    } | undefined> {
+      return new Promise((resolve) => {
+        const requestId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+        let settled = false;
+        const finish = (value?: {
+          tracks: Array<{ kind?: string; languageCode: string; baseUrl: string; vssId?: string }>;
+          defaultAudioLanguage?: string;
+        }): void => {
+          if (settled) return;
+          settled = true;
+          window.clearTimeout(timer);
+          window.removeEventListener('message', onMessage);
+          resolve(value);
+        };
+
+        const onMessage = (event: MessageEvent): void => {
+          if (event.source !== window || !event.data || typeof event.data !== 'object') return;
+          const data = event.data as {
+            channel?: unknown;
+            type?: unknown;
+            requestId?: unknown;
+            videoId?: unknown;
+            tracks?: unknown;
+            defaultAudioLanguage?: unknown;
+          };
+          if (
+            data.channel !== 'tse-youtube-player-bridge'
+            || data.type !== 'captions-response'
+            || data.requestId !== requestId
+            || data.videoId !== videoId
+          ) {
+            return;
+          }
+          const tracks = Array.isArray(data.tracks)
+            ? data.tracks.filter(
+              (item): item is { kind?: string; languageCode: string; baseUrl: string; vssId?: string } =>
+                Boolean(item)
+                && typeof item === 'object'
+                && typeof (item as { languageCode?: unknown }).languageCode === 'string'
+                && typeof (item as { baseUrl?: unknown }).baseUrl === 'string',
+            )
+            : [];
+          finish({
+            tracks,
+            ...(typeof data.defaultAudioLanguage === 'string' ? { defaultAudioLanguage: data.defaultAudioLanguage } : {}),
+          });
+        };
+
+        const timer = window.setTimeout(() => finish(undefined), 250);
+        window.addEventListener('message', onMessage);
+        window.postMessage(
+          {
+            channel: 'tse-youtube-player-bridge',
+            type: 'get-captions',
+            requestId,
+            videoId,
+          },
+          window.location.origin,
+        );
+      });
     }
 
     async function fetchCaptionTrackWebVtt(track: { languageCode: string; baseUrl: string }): Promise<{
@@ -1152,10 +1271,11 @@ export default defineContentScript({
         return;
       }
 
-      const { trackId, youtubeVideoId } = subtitleState.track;
+      const { trackId, youtubeVideoId, qualityTier } = subtitleState.track;
       const epoch = stateEpoch;
       const isCurrent = (): boolean => !disposed && epoch === stateEpoch
         && subtitleState.type === 'ready' && subtitleState.track.trackId === trackId
+        && subtitleState.track.qualityTier === qualityTier
         && subtitleState.track.youtubeVideoId === youtubeVideoId
         && subtitleStateMatchesCurrentPage(subtitleState);
 

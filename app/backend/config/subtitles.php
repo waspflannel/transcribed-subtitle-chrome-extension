@@ -52,7 +52,7 @@ return [
     'audio_preparation' => [
         'direct_chunks' => (bool) env('SUBTITLE_AUDIO_DIRECT_CHUNKS', true),
         'inline_direct_optimization' => (bool) env('SUBTITLE_AUDIO_INLINE_DIRECT_OPTIMIZATION', true),
-        'stream_copy_m4a_chunks' => (bool) env('SUBTITLE_AUDIO_STREAM_COPY_M4A_CHUNKS', true),
+        'stream_copy_m4a_chunks' => (bool) env('SUBTITLE_AUDIO_STREAM_COPY_M4A_CHUNKS', false),
         'ffmpeg_binary' => env('FFMPEG_BINARY', 'ffmpeg'),
         'ffmpeg_timeout_seconds' => (int) env('SUBTITLE_AUDIO_PREP_FFMPEG_TIMEOUT_SECONDS', 600),
     ],
@@ -64,6 +64,7 @@ return [
     'two_speed' => [
         'enabled' => (bool) env('SUBTITLE_TWO_SPEED_ENABLED', true),
         'refinement_enabled' => (bool) env('SUBTITLE_TWO_SPEED_REFINEMENT_ENABLED', true),
+        'refinement_batch_max_cues' => (int) env('SUBTITLE_TWO_SPEED_REFINEMENT_BATCH_MAX_CUES', 25),
         'sidecar_nlp_enabled' => (bool) env('SUBTITLE_SIDECAR_NLP_ENABLED', true),
     ],
 

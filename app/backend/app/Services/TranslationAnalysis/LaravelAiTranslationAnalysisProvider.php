@@ -45,15 +45,19 @@ class LaravelAiTranslationAnalysisProvider
         $input = $this->analysisInput($batch, $allCues, $sourceLanguage, $targetLanguage, $includeTranslation, $includeRomanization);
         if ($job !== null && config('subtitles.translation_context.enabled', true)) {
             $artifacts = app(SubtitleJobArtifactStore::class);
+            $text = '';
             if ($artifacts->hasArtifact($job, SubtitleJobArtifactStore::TRANSCRIPT)) {
                 $transcript = $artifacts->transcript($job);
                 $text = $job->transcript_source === 'creator_captions'
                     ? ($artifacts->creatorCaptions($job)['text'] ?? '')
                     : implode(' ', array_map(fn ($segment): string => $segment->text, $transcript->segments));
-                $limit = max(0, (int) config('subtitles.translation_context.max_characters', 60000));
-                if ($limit > 0) {
-                    $input = ['fullTranscript' => mb_substr($text, 0, $limit), ...$input];
-                }
+            } elseif ($job->refinement_status === 'refining' && $allCues !== []) {
+                $text = implode(' ', array_map(static fn (array $cue): string => (string) ($cue['sourceText'] ?? ''), $allCues));
+            }
+
+            $limit = max(0, (int) config('subtitles.translation_context.max_characters', 60000));
+            if ($limit > 0 && $text !== '') {
+                $input = ['fullTranscript' => mb_substr($text, 0, $limit), ...$input];
             }
         }
 
@@ -371,6 +375,7 @@ class LaravelAiTranslationAnalysisProvider
                     fn (): array => app(ClaudeCodeService::class)->prompt($agent, $input, $selection));
             }
             $agent->fastMode = $selection->fastMode;
+            $agent->selectedProvider = $selection->provider;
             $response = app(ProviderAdmission::class)->run($selection->provider, $job, fn () => $agent->prompt(
                 json_encode($input, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE),
                 provider: $selection->provider,

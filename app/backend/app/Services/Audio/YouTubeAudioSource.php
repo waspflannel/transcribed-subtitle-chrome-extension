@@ -18,8 +18,17 @@ class YouTubeAudioSource
         File::ensureDirectoryExists($workDirectory, 0700);
 
         try {
-            [$metadata, $durationSeconds] = $this->metadataForAcquire($youtubeUrl, $videoId);
-            $realPath = $this->directAudio($workDirectory, $metadata) ?? $this->downloadAudio($workDirectory, $metadata);
+            [$metadata, $durationSeconds, $fromPrefetch] = $this->metadataForAcquire($youtubeUrl, $videoId);
+            try {
+                $realPath = $this->directAudio($workDirectory, $metadata) ?? $this->downloadAudio($workDirectory, $metadata);
+            } catch (Throwable $downloadFailure) {
+                if (! $fromPrefetch || ! is_string($videoId) || $videoId === '') {
+                    throw $downloadFailure;
+                }
+                app(AudioPrefetchService::class)->forget($videoId);
+                [$metadata, $durationSeconds] = $this->validatedMetadata($youtubeUrl);
+                $realPath = $this->directAudio($workDirectory, $metadata) ?? $this->downloadAudio($workDirectory, $metadata);
+            }
             $sizeBytes = File::size($realPath);
 
             if ($sizeBytes < 1) {
@@ -48,62 +57,6 @@ class YouTubeAudioSource
     }
 
     /**
-     * Fetch only the opening N seconds of direct m4a audio for early first-cue availability.
-     */
-    public function acquireOpeningFirst(
-        string $youtubeUrl,
-        string $workDirectory,
-        ?string $videoId = null,
-        ?int $openingSeconds = null,
-    ): ?TemporaryAudioFile {
-        if (! config('subtitles.youtube.opening_first', true) || ! config('subtitles.youtube.direct_download', false)) {
-            return null;
-        }
-
-        $seconds = max(2, min(30, $openingSeconds ?? (int) config('subtitles.prefetch.opening_seconds', 6)));
-        File::ensureDirectoryExists($workDirectory, 0700);
-
-        try {
-            [$metadata, $durationSeconds] = $this->metadataForAcquire($youtubeUrl, $videoId);
-            $source = $this->validatedDirectAudioSource($metadata);
-
-            if ($source === null) {
-                return null;
-            }
-
-            $path = $workDirectory.DIRECTORY_SEPARATOR.'opening-audio.m4a';
-            $result = Process::timeout(min(30, (int) config('subtitles.youtube.download_timeout_seconds', 600)))
-                ->env($this->processEnvironment())->run([
-                    (string) config('subtitles.audio_preparation.ffmpeg_binary', 'ffmpeg'),
-                    '-hide_banner', '-nostdin', '-y', '-rw_timeout', '15000000',
-                    '-protocol_whitelist', 'https,tls,tcp', '-tls_verify', '1',
-                    '-headers', $source['headers'],
-                    '-ss', '0',
-                    '-t', (string) $seconds,
-                    '-i', $source['url'],
-                    '-vn', '-c:a', 'copy',
-                    $path,
-                ]);
-
-            if ($result->successful() && File::isFile($path) && File::size($path) > 0) {
-                return new TemporaryAudioFile(
-                    path: $path,
-                    directory: $workDirectory,
-                    durationSeconds: min($seconds, $durationSeconds),
-                    sizeBytes: File::size($path),
-                    mimeType: $this->mimeType($path),
-                );
-            }
-        } catch (Throwable) {
-            // Opening slice is opportunistic; full acquire() handles fallback cleanly.
-        }
-
-        File::delete($workDirectory.DIRECTORY_SEPARATOR.'opening-audio.m4a');
-
-        return null;
-    }
-
-    /**
      * @return array{array<string, mixed>, int}
      */
     public function extractValidatedMetadata(string $youtubeUrl): array
@@ -112,7 +65,7 @@ class YouTubeAudioSource
     }
 
     /**
-     * @return array{array<string, mixed>, int}
+     * @return array{array<string, mixed>, int, bool}
      */
     private function metadataForAcquire(string $youtubeUrl, ?string $videoId): array
     {
@@ -120,7 +73,7 @@ class YouTubeAudioSource
         if (is_string($videoId) && $videoId !== '') {
             $cached = $prefetch->get($videoId);
             if (is_array($cached['metadata'] ?? null) && is_int($cached['durationSeconds'] ?? null) && $cached['durationSeconds'] >= 1) {
-                return [$cached['metadata'], $cached['durationSeconds']];
+                return [$cached['metadata'], $cached['durationSeconds'], true];
             }
         }
 
@@ -134,7 +87,7 @@ class YouTubeAudioSource
             ]);
         }
 
-        return [$metadata, $durationSeconds];
+        return [$metadata, $durationSeconds, false];
     }
 
     /**

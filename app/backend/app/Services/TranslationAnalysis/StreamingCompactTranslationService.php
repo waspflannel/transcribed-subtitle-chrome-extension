@@ -3,12 +3,14 @@
 namespace App\Services\TranslationAnalysis;
 
 use App\Ai\Agents\CompactTranslationAgent;
+use App\Ai\SubtitleModel;
+use App\Exceptions\SubtitleProcessingException;
 use App\Models\SubtitleJob;
-use App\Services\ClaudeCode\ClaudeCodeService;
-use App\Services\Codex\CodexService;
 use App\Services\Subtitles\ProviderAdmission;
+use App\Services\Subtitles\ProviderExceptionPolicy;
 use App\Services\Text\SubtitleText;
 use Laravel\Ai\Streaming\Events\TextDelta;
+use Throwable;
 
 class StreamingCompactTranslationService
 {
@@ -30,10 +32,15 @@ class StreamingCompactTranslationService
         }
 
         $selection = $this->selector->select($job);
+        if (in_array($selection->provider, ['codex', 'claude'], true)) {
+            return [];
+        }
+
         $agent = new CompactTranslationAgent(
             sourceLanguage: $job->source_language,
             targetLanguage: $job->target_language,
         );
+        $agent->fastMode = $selection->fastMode;
 
         $lines = [];
         foreach ($cues as $cue) {
@@ -43,78 +50,69 @@ class StreamingCompactTranslationService
         }
         $prompt = implode("\n", $lines);
 
-        if ($selection->provider === 'codex') {
-            $raw = app(ProviderAdmission::class)->run($selection->provider, $job, static fn () => app(CodexService::class)->prompt($agent, ['prompt' => $prompt], $selection));
-            $text = is_array($raw) ? (string) ($raw['text'] ?? '') : (string) $raw;
-
-            return $this->parseLines($text, $cues, $onCueTranslated);
-        }
-
-        if ($selection->provider === 'claude') {
-            $raw = app(ProviderAdmission::class)->run($selection->provider, $job, static fn () => app(ClaudeCodeService::class)->prompt($agent, ['prompt' => $prompt], $selection));
-            $text = is_array($raw) ? (string) ($raw['text'] ?? '') : (string) $raw;
-
-            return $this->parseLines($text, $cues, $onCueTranslated);
-        }
-
         $translations = [];
         $validIndexes = array_flip(array_map(static fn (array $cue): int => (int) $cue['index'], $cues));
         $buffer = '';
 
-        app(ProviderAdmission::class)->run($selection->provider, $job, function () use (
-            $agent,
-            $prompt,
-            $selection,
-            &$buffer,
-            &$translations,
-            $validIndexes,
-            $onCueTranslated,
-        ): void {
-            $stream = $agent->stream(
+        try {
+            app(ProviderAdmission::class)->run($selection->provider, $job, function () use (
+                $agent,
                 $prompt,
-                provider: $selection->provider,
-                model: $selection->model,
-            );
+                $selection,
+                &$buffer,
+                &$translations,
+                $validIndexes,
+                $onCueTranslated,
+            ): void {
+                $stream = $agent->stream(
+                    $prompt,
+                    provider: $selection->provider,
+                    model: $selection->model,
+                );
 
-            foreach ($stream as $event) {
-                $delta = $event instanceof TextDelta ? $event->delta : (is_string($event) ? $event : '');
-                if ($delta === '') {
-                    continue;
+                foreach ($stream as $event) {
+                    $delta = $event instanceof TextDelta ? $event->delta : (is_string($event) ? $event : '');
+                    if ($delta === '') {
+                        continue;
+                    }
+
+                    $buffer .= $delta;
+
+                    while (($newlinePos = strpos($buffer, "\n")) !== false) {
+                        $line = trim(substr($buffer, 0, $newlinePos));
+                        $buffer = substr($buffer, $newlinePos + 1);
+                        $this->consumeLine($line, $validIndexes, $translations, $onCueTranslated);
+                    }
                 }
 
-                $buffer .= $delta;
-
-                while (($newlinePos = strpos($buffer, "\n")) !== false) {
-                    $line = trim(substr($buffer, 0, $newlinePos));
-                    $buffer = substr($buffer, $newlinePos + 1);
-                    $this->consumeLine($line, $validIndexes, $translations, $onCueTranslated);
+                if ($stream->text !== null && $translations === [] && trim($buffer) === '') {
+                    $buffer = $stream->text;
                 }
-            }
-
-            if ($stream->text !== null && $translations === [] && trim($buffer) === '') {
-                $buffer = $stream->text;
-            }
-        });
+            });
+        } catch (Throwable $exception) {
+            throw ProviderExceptionPolicy::classify($exception, [
+                'provider' => $selection->provider,
+                'adapter' => SubtitleModel::adapter($selection->provider),
+                'agent' => CompactTranslationAgent::class,
+            ]);
+        }
 
         foreach (preg_split('/\R/u', trim($buffer)) ?: [] as $remainingLine) {
             $this->consumeLine(trim($remainingLine), $validIndexes, $translations, $onCueTranslated);
         }
 
-        return $translations;
-    }
-
-    /**
-     * @param  array<int, array<string, mixed>>  $cues
-     * @param  (callable(int, string): void)|null  $onCueTranslated
-     * @return array<int, string>
-     */
-    private function parseLines(string $text, array $cues, ?callable $onCueTranslated): array
-    {
-        $validIndexes = array_flip(array_map(static fn (array $cue): int => (int) $cue['index'], $cues));
-        $translations = [];
-
-        foreach (preg_split('/\R/u', $text) ?: [] as $line) {
-            $this->consumeLine(trim($line), $validIndexes, $translations, $onCueTranslated);
+        if (count($translations) < count($validIndexes)) {
+            throw SubtitleProcessingException::enrichmentFailed(
+                'Compact translation omitted one or more cues.',
+                [
+                    'provider' => $selection->provider,
+                    'adapter' => SubtitleModel::adapter($selection->provider),
+                    'agent' => CompactTranslationAgent::class,
+                    'reason' => 'incomplete_compact_translation',
+                    'expected' => count($validIndexes),
+                    'received' => count($translations),
+                ],
+            );
         }
 
         return $translations;

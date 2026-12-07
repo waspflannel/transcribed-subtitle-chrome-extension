@@ -8,6 +8,9 @@ param(
     [switch]$Restart,
     [switch]$Migrate,
     [switch]$SkipExtension,
+    [switch]$WithLocalAsr,
+    [ValidateRange(1, 65535)][int]$LocalAsrPort = 8787,
+    [string]$LocalAsrModel = "cohere-transcribe-2.0-nano",
     [switch]$DryRun
 )
 
@@ -154,7 +157,7 @@ if ($DryRun) {
 
 Write-Host "Quick start: $dockerSummary, $backendSummary, $workerSummary."
 
-if ((-not $skipDocker) -or (-not $skipMigrate) -or (-not $skipBackend) -or (-not $skipWorkers)) {
+if ((-not $skipDocker) -or (-not $skipMigrate) -or (-not $skipBackend) -or (-not $skipWorkers) -or $WithLocalAsr) {
     $launcherArgs = @{
         Port = $Port
         GracefulWorkerShutdownSeconds = 1
@@ -165,6 +168,11 @@ if ((-not $skipDocker) -or (-not $skipMigrate) -or (-not $skipBackend) -or (-not
     if ($skipMigrate) { $launcherArgs.SkipMigrate = $true }
     if ($skipBackend) { $launcherArgs.SkipBackend = $true }
     if ($skipWorkers) { $launcherArgs.SkipWorkers = $true }
+    if ($WithLocalAsr) {
+        $launcherArgs.WithLocalAsr = $true
+        $launcherArgs.LocalAsrPort = $LocalAsrPort
+        $launcherArgs.LocalAsrModel = $LocalAsrModel
+    }
     if (-not $FullWorkers) {
         $launcherArgs.GenerationWorkers = $GenerationWorkers
         $launcherArgs.BatchWorkers = $BatchWorkers

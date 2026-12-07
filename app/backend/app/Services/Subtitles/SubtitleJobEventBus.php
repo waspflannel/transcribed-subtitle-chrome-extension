@@ -113,6 +113,9 @@ class SubtitleJobEventBus
                 try {
                     $message = $pubsub->current();
                     if ($message === null) {
+                        usleep(50_000);
+                        $pubsub->next();
+
                         continue;
                     }
                     $kind = is_object($message) ? ($message->kind ?? null) : null;
@@ -127,13 +130,20 @@ class SubtitleJobEventBus
                     }
                     $pubsub->next();
                 } catch (Throwable) {
-                    // 1-second socket read timeout: verify deadline, abort state, and DB snapshot.
+                    // 1-second socket read timeout or disconnect: check DB snapshot and re-subscribe.
                     [$update, $terminal] = $emitIfChanged();
                     if ($update !== null) {
                         yield $update;
                     }
-                    if ($terminal) {
+                    if ($terminal || microtime(true) >= $deadline || connection_aborted()) {
                         break;
+                    }
+                    try {
+                        $client->disconnect();
+                        $pubsub = $client->pubSubLoop();
+                        $pubsub->subscribe($channel);
+                    } catch (Throwable) {
+                        usleep(250_000);
                     }
                 }
             }
@@ -170,18 +180,41 @@ class SubtitleJobEventBus
     {
         try {
             $config = config('database.redis.default', []);
-            if (! is_array($config) || blank($config['host'] ?? null)) {
+            if (! is_array($config)) {
                 return null;
             }
+
+            $url = is_string($config['url'] ?? null) && $config['url'] !== '' ? parse_url($config['url']) : false;
+            $host = is_array($url) && isset($url['host']) ? $url['host'] : ($config['host'] ?? null);
+            if (blank($host)) {
+                return null;
+            }
+
+            $scheme = is_array($url) && isset($url['scheme'])
+                ? strtolower((string) $url['scheme'])
+                : strtolower((string) ($config['scheme'] ?? 'tcp'));
+            if ($scheme === 'redis') {
+                $scheme = 'tcp';
+            } elseif ($scheme === 'rediss') {
+                $scheme = 'tls';
+            }
+
+            $port = is_array($url) && isset($url['port']) ? (int) $url['port'] : (int) ($config['port'] ?? 6379);
+            $username = is_array($url) && isset($url['user']) ? urldecode($url['user']) : ($config['username'] ?? null);
+            $password = is_array($url) && isset($url['pass']) ? urldecode($url['pass']) : ($config['password'] ?? null);
+            $database = is_array($url) && isset($url['path']) && trim($url['path'], '/') !== ''
+                ? (int) trim($url['path'], '/')
+                : (int) ($config['database'] ?? 0);
+
             $prefix = (string) config('database.redis.options.prefix', '');
 
             return new PredisClient([
-                'scheme' => 'tcp',
-                'host' => $config['host'],
-                'port' => (int) ($config['port'] ?? 6379),
-                'database' => (int) ($config['database'] ?? 0),
-                ...(! blank($config['username'] ?? null) ? ['username' => $config['username']] : []),
-                ...(! blank($config['password'] ?? null) ? ['password' => $config['password']] : []),
+                'scheme' => $scheme,
+                'host' => $host,
+                'port' => $port,
+                'database' => $database,
+                ...(! blank($username) ? ['username' => $username] : []),
+                ...(! blank($password) ? ['password' => $password] : []),
                 'timeout' => (float) ($config['timeout'] ?? 2.0),
                 'read_write_timeout' => 1.0,
             ], $prefix !== '' ? ['prefix' => $prefix] : []);

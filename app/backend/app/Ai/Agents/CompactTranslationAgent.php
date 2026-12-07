@@ -5,12 +5,16 @@ namespace App\Ai\Agents;
 use App\Ai\SubtitleModel;
 use App\Services\Languages\LanguageCatalog;
 use Laravel\Ai\Contracts\Agent;
+use Laravel\Ai\Contracts\HasProviderOptions;
+use Laravel\Ai\Enums\Lab;
 use Laravel\Ai\Promptable;
 use Stringable;
 
-class CompactTranslationAgent implements Agent
+class CompactTranslationAgent implements Agent, HasProviderOptions
 {
     use Promptable;
+
+    public bool $fastMode = false;
 
     public function __construct(
         public readonly string $sourceLanguage,
@@ -25,6 +29,30 @@ class CompactTranslationAgent implements Agent
     public function model(): string
     {
         return SubtitleModel::model();
+    }
+
+    public function timeout(): int
+    {
+        return (int) config('subtitles.enrichment.timeout_seconds', 120);
+    }
+
+    public function providerOptions(Lab|string $provider): array
+    {
+        $name = $provider instanceof Lab ? $provider->value : $provider;
+        $options = config("ai.providers.{$name}.provider_options", []);
+        if (! is_array($options)) {
+            $options = [];
+        }
+
+        if ($name === 'anthropic') {
+            return [
+                ...$options,
+                'output_config' => ['effort' => 'low'],
+                ...($this->fastMode ? ['speed' => 'fast'] : []),
+            ];
+        }
+
+        return $options;
     }
 
     public function instructions(): Stringable|string

@@ -24,6 +24,7 @@ ISO1_TO_CATALOG: dict[str, str] = {
     "zh-cn": "cmn",
     "zh-tw": "cmn",
     "zho": "cmn",
+    "chinese": "cmn",
 }
 
 

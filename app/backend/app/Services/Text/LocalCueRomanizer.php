@@ -2,12 +2,16 @@
 
 namespace App\Services\Text;
 
+use App\Services\Languages\LanguageCatalog;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Throwable;
 use Transliterator;
 
 class LocalCueRomanizer
 {
+    private const CIRCUIT_KEY = 'cohere_sidecar_nlp_circuit_open';
+
     public function romanize(string $sourceText, string $language): ?string
     {
         $cleaned = SubtitleText::collapseWhitespace($sourceText);
@@ -18,6 +22,13 @@ class LocalCueRomanizer
         $sidecarResult = $this->romanizeViaSidecar($cleaned, $language);
         if ($sidecarResult !== null) {
             return $sidecarResult;
+        }
+
+        // ICU Any-Latin transliterates Han characters as Mandarin Pinyin, which is
+        // wrong for Japanese (Kanji/Kana) and Cantonese; leave them to Speed 2 AI.
+        $normalizedLang = LanguageCatalog::normalizeCode($language) ?? strtolower(trim($language));
+        if (in_array($normalizedLang, ['jpn', 'yue'], true)) {
+            return null;
         }
 
         if (class_exists(Transliterator::class)) {
@@ -51,6 +62,14 @@ class LocalCueRomanizer
         }
 
         try {
+            if (Cache::get(self::CIRCUIT_KEY, false)) {
+                return null;
+            }
+        } catch (Throwable) {
+            // Ignore cache errors.
+        }
+
+        try {
             $request = Http::acceptJson()->connectTimeout(0.5)->timeout(2);
             $token = config('subtitles.cohere.token');
             if (is_string($token) && $token !== '') {
@@ -58,12 +77,19 @@ class LocalCueRomanizer
             }
 
             $response = $request->post($url.'/v1/nlp/prepare', [
-                'cues' => [['text' => $text]],
-                'language' => $language,
+                'source_language' => $language,
                 'include_romanization' => true,
+                'cues' => [['cueId' => 'cue-0', 'index' => 0, 'sourceText' => $text]],
             ]);
 
             if (! $response->successful()) {
+                if ($response->serverError()) {
+                    try {
+                        Cache::put(self::CIRCUIT_KEY, true, now()->addSeconds(15));
+                    } catch (Throwable) {
+                    }
+                }
+
                 return null;
             }
 
@@ -73,6 +99,11 @@ class LocalCueRomanizer
                 ? SubtitleText::collapseWhitespace($romanization)
                 : null;
         } catch (Throwable) {
+            try {
+                Cache::put(self::CIRCUIT_KEY, true, now()->addSeconds(15));
+            } catch (Throwable) {
+            }
+
             return null;
         }
     }

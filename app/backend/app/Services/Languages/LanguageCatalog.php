@@ -90,6 +90,10 @@ class LanguageCatalog
 
     public static function iso639_1(string $code): ?string
     {
+        if ($code === 'yue') {
+            return 'zh';
+        }
+
         $language = self::languagesByCode()[$code] ?? null;
         if (! is_array($language) || ! is_array($language['aliases'] ?? null)) {
             return null;

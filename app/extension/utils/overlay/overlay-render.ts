@@ -52,7 +52,7 @@ export function renderOverlayContent(
           <span class="eyebrow">${escapeHtml(t("AI subtitles"))}</span>
           <span class="cue-time">${escapeHtml(formatCueTimeRange(cue))}</span>
           ${track.qualityTier === 'fast' && track.refinementStatus === 'refining'
-            ? `<span class="refining-badge" data-refining-badge>${escapeHtml('Refining')}</span>`
+            ? `<span class="refining-badge" data-refining-badge>${escapeHtml(t('Refining'))}</span>`
             : ''}
         </div>
         <div class="rail-main">

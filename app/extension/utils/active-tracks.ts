@@ -72,14 +72,19 @@ export async function getRememberedTrack(youtubeVideoId: string): Promise<TrackR
     rememberedTracksQueue = readOperation.then(() => undefined, () => undefined);
     return readOperation.then((track) => epoch === rememberedTracksEpoch ? track : null);
 }
-export async function forgetRememberedTrack(youtubeVideoId: string, expectedTrackId: string): Promise<void> {
+export async function forgetRememberedTrack(
+    youtubeVideoId: string,
+    expectedTrackId: string,
+    expectedJobId?: string,
+): Promise<void> {
     const write = rememberedTracksQueue.then(async () => {
         const storedTracks = await activeTracksStorage.getValue();
-        if (storedTracks[youtubeVideoId]?.track.trackId === expectedTrackId) {
+        const existingTrack = storedTracks[youtubeVideoId]?.track;
+        if (existingTrack && (existingTrack.trackId === expectedTrackId || (expectedJobId !== undefined && existingTrack.jobId === expectedJobId))) {
             delete storedTracks[youtubeVideoId];
             await activeTracksStorage.setValue(storedTracks);
         }
-        await deleteCachedTrack(youtubeVideoId, expectedTrackId);
+        await deleteCachedTrack(youtubeVideoId, expectedTrackId, undefined, expectedJobId);
     });
     rememberedTracksQueue = write.then(() => undefined, () => undefined);
     await write;

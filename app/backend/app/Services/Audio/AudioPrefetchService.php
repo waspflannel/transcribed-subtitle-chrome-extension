@@ -49,6 +49,19 @@ class AudioPrefetchService
         }
     }
 
+    public function forget(string $youtubeVideoId): void
+    {
+        if ($youtubeVideoId === '') {
+            return;
+        }
+
+        try {
+            Cache::forget($this->cacheKey($youtubeVideoId));
+        } catch (Throwable) {
+            // Best-effort eviction.
+        }
+    }
+
     /**
      * Warm metadata for a YouTube video ahead of clicking Generate.
      *

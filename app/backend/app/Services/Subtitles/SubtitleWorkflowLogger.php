@@ -82,12 +82,24 @@ class SubtitleWorkflowLogger
 
     public function transcriptionStarted(SubtitleJob $job): void
     {
+        $provider = $job->transcription_provider ?: 'elevenlabs';
+        $adapter = match ($provider) {
+            'cohere_local' => 'cohere-local-http',
+            'whisper_compatible' => 'whisper-http',
+            default => 'elevenlabs-http',
+        };
+        $model = $job->transcription_model ?: match ($provider) {
+            'cohere_local' => (string) config('subtitles.cohere.model', 'cohere-transcribe-2.0-nano'),
+            'whisper_compatible' => (string) config('ai.providers.whisper_compatible.models.transcription.default', 'whisper-1'),
+            default => (string) config('ai.providers.'.Lab::ElevenLabs->value.'.models.transcription.default'),
+        };
+
         Log::info('backend.transcription_started', [
             'job_id' => $job->public_id,
             'youtube_video_id' => $job->youtube_video_id,
-            'provider' => Lab::ElevenLabs->value,
-            'adapter' => 'elevenlabs-http',
-            'model' => (string) config('ai.providers.'.Lab::ElevenLabs->value.'.models.transcription.default'),
+            'provider' => $provider,
+            'adapter' => $adapter,
+            'model' => $model,
             'timestamps_granularity' => 'word',
             'ingestion_mode' => $job->transcription_ingestion_mode,
         ]);

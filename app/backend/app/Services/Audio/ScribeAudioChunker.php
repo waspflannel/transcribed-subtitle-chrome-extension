@@ -138,7 +138,7 @@ class ScribeAudioChunker
     public function extractChunk(TemporaryAudioFile $audio, int $index, float $startSeconds, float $endSeconds): TemporaryAudioFile
     {
         $streamCopyM4a = $audio->mimeType === 'audio/mp4'
-            && config('subtitles.audio_preparation.stream_copy_m4a_chunks', true);
+            && config('subtitles.audio_preparation.stream_copy_m4a_chunks', false);
         $chunkPath = $audio->directory.DIRECTORY_SEPARATOR.sprintf(
             $streamCopyM4a ? 'transcribe-chunk-%03d.m4a' : 'transcribe-chunk-%03d.flac',
             $index,

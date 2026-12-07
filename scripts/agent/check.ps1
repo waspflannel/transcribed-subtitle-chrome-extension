@@ -62,6 +62,29 @@ if (-not $SkipAppChecks) {
         Write-Host "No WXT extension detected."
     }
 
+    $AsrCohere = Join-Path $Root "app\asr-cohere"
+    if (Test-Path (Join-Path $AsrCohere "pyproject.toml")) {
+        $venvPython = Join-Path $AsrCohere ".venv\Scripts\python.exe"
+        $pythonCmd = if (Test-Path -LiteralPath $venvPython) {
+            $venvPython
+        } else {
+            (Get-Command python -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -First 1)
+        }
+        if ($pythonCmd) {
+            Push-Location $AsrCohere
+            try {
+                & $pythonCmd -m pytest -q
+                if ($LASTEXITCODE -ne 0) {
+                    throw "Cohere ASR sidecar pytest failed with exit code $LASTEXITCODE."
+                }
+            } finally {
+                Pop-Location
+            }
+        } else {
+            Write-Host "No Python runtime detected for app/asr-cohere; skipping pytest."
+        }
+    }
+
     & (Join-Path $Root 'scripts/ops/tests/release-checks.ps1')
     & (Join-Path $Root 'scripts/runtime/tests.ps1')
     if ($env:OS -eq 'Windows_NT') {

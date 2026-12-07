@@ -16,6 +16,11 @@ class CueAnalysisAgent extends SubtitleAgent
         public readonly bool $includeRomanization = false,
     ) {}
 
+    public function maxTokens(): int
+    {
+        return $this->selectedProvider === 'deepseek' ? 8192 : 16000;
+    }
+
     public function instructions(): Stringable|string
     {
         $rules = [

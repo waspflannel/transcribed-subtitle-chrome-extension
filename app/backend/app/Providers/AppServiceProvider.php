@@ -2,6 +2,7 @@
 
 namespace App\Providers;
 
+use App\Ai\Providers\SafeOpenAiCompatibleProvider;
 use App\Services\InstanceSettings;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Contracts\Events\Dispatcher;
@@ -16,7 +17,6 @@ use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 use Laravel\Ai\Ai;
 use Laravel\Ai\Providers\GroqProvider;
-use Laravel\Ai\Providers\OpenRouterProvider;
 use LogicException;
 
 class AppServiceProvider extends ServiceProvider
@@ -28,7 +28,7 @@ class AppServiceProvider extends ServiceProvider
         ini_set('zend.exception_ignore_args', '1');
 
         Ai::extend('cerebras', fn ($app, array $config): GroqProvider => new GroqProvider($config, $app->make(Dispatcher::class)));
-        Ai::extend('openai_compatible', fn ($app, array $config): OpenRouterProvider => new OpenRouterProvider([
+        Ai::extend('openai_compatible', fn ($app, array $config): SafeOpenAiCompatibleProvider => new SafeOpenAiCompatibleProvider([
             ...$config,
             'key' => filled($config['key'] ?? null) ? $config['key'] : 'local',
         ], $app->make(Dispatcher::class)));

@@ -41,7 +41,11 @@ class TranscriptionProviderResolver
         }
 
         if ($provider === 'cohere_local') {
-            if (CohereLanguageSupport::supports($sourceLanguage)) {
+            $cohereHealthy = ! CohereLanguageSupport::supports($sourceLanguage)
+                ? false
+                : ($this->cohere->healthSummary()['configured'] ?? false);
+
+            if (CohereLanguageSupport::supports($sourceLanguage) && $cohereHealthy) {
                 $model = $requestedModel && in_array($requestedModel, CohereLanguageSupport::MODELS, true)
                     ? $requestedModel
                     : $this->cohere->defaultModel();
@@ -61,17 +65,28 @@ class TranscriptionProviderResolver
                 ];
             }
 
-            throw new SubtitleProcessingException(
-                'transcription_language_unsupported',
-                'Cohere Transcribe 2 supports 14 languages natively. Configure ElevenLabs for fallback or choose a supported language.',
-                422,
-                ['source_language' => $sourceLanguage],
+            if (! CohereLanguageSupport::supports($sourceLanguage)) {
+                throw new SubtitleProcessingException(
+                    'transcription_language_unsupported',
+                    'Cohere Transcribe 2 supports 14 languages natively. Configure ElevenLabs for fallback or choose a supported language.',
+                    422,
+                    ['source_language' => $sourceLanguage],
+                );
+            }
+
+            throw SubtitleProcessingException::providerUnavailable(
+                'Local Cohere ASR sidecar is not ready. Start the sidecar or configure ElevenLabs.',
+                ['provider' => 'cohere_local'],
             );
         }
 
+        $resolvedModel = $provider === 'whisper_compatible' && is_string($requestedModel) && trim($requestedModel) !== ''
+            ? trim($requestedModel)
+            : $this->elevenlabs->forProvider($provider)->defaultModel();
+
         return [
             'provider' => $provider,
-            'model' => $this->elevenlabs->forProvider($provider)->defaultModel(),
+            'model' => $resolvedModel,
             'fallbackFrom' => null,
         ];
     }

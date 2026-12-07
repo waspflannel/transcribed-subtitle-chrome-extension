@@ -46,4 +46,5 @@ where = ["."]
 include = ["cohere_asr*"]
 
 [tool.pytest.ini_options]
+pythonpath = ["."]
 testpaths = ["tests"]

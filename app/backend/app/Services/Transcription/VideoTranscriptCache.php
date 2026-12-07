@@ -115,8 +115,16 @@ class VideoTranscriptCache
     ): string {
         $resolvedModel = trim((string) ($transcriptionModel ?: match ($transcriptionProvider) {
             'cohere_local' => config('subtitles.cohere.model', 'cohere-transcribe-2.0-nano'),
+            'whisper_compatible' => config('ai.providers.whisper_compatible.models.transcription.default', 'whisper-1'),
             default => config('ai.providers.'.Lab::ElevenLabs->value.'.models.transcription.default'),
         }));
+
+        if ($transcriptionProvider === 'whisper_compatible') {
+            $baseUrl = trim((string) config('ai.providers.whisper_compatible.url', ''));
+            if ($baseUrl !== '') {
+                $resolvedModel .= '@'.$baseUrl;
+            }
+        }
 
         $model = SubtitleProcessingVersion::transcriptCacheModel($resolvedModel, $transcriptionProvider);
 

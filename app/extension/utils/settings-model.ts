@@ -28,11 +28,11 @@ export interface ApiProviderSpec {
 
 export const API_PROVIDERS: readonly ApiProviderSpec[] = [
   { id: 'openai', label: 'OpenAI', defaultModel: 'gpt-6-luna', hint: 'API key · Best for non-Latin scripts', customizableModel: true },
-  { id: 'anthropic', label: 'Claude API', defaultModel: 'claude-sonnet-5-5', hint: 'API key', customizableModel: true },
+  { id: 'anthropic', label: 'Claude API', defaultModel: 'claude-opus-5-5', hint: 'API key', customizableModel: true },
   { id: 'gemini', label: 'Google Gemini', defaultModel: 'gemini-2.5-flash', hint: 'API key', customizableModel: true },
   { id: 'openrouter', label: 'OpenRouter', defaultModel: 'openai/gpt-4.1-mini', hint: 'API key · Any OpenRouter model', customizableModel: true },
   { id: 'cerebras', label: 'Cerebras', defaultModel: 'gpt-oss-120b', hint: 'API key · Fastest for Latin scripts', customizableModel: true },
-  { id: 'groq', label: 'Groq', defaultModel: 'llama-3.3-70b-versatile', hint: 'API key', customizableModel: true },
+  { id: 'groq', label: 'Groq', defaultModel: 'openai/gpt-oss-120b', hint: 'API key', customizableModel: true },
   { id: 'deepseek', label: 'DeepSeek', defaultModel: 'deepseek-chat', hint: 'API key', customizableModel: true },
   { id: 'mistral', label: 'Mistral', defaultModel: 'mistral-small-latest', hint: 'API key', customizableModel: true },
   { id: 'xai', label: 'xAI', defaultModel: 'grok-3-mini', hint: 'API key', customizableModel: true },

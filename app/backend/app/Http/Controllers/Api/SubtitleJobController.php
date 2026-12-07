@@ -14,6 +14,7 @@ use App\Http\Resources\SubtitleJobHistoryResource;
 use App\Http\Resources\SubtitleJobResource;
 use App\Http\Resources\SubtitleTrackLyricsCorrectionResource;
 use App\Http\Resources\SubtitleTrackResource;
+use App\Jobs\PrefetchSubtitleAudioJob;
 use App\Models\SubtitleJob;
 use App\Models\SubtitleTrackLyricsCorrection;
 use App\Services\Audio\AudioPrefetchService;
@@ -205,9 +206,40 @@ class SubtitleJobController extends Controller
     public function prefetch(PrefetchAudioRequest $request, AudioPrefetchService $prefetch): JsonResponse
     {
         $videoId = (string) $request->validated('youtubeVideoId');
-        $url = (string) ($request->validated('youtubeUrl') ?? 'https://www.youtube.com/watch?v='.$videoId);
+        $canonicalUrl = 'https://www.youtube.com/watch?v='.$videoId;
 
-        return response()->json($prefetch->prefetch($videoId, $url));
+        if (! $prefetch->isEnabled()) {
+            return response()->json([
+                'youtubeVideoId' => $videoId,
+                'cached' => false,
+                'available' => false,
+            ]);
+        }
+
+        $existing = $prefetch->get($videoId);
+        if ($existing !== null) {
+            $duration = $existing['durationSeconds'] ?? null;
+
+            return response()->json([
+                'youtubeVideoId' => $videoId,
+                'cached' => true,
+                'available' => true,
+                ...(is_int($duration) ? ['durationSeconds' => $duration] : []),
+            ]);
+        }
+
+        if (config('queue.default') === 'sync') {
+            return response()->json($prefetch->prefetch($videoId, $canonicalUrl));
+        }
+
+        PrefetchSubtitleAudioJob::dispatch($videoId, $canonicalUrl);
+
+        return response()->json([
+            'youtubeVideoId' => $videoId,
+            'cached' => false,
+            'available' => false,
+            'queued' => true,
+        ]);
     }
 
     private function findJob(string $jobId): SubtitleJob

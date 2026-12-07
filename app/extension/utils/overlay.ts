@@ -127,6 +127,11 @@ export class OverlayShell {
     this.render();
   }
 
+  public clearPinnedToken(): void {
+    this.pinnedTokenIndex = null;
+    this.focusKeyAfterRender = null;
+  }
+
   public position(video = findActiveYoutubeVideo(this.documentRef), videoRect?: DOMRect): void {
     if (!this.host || !this.currentState) return;
     this.host.style.display = this.currentState.settings.overlayVisible && video && !video.closest('.ad-showing') ? 'block' : 'none';

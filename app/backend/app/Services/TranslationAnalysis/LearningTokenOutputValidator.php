@@ -76,7 +76,12 @@ class LearningTokenOutputValidator
      */
     public function tokensMatchSourceText(array $tokens, string $sourceText): bool
     {
-        $words = fn (string $text): string => (string) preg_replace('/[^\p{L}\p{N}\p{M}]+/u', '', $this->normalizeTokenText($text));
+        $words = function (string $text): string {
+            $normalized = (string) preg_replace('/[\x{FE00}-\x{FE0F}\x{E0100}-\x{E01EF}]/u', '', $this->normalizeTokenText($text));
+            $normalized = (string) preg_replace('/(?<![\p{L}\p{N}\p{M}])\p{M}+/u', '', $normalized);
+
+            return (string) preg_replace('/[^\p{L}\p{N}\p{M}]+/u', '', $normalized);
+        };
 
         return $words(implode(' ', array_column($tokens, 'text'))) === $words($sourceText);
     }

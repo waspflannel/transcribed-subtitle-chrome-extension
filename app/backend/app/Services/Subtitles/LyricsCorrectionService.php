@@ -224,6 +224,7 @@ final class LyricsCorrectionService
     {
         [$cuePosition, $updatedCue] = DB::transaction(function () use ($job, $cueId, $tokenIndex, $payload): array {
             $track = $this->lockQuickFixTrack($job, $payload['expectedTrackId']);
+            app(SubtitleRefinementPipeline::class)->cancelActiveRefinement($job);
 
             $cues = array_values($track->cues);
             $cuePosition = array_search($cueId, array_column($cues, 'cueId'), true);
@@ -317,6 +318,7 @@ final class LyricsCorrectionService
 
         return DB::transaction(function () use ($job, $payload, $cuePosition, $updatedCue): SubtitleTrack {
             $track = $this->lockQuickFixTrack($job, $payload['expectedTrackId']);
+            app(SubtitleRefinementPipeline::class)->cancelActiveRefinement($job);
             $lockedJob = SubtitleJob::query()->whereKey($job->id)->first();
             if ($lockedJob instanceof SubtitleJob) {
                 app(SubtitleRefinementPipeline::class)->cancelActiveRefinement($lockedJob, $track);
@@ -890,6 +892,7 @@ final class LyricsCorrectionService
                     fn (): array => app(ClaudeCodeService::class)->prompt($agent, $input, $selection));
             }
             $agent->fastMode = $selection->fastMode;
+            $agent->selectedProvider = $selection->provider;
             $response = app(ProviderAdmission::class)->run($selection->provider, $job, fn () => $agent->prompt(
                 json_encode($input, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE),
                 provider: $selection->provider,

@@ -471,7 +471,9 @@ describe('SubtitleApiClient', () => {
     expect(publicSubtitleErrorMessage(new SubtitleApiError('provider_unavailable', 'Private diagnostics', 503)))
       .toBe('The AI provider is unavailable. Check its connection in Settings and try again.');
     expect(publicSubtitleErrorMessage(new SubtitleApiError('provider_not_configured', 'Private diagnostics', 422), 'codex'))
-      .toBe('Check your Codex connection and ElevenLabs API key in Settings.');
+      .toBe('Check your Codex connection and audio transcription settings.');
+    expect(publicSubtitleErrorMessage(new SubtitleApiError('transcription_language_unsupported', 'Unsupported', 422)))
+      .toBe('The selected transcription engine does not support this source language. Switch to ElevenLabs or choose another language.');
     expect(publicSubtitleErrorMessage(new SubtitleApiError('validation_failed', 'Private diagnostics', 422), 'codex'))
       .toBe('Review the Codex model, fast mode, and video settings, then try again.');
   });

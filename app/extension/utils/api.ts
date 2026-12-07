@@ -328,7 +328,7 @@ export function publicSubtitleErrorMessage(error: unknown, provider?: JobRespons
   if (error instanceof SubtitleContractError) return error.message;
 
   if (error instanceof SubtitleApiError) {
-    if (provider === 'codex' && error.code === 'provider_not_configured') return t('Check your Codex connection and ElevenLabs API key in Settings.');
+    if (provider === 'codex' && error.code === 'provider_not_configured') return t('Check your Codex connection and audio transcription settings.');
     if (provider === 'codex' && error.code === 'validation_failed') return t('Review the Codex model, fast mode, and video settings, then try again.');
     return messageForApiErrorCode(error.code);
   }
@@ -371,6 +371,9 @@ function messageForApiErrorCode(code: ApiError['error']['code']): string {
 
     case 'transcription_failed':
       return t("The AI transcription step failed. Try again later.");
+
+    case 'transcription_language_unsupported':
+      return t("The selected transcription engine does not support this source language. Switch to ElevenLabs or choose another language.");
 
     case 'enrichment_failed':
       return t("The AI subtitle analysis step failed. Try again later.");
