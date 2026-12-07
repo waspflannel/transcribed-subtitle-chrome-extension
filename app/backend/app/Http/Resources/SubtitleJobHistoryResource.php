@@ -66,6 +66,14 @@ class SubtitleJobHistoryResource extends JsonResource
             $item['detectedSourceLanguage'] = $this->detected_source_language;
         }
 
+        if (is_string($this->quality_tier) && $this->quality_tier !== '') {
+            $item['qualityTier'] = $this->quality_tier;
+        }
+
+        if (is_string($this->refinement_status) && $this->refinement_status !== '') {
+            $item['refinementStatus'] = $this->refinement_status;
+        }
+
         if ($track !== null) {
             $item['completedAt'] = $track->generated_at->toJSON();
             $item['trackId'] = $track->public_id;

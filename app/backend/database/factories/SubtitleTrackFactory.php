@@ -31,6 +31,8 @@ class SubtitleTrackFactory extends Factory
             'generated_at' => now(),
             'expires_at' => null,
             'web_vtt' => "WEBVTT\n\n00:00:01.200 --> 00:00:04.200\nsample source text\n",
+            'quality_tier' => 'refined',
+            'refinement_status' => 'none',
             'cues' => [
                 [
                     'cueId' => 'cue-0001',

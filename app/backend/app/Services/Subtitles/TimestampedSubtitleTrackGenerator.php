@@ -13,8 +13,12 @@ use Illuminate\Support\Str;
 
 class TimestampedSubtitleTrackGenerator
 {
-    public function generate(SubtitleJob $job, CueEnrichmentResult $enrichment): SubtitleTrack
-    {
+    public function generate(
+        SubtitleJob $job,
+        CueEnrichmentResult $enrichment,
+        string $qualityTier = 'refined',
+        string $refinementStatus = 'none',
+    ): SubtitleTrack {
         $generatedAt = now();
         $cues = $this->validatedEnrichedCues($enrichment->cues);
 
@@ -30,6 +34,8 @@ class TimestampedSubtitleTrackGenerator
             'expires_at' => ($days = app(InstanceSettings::class)->retentionDays()) === null ? null : $generatedAt->copy()->addDays($days),
             'web_vtt' => SubtitleWebVttFormatter::fromCues($cues),
             'cues' => $cues,
+            'quality_tier' => $qualityTier,
+            'refinement_status' => $refinementStatus,
         ]);
     }
 

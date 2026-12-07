@@ -50,6 +50,9 @@ export function renderOverlayContent(
       <section class="rail" role="status" data-study-rail>
         <div class="rail-meta">
           <span class="eyebrow">${escapeHtml(t("AI subtitles"))}</span>
+          ${track.qualityTier === 'fast' && track.refinementStatus === 'refining'
+            ? `<span class="refining-badge" data-refining-badge>${escapeHtml('Refining')}</span>`
+            : ''}
           <span class="cue-time">${escapeHtml(formatCueTimeRange(cue))}</span>
         </div>
         <div class="rail-main">

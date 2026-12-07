@@ -345,6 +345,25 @@
         "zul"
       ],
       "description": "Provider-detected source language when sourceLanguage was auto and detection produced a catalog language."
+    },
+    "qualityTier": {
+      "type": "string",
+      "enum": [
+        "fast",
+        "refined"
+      ],
+      "description": "Current enrichment tier of this track."
+    },
+    "refinementStatus": {
+      "type": "string",
+      "enum": [
+        "none",
+        "refining",
+        "completed",
+        "cancelled",
+        "failed"
+      ],
+      "description": "Status of background Speed 2 refinement for fast tracks."
     }
   }
 }

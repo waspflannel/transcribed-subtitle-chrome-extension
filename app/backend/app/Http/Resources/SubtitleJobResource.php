@@ -70,6 +70,14 @@ class SubtitleJobResource extends JsonResource
             $resource['detectedSourceLanguage'] = $this->detected_source_language;
         }
 
+        if (is_string($this->quality_tier) && $this->quality_tier !== '') {
+            $resource['qualityTier'] = $this->quality_tier;
+        }
+
+        if (is_string($this->refinement_status) && $this->refinement_status !== '') {
+            $resource['refinementStatus'] = $this->refinement_status;
+        }
+
         if ($status === 'running') {
             $partial = app(SubtitlePartialTrackAssembler::class)->assemble($this->resource);
             if ($partial !== null && (! $request->has('sinceRevision') || (int) $request->query('sinceRevision') !== $partial['revision'])) {

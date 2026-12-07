@@ -571,6 +571,23 @@ describe('free overlay movement', () => {
     expect(host.style.left).toBe('126px');
     shell.unmount();
   });
+
+  it('shows a Refining badge only when a fast track is refining in the background', () => {
+    const refiningTrack: TrackResponse = {
+      ...trackResponse(),
+      qualityTier: 'fast',
+      refinementStatus: 'refining',
+    };
+    const refinedTrack: TrackResponse = {
+      ...trackResponse(),
+      qualityTier: 'refined',
+      refinementStatus: 'completed',
+    };
+
+    expect(renderOverlayContent(readyState(refiningTrack))).toContain('data-refining-badge');
+    expect(renderOverlayContent(readyState(refinedTrack))).not.toContain('data-refining-badge');
+    expect(renderOverlayContent(readyState())).not.toContain('data-refining-badge');
+  });
 });
 
 function partialLoadingState(

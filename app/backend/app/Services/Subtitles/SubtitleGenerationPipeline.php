@@ -705,15 +705,27 @@ class SubtitleGenerationPipeline
                 $audioDurationSeconds = (int) ($job->video_duration_seconds
                     ?? $this->artifacts->transcript($job)->durationSeconds ?? 0);
                 $job->track()->delete();
-                $track = $this->tracks->generate($job, $analyzed);
+                $twoSpeed = (bool) config('subtitles.two_speed.enabled', true);
+                $track = $this->tracks->generate(
+                    job: $job,
+                    enrichment: $analyzed,
+                    qualityTier: $twoSpeed ? 'fast' : 'refined',
+                    refinementStatus: 'none',
+                );
                 $job->update([
                     'status' => 'completed',
                     'stage' => 'finalizing',
                     'progress_percent' => 100,
+                    'quality_tier' => $track->quality_tier,
+                    'refinement_status' => 'none',
+                    'refinement_run_id' => null,
                     'error_code' => null,
                     'error_message' => null,
                     'expires_at' => $track->expires_at,
                 ]);
+                if ($twoSpeed) {
+                    app(SubtitleRefinementPipeline::class)->dispatchIfEligible($job, $track);
+                }
                 $this->artifacts->deleteForJob($job);
 
                 return [$job, $track, $startedAtMs, $audioDurationSeconds];

@@ -448,6 +448,23 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 128
+        },
+        "qualityTier": {
+          "type": "string",
+          "enum": [
+            "fast",
+            "refined"
+          ]
+        },
+        "refinementStatus": {
+          "type": "string",
+          "enum": [
+            "none",
+            "refining",
+            "completed",
+            "cancelled",
+            "failed"
+          ]
         }
       },
       "allOf": [

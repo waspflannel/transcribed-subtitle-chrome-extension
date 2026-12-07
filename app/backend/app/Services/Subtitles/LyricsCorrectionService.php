@@ -105,6 +105,8 @@ final class LyricsCorrectionService
                 throw SubtitleProcessingException::lyricsCorrectionInProgress();
             }
 
+            app(SubtitleRefinementPipeline::class)->cancelActiveRefinement($job, $track);
+
             $normalizedLyrics = $this->normalizeLyrics($lyrics);
             $correction = $track->lyricsCorrection()->first();
             $initialState = [
@@ -315,6 +317,10 @@ final class LyricsCorrectionService
 
         return DB::transaction(function () use ($job, $payload, $cuePosition, $updatedCue): SubtitleTrack {
             $track = $this->lockQuickFixTrack($job, $payload['expectedTrackId']);
+            $lockedJob = SubtitleJob::query()->whereKey($job->id)->first();
+            if ($lockedJob instanceof SubtitleJob) {
+                app(SubtitleRefinementPipeline::class)->cancelActiveRefinement($lockedJob, $track);
+            }
             // Read current cues so concurrent word-card updates elsewhere survive.
             $cues = array_values($track->cues);
             $cues[$cuePosition] = $updatedCue;

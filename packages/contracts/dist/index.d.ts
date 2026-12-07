@@ -813,6 +813,8 @@ export type JobResponse = {
    * Resolved speech-to-text model pinned for this job.
    */
   transcriptionModel?: string;
+  qualityTier?: 'fast' | 'refined';
+  refinementStatus?: 'none' | 'refining' | 'completed' | 'cancelled' | 'failed';
 };
 
 // Source: schemas/subtitle-job-history-response.schema.json
@@ -1173,6 +1175,8 @@ export type SubtitleJobHistoryItem = {
   aiFastMode?: boolean;
   transcriptionProvider?: 'elevenlabs' | 'cohere_local';
   transcriptionModel?: string;
+  qualityTier?: 'fast' | 'refined';
+  refinementStatus?: 'none' | 'refining' | 'completed' | 'cancelled' | 'failed';
 };
 
 export interface SubtitleJobHistoryResponse {
@@ -1477,6 +1481,14 @@ export interface TrackResponse {
     | 'xho'
     | 'yor'
     | 'zul';
+  /**
+   * Current enrichment tier of this track.
+   */
+  qualityTier?: 'fast' | 'refined';
+  /**
+   * Status of background Speed 2 refinement for fast tracks.
+   */
+  refinementStatus?: 'none' | 'refining' | 'completed' | 'cancelled' | 'failed';
 }
 
 // Source: schemas/partial-track-response.schema.json
@@ -1507,6 +1519,19 @@ export interface PartialSubtitleCue {
   sourceText: string;
   translatedText?: string;
   romanization?: string;
+  tokens?: LearningToken[];
+}
+export interface LearningToken {
+  index: number;
+  text: string;
+  normalizedText: string;
+  lemma?: string;
+  root?: string;
+  partOfSpeech?: string;
+  translation?: string;
+  gloss?: string;
+  romanization?: string;
+  usageNote?: string;
 }
 
 // Source: schemas/cue.schema.json

@@ -249,6 +249,7 @@ class SubtitleJobService
             }
 
             $runId = $current->run_id;
+            app(SubtitleRefinementPipeline::class)->cancelActiveRefinement($current);
             $current->delete();
             DB::afterCommit(function () use ($runId, $current): void {
                 SubtitleAudioWorkspace::delete($runId);
@@ -280,6 +281,7 @@ class SubtitleJobService
 
             $runId = (string) $current->run_id;
             $this->artifacts->deleteForJob($current);
+            app(SubtitleRefinementPipeline::class)->cancelActiveRefinement($current);
             $current->forceFill([
                 'status' => 'cancelled',
                 'error_code' => 'generation_cancelled',
@@ -420,6 +422,9 @@ class SubtitleJobService
             'progress_percent' => 5,
             'error_code' => null,
             'error_message' => null,
+            'quality_tier' => 'refined',
+            'refinement_status' => 'none',
+            'refinement_run_id' => null,
             'install_id' => $installId,
             'expires_at' => null,
             'created_at' => $createdAt,

@@ -41,6 +41,9 @@ class SubtitleJob extends Model
         'progress_percent',
         'error_code',
         'error_message',
+        'quality_tier',
+        'refinement_status',
+        'refinement_run_id',
         'install_id',
         'expires_at',
     ];

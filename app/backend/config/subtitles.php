@@ -67,6 +67,12 @@ return [
         'sse_redis_pubsub' => (bool) env('SUBTITLE_SSE_REDIS_PUBSUB', true),
     ],
 
+    'two_speed' => [
+        'enabled' => (bool) env('SUBTITLE_TWO_SPEED_ENABLED', true),
+        'refinement_enabled' => (bool) env('SUBTITLE_TWO_SPEED_REFINEMENT_ENABLED', true),
+        'sidecar_nlp_enabled' => (bool) env('SUBTITLE_SIDECAR_NLP_ENABLED', true),
+    ],
+
     // Transcripts are cached per video and shared across users: they derive
     // only from public YouTube audio plus the requested source language, and
     // the cache row carries no user data. The key includes the transcription

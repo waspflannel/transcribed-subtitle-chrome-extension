@@ -25,6 +25,8 @@ class SubtitleTrack extends Model
         'expires_at',
         'cues',
         'web_vtt',
+        'quality_tier',
+        'refinement_status',
     ];
 
     public function job(): BelongsTo

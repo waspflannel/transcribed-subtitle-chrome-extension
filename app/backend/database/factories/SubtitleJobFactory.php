@@ -39,6 +39,10 @@ class SubtitleJobFactory extends Factory
             'status' => 'running',
             'stage' => 'preparing',
             'progress_percent' => 5,
+            'error_code' => null,
+            'error_message' => null,
+            'quality_tier' => 'refined',
+            'refinement_status' => 'none',
             'install_id' => 'install_'.str_repeat('a', 32),
         ];
     }

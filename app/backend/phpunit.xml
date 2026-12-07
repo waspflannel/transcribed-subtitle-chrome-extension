@@ -24,6 +24,8 @@
         <env name="APP_ENV" value="testing" force="true"/>
         <env name="SUBTITLE_YOUTUBE_DIRECT_DOWNLOAD" value="false" force="true"/>
         <env name="SUBTITLE_YOUTUBE_METADATA_PREFETCH" value="false" force="true"/>
+        <env name="SUBTITLE_TWO_SPEED_ENABLED" value="false" force="true"/>
+        <env name="SUBTITLE_HOT_PATH_STREAMING" value="false" force="true"/>
         <env name="APP_MAINTENANCE_DRIVER" value="file" force="true"/>
         <env name="BCRYPT_ROUNDS" value="4" force="true"/>
         <env name="CACHE_STORE" value="array" force="true"/>

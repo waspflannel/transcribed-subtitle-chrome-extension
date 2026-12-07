@@ -31,9 +31,17 @@ class SubtitlePartialTrackAssembler
         }
         $revision = $draft->payload['revision'] ?? 1;
         $analyzed = [];
+        $includeTokens = (bool) config('subtitles.two_speed.enabled', true);
+        $allowedKeys = $includeTokens
+            ? ['translatedText', 'romanization', 'tokens']
+            : ['translatedText', 'romanization'];
         foreach ($artifacts->where('artifact_type', SubtitleJobArtifactStore::ANALYZED_CUES) as $artifact) {
             foreach ($artifact->payload['cues'] as $cue) {
-                $cues[$cue['cueId']] = [...$cues[$cue['cueId']], ...Arr::only($cue, ['translatedText', 'romanization'])];
+                $fields = Arr::only($cue, $allowedKeys);
+                if ($includeTokens && ($fields['tokens'] ?? []) === []) {
+                    unset($fields['tokens']);
+                }
+                $cues[$cue['cueId']] = [...$cues[$cue['cueId']], ...$fields];
                 $analyzed[$cue['cueId']] = true;
             }
             $revision++;

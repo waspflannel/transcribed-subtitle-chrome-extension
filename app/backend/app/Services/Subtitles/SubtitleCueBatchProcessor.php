@@ -35,17 +35,22 @@ class SubtitleCueBatchProcessor
             $includeTranslation = $job->include_translation && $job->source_language !== $job->target_language;
             ['batch' => $batch, 'context' => $context] = $this->artifacts->cueBatchWithContext($job, SubtitleJobArtifactStore::DRAFT_CUES, $batchIndex);
             $includeRomanization = $job->include_romanization && SubtitleText::hasNonLatinCues($batch);
-            $result = $this->translationAnalysis->analyzeCueBatch(
-                batch: $batch,
-                allCues: $context,
-                sourceLanguage: $job->source_language,
-                targetLanguage: $job->target_language,
-                includeTranslation: $includeTranslation,
-                includeRomanization: $includeRomanization,
-                beforeRetry: fn (): bool => $this->loadRunningJob($subtitleJobId, $runId) !== null,
-                selection: SubtitleModel::forJob($job),
-                job: $job,
-            );
+
+            if (config('subtitles.two_speed.enabled', true)) {
+                $result = app(SubtitleRefinementPipeline::class)->buildFastCues($job, $batch);
+            } else {
+                $result = $this->translationAnalysis->analyzeCueBatch(
+                    batch: $batch,
+                    allCues: $context,
+                    sourceLanguage: $job->source_language,
+                    targetLanguage: $job->target_language,
+                    includeTranslation: $includeTranslation,
+                    includeRomanization: $includeRomanization,
+                    beforeRetry: fn (): bool => $this->loadRunningJob($subtitleJobId, $runId) !== null,
+                    selection: SubtitleModel::forJob($job),
+                    job: $job,
+                );
+            }
 
             $job = $this->loadRunningJob($subtitleJobId, $runId);
 
