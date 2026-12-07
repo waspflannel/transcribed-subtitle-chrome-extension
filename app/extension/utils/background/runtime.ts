@@ -2,7 +2,7 @@ import { type Browser } from 'wxt/browser';
 import { SubtitleApiClient } from '../api';
 import type { ClaudeAccount,CodexAccount,InstanceSettings,SubtitleJobHistoryItem } from '../contracts';
 import { type LyricsCorrectionTabState } from '../lyrics-correction';
-import { type SubtitleState } from '../messages';
+import { type PrefetchedCaptionsSnapshot, type SubtitleState } from '../messages';
 import { type YoutubePageInfo } from '../youtube';
 export type SupportedYoutubePageInfo = Extract<YoutubePageInfo, {
     supported: true;
@@ -10,6 +10,8 @@ export type SupportedYoutubePageInfo = Extract<YoutubePageInfo, {
 export type PageSnapshotResponse = {
     ok: true;
     videoDurationSeconds?: number;
+    playheadSeconds?: number;
+    prefetchedCaptions?: PrefetchedCaptionsSnapshot;
 };
 export const runtime = {
 subtitleApi: new SubtitleApiClient(),
@@ -25,6 +27,7 @@ tabLyricsCorrectionStateSessions: new Map<number, string>(),
 tabGenerationInFlight: new Map<number, string>(),
 tabCorrectionMutationInFlight: new Map<number, symbol>(),
 panelPorts: new Set<Browser.runtime.Port>(),
+prefetchedVideoIds: new Set<string>(),
 cachedPanelJobHistory: [] as SubtitleJobHistoryItem[],
 cachedPanelJobHistoryError: undefined as string | undefined,
 cachedPanelJobHistorySessionId: undefined as string | undefined,

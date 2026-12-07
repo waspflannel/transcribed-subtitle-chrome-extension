@@ -197,6 +197,9 @@ export async function getContentState(sender: Browser.runtime.MessageSender, rev
     if (tabId !== null && subtitleState.type === 'no-track' && pageStatus.supported) {
         subtitleState = await recoverSubtitleStateFromBackend(tabId, pageStatus, subtitleState, installId, session);
     }
+    if (pageStatus.supported && subtitleState.type === 'no-track' && session) {
+        triggerPrefetchIfEligible(installId, pageStatus);
+    }
     const currentSession = await getInstanceContext();
     if (session?.sessionId !== currentSession?.sessionId) {
         subtitleState = DEFAULT_SUBTITLE_STATE;
@@ -430,16 +433,41 @@ export async function getPageSnapshotFromTab(tabId: number): Promise<PageSnapsho
         const response = (await browser.tabs.sendMessage(tabId, {
             type: 'background.getPageSnapshot',
         })) as PageSnapshotResponse | undefined;
-        if (response?.ok !== true || !isPositiveVideoDurationSeconds(response.videoDurationSeconds)) {
+        if (response?.ok !== true) {
             return {};
         }
-        return {
-            videoDurationSeconds: response.videoDurationSeconds,
-        };
+        const snapshot: PageSnapshot = {};
+        if (isPositiveVideoDurationSeconds(response.videoDurationSeconds)) {
+            snapshot.videoDurationSeconds = response.videoDurationSeconds;
+        }
+        if (typeof response.playheadSeconds === 'number' && Number.isFinite(response.playheadSeconds) && response.playheadSeconds >= 0) {
+            snapshot.playheadSeconds = Math.floor(response.playheadSeconds);
+        }
+        if (response.prefetchedCaptions
+            && typeof response.prefetchedCaptions.language === 'string'
+            && typeof response.prefetchedCaptions.webVtt === 'string'
+            && response.prefetchedCaptions.webVtt.length > 0) {
+            snapshot.prefetchedCaptions = response.prefetchedCaptions;
+        }
+        return snapshot;
     }
     catch {
         return {};
     }
+}
+
+export function triggerPrefetchIfEligible(installId: string, pageStatus: SupportedYoutubePageInfo): void {
+    if (runtime.prefetchedVideoIds.has(pageStatus.videoId)) {
+        return;
+    }
+    if (typeof runtime.subtitleApi.prefetchSubtitleAudio !== 'function') {
+        return;
+    }
+    if (runtime.prefetchedVideoIds.size >= 100) {
+        runtime.prefetchedVideoIds.clear();
+    }
+    runtime.prefetchedVideoIds.add(pageStatus.videoId);
+    void runtime.subtitleApi.prefetchSubtitleAudio(installId, pageStatus.videoId, pageStatus.url).catch(() => {});
 }
 
 export async function getSubtitleStateForPage(tabId: number, pageStatus: YoutubePageInfo, expectedSessionId?: string): Promise<SubtitleState> {

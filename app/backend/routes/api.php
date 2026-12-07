@@ -72,6 +72,10 @@ Route::prefix('v1')
             ->name('subtitle-jobs.store')
             ->middleware('throttle:subtitle-api');
 
+        Route::post('/prefetch', [SubtitleJobController::class, 'prefetch'])
+            ->name('audio.prefetch')
+            ->middleware('throttle:subtitle-status-api');
+
         Route::post('/learning-tokens', [LearningTokenController::class, 'store'])
             ->name('learning-tokens.store')
             ->middleware('throttle:subtitle-api');

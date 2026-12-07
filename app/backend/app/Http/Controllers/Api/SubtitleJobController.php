@@ -8,6 +8,7 @@ use App\Http\Requests\CancelSubtitleLyricsRequest;
 use App\Http\Requests\CorrectSubtitleLyricsRequest;
 use App\Http\Requests\CreateSubtitleJobRequest;
 use App\Http\Requests\ListSubtitleJobsRequest;
+use App\Http\Requests\PrefetchAudioRequest;
 use App\Http\Requests\QuickFixSubtitleTokenRequest;
 use App\Http\Resources\SubtitleJobHistoryResource;
 use App\Http\Resources\SubtitleJobResource;
@@ -15,6 +16,7 @@ use App\Http\Resources\SubtitleTrackLyricsCorrectionResource;
 use App\Http\Resources\SubtitleTrackResource;
 use App\Models\SubtitleJob;
 use App\Models\SubtitleTrackLyricsCorrection;
+use App\Services\Audio\AudioPrefetchService;
 use App\Services\Subtitles\LyricsCorrectionService;
 use App\Services\Subtitles\SubtitleJobEventBus;
 use App\Services\Subtitles\SubtitleJobService;
@@ -198,6 +200,14 @@ class SubtitleJobController extends Controller
         );
 
         return response()->json(SubtitleTrackResource::make($track)->resolve());
+    }
+
+    public function prefetch(PrefetchAudioRequest $request, AudioPrefetchService $prefetch): JsonResponse
+    {
+        $videoId = (string) $request->validated('youtubeVideoId');
+        $url = (string) ($request->validated('youtubeUrl') ?? 'https://www.youtube.com/watch?v='.$videoId);
+
+        return response()->json($prefetch->prefetch($videoId, $url));
     }
 
     private function findJob(string $jobId): SubtitleJob

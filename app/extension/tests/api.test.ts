@@ -476,6 +476,34 @@ describe('SubtitleApiClient', () => {
       .toBe('Review the Codex model, fast mode, and video settings, then try again.');
   });
 
+  it('sends speculative audio prefetch requests quietly and ignores failures', async () => {
+    const fetchMock = vi.fn(async () => jsonResponse({ youtubeVideoId: 'dQw4w9WgXcQ', cached: true, available: true }, 200));
+    const client = new SubtitleApiClient('http://localhost:8000/v1', fetchMock as typeof fetch);
+
+    await expect(
+      client.prefetchSubtitleAudio(installId, 'dQw4w9WgXcQ', 'https://www.youtube.com/watch?v=dQw4w9WgXcQ'),
+    ).resolves.toBeUndefined();
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://localhost:8000/v1/prefetch',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({
+          youtubeVideoId: 'dQw4w9WgXcQ',
+          youtubeUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+        }),
+      }),
+    );
+
+    const failingClient = new SubtitleApiClient('http://localhost:8000/v1', vi.fn(async () => {
+      throw new TypeError('offline');
+    }) as typeof fetch);
+
+    await expect(
+      failingClient.prefetchSubtitleAudio(installId, 'dQw4w9WgXcQ', 'https://www.youtube.com/watch?v=dQw4w9WgXcQ'),
+    ).resolves.toBeUndefined();
+  });
+
 });
 
 function trackResponse(): TrackResponse {

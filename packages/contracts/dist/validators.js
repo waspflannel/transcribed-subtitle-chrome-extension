@@ -893,7 +893,7 @@ return errors === 0;
 validate22.evaluated = {"props":true,"dynamicProps":false,"dynamicItems":false};
 
 export const createSubtitleJobRequest = validate23;
-const schema35 = {"$schema":"https://json-schema.org/draft/2020-12/schema","$id":"https://transcribed-subtitle-extension.local/schemas/create-subtitle-job-request.schema.json","title":"CreateSubtitleJobRequest","type":"object","additionalProperties":false,"required":["youtubeVideoId","youtubeUrl","sourceLanguage","targetLanguage","includeRomanization","includeTranslation"],"properties":{"youtubeVideoId":{"type":"string","description":"Canonical 11-character YouTube video ID.","pattern":"^[A-Za-z0-9_-]{11}$"},"youtubeUrl":{"type":"string","format":"uri","description":"YouTube watch or Shorts URL captured by the extension for diagnostics and validation."},"videoDurationSeconds":{"type":"integer","minimum":1,"description":"Video duration in seconds."},"sourceLanguage":{"type":"string","enum":["auto","bel","bos","bul","cat","hrv","ces","dan","nld","eng","est","fin","fra","glg","deu","ell","hun","isl","ind","ita","jpn","kan","lav","mkd","msa","mal","nor","pol","por","ron","rus","slk","spa","swe","tur","ukr","vie","hye","aze","ben","yue","fil","kat","guj","hin","kaz","lit","mlt","cmn","mar","nep","ori","fas","srp","slv","swa","tam","tel","afr","ara","asm","ast","mya","hau","heb","jav","kor","kir","ltz","mri","oci","pan","tgk","tha","uzb","cym","amh","lug","ibo","gle","khm","kur","lao","mon","nso","pus","sna","snd","som","urd","wol","xho","yor","zul"],"description":"Learning/source language requested by the extension. Auto detect is source-only. Language choices are defined by languages.json."},"targetLanguage":{"type":"string","description":"Translation/target language requested by the extension. Auto detect is not allowed for target language.","enum":["bel","bos","bul","cat","hrv","ces","dan","nld","eng","est","fin","fra","glg","deu","ell","hun","isl","ind","ita","jpn","kan","lav","mkd","msa","mal","nor","pol","por","ron","rus","slk","spa","swe","tur","ukr","vie","hye","aze","ben","yue","fil","kat","guj","hin","kaz","lit","mlt","cmn","mar","nep","ori","fas","srp","slv","swa","tam","tel","afr","ara","asm","ast","mya","hau","heb","jav","kor","kir","ltz","mri","oci","pan","tgk","tha","uzb","cym","amh","lug","ibo","gle","khm","kur","lao","mon","nso","pus","sna","snd","som","urd","wol","xho","yor","zul"]},"includeRomanization":{"type":"boolean","description":"When true, backend may add cue and token romanization for non-Latin source text. When false, generation skips romanization."},"includeTranslation":{"type":"boolean","description":"When true, backend translates cue text into the selected target language. When false, translatedText remains the source text."},"forceRegenerate":{"type":"boolean","default":false,"description":"When true, rebuild a compatible completed track from the original transcription with fresh tokens, romanization, and translation. Original transcription may be cached; active jobs are still reused. Regeneration uses normal plan minutes."},"aiProvider":{"type":"string","enum":["openai","cerebras","codex","claude","anthropic"],"description":"The selected analysis provider stays pinned for this generation."},"aiModel":{"type":"string","minLength":1,"maxLength":128,"pattern":"^[A-Za-z0-9][A-Za-z0-9._-]*$","description":"Required for Codex (a model from the connected account), Claude subscription and Claude API (models listed below); omitted for other providers."},"aiFastMode":{"type":"boolean","default":false,"description":"Codex fast service tier, or Claude API fast mode on Opus 5.5, Opus 5 and Opus 4.8. Omitted for other providers."},"transcriptionProvider":{"type":"string","enum":["elevenlabs","cohere_local"],"description":"Preferred speech-to-text provider for this job."},"transcriptionModel":{"type":"string","enum":["scribe_v3","cohere-transcribe-2.0","cohere-transcribe-2.0-nano"],"description":"Optional transcription model pinned at job creation."}},"allOf":[{"if":{"required":["aiProvider"],"properties":{"aiProvider":{"enum":["codex","claude","anthropic"]}}},"then":{"required":["aiModel"]},"else":{"not":{"required":["aiModel"]}}},{"if":{"required":["aiProvider"],"properties":{"aiProvider":{"enum":["codex","anthropic"]}}},"else":{"properties":{"aiFastMode":{"const":false}}}},{"if":{"required":["aiProvider"],"properties":{"aiProvider":{"const":"claude"}}},"then":{"properties":{"aiModel":{"enum":["opus","sonnet","haiku","claude-fable-5-1","claude-opus-5","claude-opus-4-8","claude-sonnet-5"]}}}},{"if":{"required":["aiProvider"],"properties":{"aiProvider":{"const":"anthropic"}}},"then":{"properties":{"aiModel":{"enum":["claude-opus-5-5","claude-sonnet-5-5","claude-haiku-5-5","claude-fable-5-1","claude-opus-5","claude-opus-4-8","claude-sonnet-5"]}}}},{"if":{"required":["aiProvider","aiFastMode"],"properties":{"aiProvider":{"const":"anthropic"},"aiFastMode":{"const":true}}},"then":{"properties":{"aiModel":{"enum":["claude-opus-5-5","claude-opus-5","claude-opus-4-8"]}}}}]};
+const schema35 = {"$schema":"https://json-schema.org/draft/2020-12/schema","$id":"https://transcribed-subtitle-extension.local/schemas/create-subtitle-job-request.schema.json","title":"CreateSubtitleJobRequest","type":"object","additionalProperties":false,"required":["youtubeVideoId","youtubeUrl","sourceLanguage","targetLanguage","includeRomanization","includeTranslation"],"properties":{"youtubeVideoId":{"type":"string","description":"Canonical 11-character YouTube video ID.","pattern":"^[A-Za-z0-9_-]{11}$"},"youtubeUrl":{"type":"string","format":"uri","description":"YouTube watch or Shorts URL captured by the extension for diagnostics and validation."},"videoDurationSeconds":{"type":"integer","minimum":1,"description":"Video duration in seconds."},"playheadSeconds":{"type":"integer","minimum":0,"maximum":86400,"description":"Current viewer playback position in seconds so the chunk containing the playhead can be transcribed first."},"prefetchedCaptions":{"type":"object","additionalProperties":false,"required":["language","webVtt"],"description":"Optional non-auto-generated creator WebVTT captions fetched by the extension for zero-ASR ingestion.","properties":{"language":{"type":"string","maxLength":32},"webVtt":{"type":"string","maxLength":524288},"isAutoGenerated":{"type":"boolean"}}},"sourceLanguage":{"type":"string","enum":["auto","bel","bos","bul","cat","hrv","ces","dan","nld","eng","est","fin","fra","glg","deu","ell","hun","isl","ind","ita","jpn","kan","lav","mkd","msa","mal","nor","pol","por","ron","rus","slk","spa","swe","tur","ukr","vie","hye","aze","ben","yue","fil","kat","guj","hin","kaz","lit","mlt","cmn","mar","nep","ori","fas","srp","slv","swa","tam","tel","afr","ara","asm","ast","mya","hau","heb","jav","kor","kir","ltz","mri","oci","pan","tgk","tha","uzb","cym","amh","lug","ibo","gle","khm","kur","lao","mon","nso","pus","sna","snd","som","urd","wol","xho","yor","zul"],"description":"Learning/source language requested by the extension. Auto detect is source-only. Language choices are defined by languages.json."},"targetLanguage":{"type":"string","description":"Translation/target language requested by the extension. Auto detect is not allowed for target language.","enum":["bel","bos","bul","cat","hrv","ces","dan","nld","eng","est","fin","fra","glg","deu","ell","hun","isl","ind","ita","jpn","kan","lav","mkd","msa","mal","nor","pol","por","ron","rus","slk","spa","swe","tur","ukr","vie","hye","aze","ben","yue","fil","kat","guj","hin","kaz","lit","mlt","cmn","mar","nep","ori","fas","srp","slv","swa","tam","tel","afr","ara","asm","ast","mya","hau","heb","jav","kor","kir","ltz","mri","oci","pan","tgk","tha","uzb","cym","amh","lug","ibo","gle","khm","kur","lao","mon","nso","pus","sna","snd","som","urd","wol","xho","yor","zul"]},"includeRomanization":{"type":"boolean","description":"When true, backend may add cue and token romanization for non-Latin source text. When false, generation skips romanization."},"includeTranslation":{"type":"boolean","description":"When true, backend translates cue text into the selected target language. When false, translatedText remains the source text."},"forceRegenerate":{"type":"boolean","default":false,"description":"When true, rebuild a compatible completed track from the original transcription with fresh tokens, romanization, and translation. Original transcription may be cached; active jobs are still reused. Regeneration uses normal plan minutes."},"aiProvider":{"type":"string","enum":["openai","cerebras","codex","claude","anthropic"],"description":"The selected analysis provider stays pinned for this generation."},"aiModel":{"type":"string","minLength":1,"maxLength":128,"pattern":"^[A-Za-z0-9][A-Za-z0-9._-]*$","description":"Required for Codex (a model from the connected account), Claude subscription and Claude API (models listed below); omitted for other providers."},"aiFastMode":{"type":"boolean","default":false,"description":"Codex fast service tier, or Claude API fast mode on Opus 5.5, Opus 5 and Opus 4.8. Omitted for other providers."},"transcriptionProvider":{"type":"string","enum":["elevenlabs","cohere_local"],"description":"Preferred speech-to-text provider for this job."},"transcriptionModel":{"type":"string","enum":["scribe_v3","cohere-transcribe-2.0","cohere-transcribe-2.0-nano"],"description":"Optional transcription model pinned at job creation."}},"allOf":[{"if":{"required":["aiProvider"],"properties":{"aiProvider":{"enum":["codex","claude","anthropic"]}}},"then":{"required":["aiModel"]},"else":{"not":{"required":["aiModel"]}}},{"if":{"required":["aiProvider"],"properties":{"aiProvider":{"enum":["codex","anthropic"]}}},"else":{"properties":{"aiFastMode":{"const":false}}}},{"if":{"required":["aiProvider"],"properties":{"aiProvider":{"const":"claude"}}},"then":{"properties":{"aiModel":{"enum":["opus","sonnet","haiku","claude-fable-5-1","claude-opus-5","claude-opus-4-8","claude-sonnet-5"]}}}},{"if":{"required":["aiProvider"],"properties":{"aiProvider":{"const":"anthropic"}}},"then":{"properties":{"aiModel":{"enum":["claude-opus-5-5","claude-sonnet-5-5","claude-haiku-5-5","claude-fable-5-1","claude-opus-5","claude-opus-4-8","claude-sonnet-5"]}}}},{"if":{"required":["aiProvider","aiFastMode"],"properties":{"aiProvider":{"const":"anthropic"},"aiFastMode":{"const":true}}},"then":{"properties":{"aiModel":{"enum":["claude-opus-5-5","claude-opus-5","claude-opus-4-8"]}}}}]};
 const func14 = Object.prototype.hasOwnProperty;
 const pattern7 = new RegExp("^[A-Za-z0-9_-]{11}$", "u");
 
@@ -1454,16 +1454,26 @@ else {
 var valid16 = true;
 }
 if(valid16){
-if(data.sourceLanguage !== undefined){
-let data13 = data.sourceLanguage;
+if(data.playheadSeconds !== undefined){
+let data13 = data.playheadSeconds;
 const _errs41 = errors;
-if(typeof data13 !== "string"){
-validate23.errors = [{instancePath:instancePath+"/sourceLanguage",schemaPath:"#/properties/sourceLanguage/type",keyword:"type",params:{type: "string"},message:"must be string"}];
+if(!(((typeof data13 == "number") && (!(data13 % 1) && !isNaN(data13))) && (isFinite(data13)))){
+validate23.errors = [{instancePath:instancePath+"/playheadSeconds",schemaPath:"#/properties/playheadSeconds/type",keyword:"type",params:{type: "integer"},message:"must be integer"}];
 return false;
 }
-if(!((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((data13 === "auto") || (data13 === "bel")) || (data13 === "bos")) || (data13 === "bul")) || (data13 === "cat")) || (data13 === "hrv")) || (data13 === "ces")) || (data13 === "dan")) || (data13 === "nld")) || (data13 === "eng")) || (data13 === "est")) || (data13 === "fin")) || (data13 === "fra")) || (data13 === "glg")) || (data13 === "deu")) || (data13 === "ell")) || (data13 === "hun")) || (data13 === "isl")) || (data13 === "ind")) || (data13 === "ita")) || (data13 === "jpn")) || (data13 === "kan")) || (data13 === "lav")) || (data13 === "mkd")) || (data13 === "msa")) || (data13 === "mal")) || (data13 === "nor")) || (data13 === "pol")) || (data13 === "por")) || (data13 === "ron")) || (data13 === "rus")) || (data13 === "slk")) || (data13 === "spa")) || (data13 === "swe")) || (data13 === "tur")) || (data13 === "ukr")) || (data13 === "vie")) || (data13 === "hye")) || (data13 === "aze")) || (data13 === "ben")) || (data13 === "yue")) || (data13 === "fil")) || (data13 === "kat")) || (data13 === "guj")) || (data13 === "hin")) || (data13 === "kaz")) || (data13 === "lit")) || (data13 === "mlt")) || (data13 === "cmn")) || (data13 === "mar")) || (data13 === "nep")) || (data13 === "ori")) || (data13 === "fas")) || (data13 === "srp")) || (data13 === "slv")) || (data13 === "swa")) || (data13 === "tam")) || (data13 === "tel")) || (data13 === "afr")) || (data13 === "ara")) || (data13 === "asm")) || (data13 === "ast")) || (data13 === "mya")) || (data13 === "hau")) || (data13 === "heb")) || (data13 === "jav")) || (data13 === "kor")) || (data13 === "kir")) || (data13 === "ltz")) || (data13 === "mri")) || (data13 === "oci")) || (data13 === "pan")) || (data13 === "tgk")) || (data13 === "tha")) || (data13 === "uzb")) || (data13 === "cym")) || (data13 === "amh")) || (data13 === "lug")) || (data13 === "ibo")) || (data13 === "gle")) || (data13 === "khm")) || (data13 === "kur")) || (data13 === "lao")) || (data13 === "mon")) || (data13 === "nso")) || (data13 === "pus")) || (data13 === "sna")) || (data13 === "snd")) || (data13 === "som")) || (data13 === "urd")) || (data13 === "wol")) || (data13 === "xho")) || (data13 === "yor")) || (data13 === "zul"))){
-validate23.errors = [{instancePath:instancePath+"/sourceLanguage",schemaPath:"#/properties/sourceLanguage/enum",keyword:"enum",params:{allowedValues: schema35.properties.sourceLanguage.enum},message:"must be equal to one of the allowed values"}];
+if(errors === _errs41){
+if((typeof data13 == "number") && (isFinite(data13))){
+if(data13 > 86400 || isNaN(data13)){
+validate23.errors = [{instancePath:instancePath+"/playheadSeconds",schemaPath:"#/properties/playheadSeconds/maximum",keyword:"maximum",params:{comparison: "<=", limit: 86400},message:"must be <= 86400"}];
 return false;
+}
+else {
+if(data13 < 0 || isNaN(data13)){
+validate23.errors = [{instancePath:instancePath+"/playheadSeconds",schemaPath:"#/properties/playheadSeconds/minimum",keyword:"minimum",params:{comparison: ">=", limit: 0},message:"must be >= 0"}];
+return false;
+}
+}
+}
 }
 var valid16 = _errs41 === errors;
 }
@@ -1471,16 +1481,88 @@ else {
 var valid16 = true;
 }
 if(valid16){
-if(data.targetLanguage !== undefined){
-let data14 = data.targetLanguage;
+if(data.prefetchedCaptions !== undefined){
+let data14 = data.prefetchedCaptions;
 const _errs43 = errors;
-if(typeof data14 !== "string"){
-validate23.errors = [{instancePath:instancePath+"/targetLanguage",schemaPath:"#/properties/targetLanguage/type",keyword:"type",params:{type: "string"},message:"must be string"}];
+if(errors === _errs43){
+if(data14 && typeof data14 == "object" && !Array.isArray(data14)){
+let missing8;
+if(((data14.language === undefined) && (missing8 = "language")) || ((data14.webVtt === undefined) && (missing8 = "webVtt"))){
+validate23.errors = [{instancePath:instancePath+"/prefetchedCaptions",schemaPath:"#/properties/prefetchedCaptions/required",keyword:"required",params:{missingProperty: missing8},message:"must have required property '"+missing8+"'"}];
 return false;
 }
-if(!(((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((data14 === "bel") || (data14 === "bos")) || (data14 === "bul")) || (data14 === "cat")) || (data14 === "hrv")) || (data14 === "ces")) || (data14 === "dan")) || (data14 === "nld")) || (data14 === "eng")) || (data14 === "est")) || (data14 === "fin")) || (data14 === "fra")) || (data14 === "glg")) || (data14 === "deu")) || (data14 === "ell")) || (data14 === "hun")) || (data14 === "isl")) || (data14 === "ind")) || (data14 === "ita")) || (data14 === "jpn")) || (data14 === "kan")) || (data14 === "lav")) || (data14 === "mkd")) || (data14 === "msa")) || (data14 === "mal")) || (data14 === "nor")) || (data14 === "pol")) || (data14 === "por")) || (data14 === "ron")) || (data14 === "rus")) || (data14 === "slk")) || (data14 === "spa")) || (data14 === "swe")) || (data14 === "tur")) || (data14 === "ukr")) || (data14 === "vie")) || (data14 === "hye")) || (data14 === "aze")) || (data14 === "ben")) || (data14 === "yue")) || (data14 === "fil")) || (data14 === "kat")) || (data14 === "guj")) || (data14 === "hin")) || (data14 === "kaz")) || (data14 === "lit")) || (data14 === "mlt")) || (data14 === "cmn")) || (data14 === "mar")) || (data14 === "nep")) || (data14 === "ori")) || (data14 === "fas")) || (data14 === "srp")) || (data14 === "slv")) || (data14 === "swa")) || (data14 === "tam")) || (data14 === "tel")) || (data14 === "afr")) || (data14 === "ara")) || (data14 === "asm")) || (data14 === "ast")) || (data14 === "mya")) || (data14 === "hau")) || (data14 === "heb")) || (data14 === "jav")) || (data14 === "kor")) || (data14 === "kir")) || (data14 === "ltz")) || (data14 === "mri")) || (data14 === "oci")) || (data14 === "pan")) || (data14 === "tgk")) || (data14 === "tha")) || (data14 === "uzb")) || (data14 === "cym")) || (data14 === "amh")) || (data14 === "lug")) || (data14 === "ibo")) || (data14 === "gle")) || (data14 === "khm")) || (data14 === "kur")) || (data14 === "lao")) || (data14 === "mon")) || (data14 === "nso")) || (data14 === "pus")) || (data14 === "sna")) || (data14 === "snd")) || (data14 === "som")) || (data14 === "urd")) || (data14 === "wol")) || (data14 === "xho")) || (data14 === "yor")) || (data14 === "zul"))){
-validate23.errors = [{instancePath:instancePath+"/targetLanguage",schemaPath:"#/properties/targetLanguage/enum",keyword:"enum",params:{allowedValues: schema35.properties.targetLanguage.enum},message:"must be equal to one of the allowed values"}];
+else {
+const _errs45 = errors;
+for(const key1 in data14){
+if(!(((key1 === "language") || (key1 === "webVtt")) || (key1 === "isAutoGenerated"))){
+validate23.errors = [{instancePath:instancePath+"/prefetchedCaptions",schemaPath:"#/properties/prefetchedCaptions/additionalProperties",keyword:"additionalProperties",params:{additionalProperty: key1},message:"must NOT have additional properties"}];
 return false;
+break;
+}
+}
+if(_errs45 === errors){
+if(data14.language !== undefined){
+let data15 = data14.language;
+const _errs46 = errors;
+if(errors === _errs46){
+if(typeof data15 === "string"){
+if(func1(data15) > 32){
+validate23.errors = [{instancePath:instancePath+"/prefetchedCaptions/language",schemaPath:"#/properties/prefetchedCaptions/properties/language/maxLength",keyword:"maxLength",params:{limit: 32},message:"must NOT have more than 32 characters"}];
+return false;
+}
+}
+else {
+validate23.errors = [{instancePath:instancePath+"/prefetchedCaptions/language",schemaPath:"#/properties/prefetchedCaptions/properties/language/type",keyword:"type",params:{type: "string"},message:"must be string"}];
+return false;
+}
+}
+var valid17 = _errs46 === errors;
+}
+else {
+var valid17 = true;
+}
+if(valid17){
+if(data14.webVtt !== undefined){
+let data16 = data14.webVtt;
+const _errs48 = errors;
+if(errors === _errs48){
+if(typeof data16 === "string"){
+if(func1(data16) > 524288){
+validate23.errors = [{instancePath:instancePath+"/prefetchedCaptions/webVtt",schemaPath:"#/properties/prefetchedCaptions/properties/webVtt/maxLength",keyword:"maxLength",params:{limit: 524288},message:"must NOT have more than 524288 characters"}];
+return false;
+}
+}
+else {
+validate23.errors = [{instancePath:instancePath+"/prefetchedCaptions/webVtt",schemaPath:"#/properties/prefetchedCaptions/properties/webVtt/type",keyword:"type",params:{type: "string"},message:"must be string"}];
+return false;
+}
+}
+var valid17 = _errs48 === errors;
+}
+else {
+var valid17 = true;
+}
+if(valid17){
+if(data14.isAutoGenerated !== undefined){
+const _errs50 = errors;
+if(typeof data14.isAutoGenerated !== "boolean"){
+validate23.errors = [{instancePath:instancePath+"/prefetchedCaptions/isAutoGenerated",schemaPath:"#/properties/prefetchedCaptions/properties/isAutoGenerated/type",keyword:"type",params:{type: "boolean"},message:"must be boolean"}];
+return false;
+}
+var valid17 = _errs50 === errors;
+}
+else {
+var valid17 = true;
+}
+}
+}
+}
+}
+}
+else {
+validate23.errors = [{instancePath:instancePath+"/prefetchedCaptions",schemaPath:"#/properties/prefetchedCaptions/type",keyword:"type",params:{type: "object"},message:"must be object"}];
+return false;
+}
 }
 var valid16 = _errs43 === errors;
 }
@@ -1488,75 +1570,109 @@ else {
 var valid16 = true;
 }
 if(valid16){
+if(data.sourceLanguage !== undefined){
+let data18 = data.sourceLanguage;
+const _errs52 = errors;
+if(typeof data18 !== "string"){
+validate23.errors = [{instancePath:instancePath+"/sourceLanguage",schemaPath:"#/properties/sourceLanguage/type",keyword:"type",params:{type: "string"},message:"must be string"}];
+return false;
+}
+if(!((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((data18 === "auto") || (data18 === "bel")) || (data18 === "bos")) || (data18 === "bul")) || (data18 === "cat")) || (data18 === "hrv")) || (data18 === "ces")) || (data18 === "dan")) || (data18 === "nld")) || (data18 === "eng")) || (data18 === "est")) || (data18 === "fin")) || (data18 === "fra")) || (data18 === "glg")) || (data18 === "deu")) || (data18 === "ell")) || (data18 === "hun")) || (data18 === "isl")) || (data18 === "ind")) || (data18 === "ita")) || (data18 === "jpn")) || (data18 === "kan")) || (data18 === "lav")) || (data18 === "mkd")) || (data18 === "msa")) || (data18 === "mal")) || (data18 === "nor")) || (data18 === "pol")) || (data18 === "por")) || (data18 === "ron")) || (data18 === "rus")) || (data18 === "slk")) || (data18 === "spa")) || (data18 === "swe")) || (data18 === "tur")) || (data18 === "ukr")) || (data18 === "vie")) || (data18 === "hye")) || (data18 === "aze")) || (data18 === "ben")) || (data18 === "yue")) || (data18 === "fil")) || (data18 === "kat")) || (data18 === "guj")) || (data18 === "hin")) || (data18 === "kaz")) || (data18 === "lit")) || (data18 === "mlt")) || (data18 === "cmn")) || (data18 === "mar")) || (data18 === "nep")) || (data18 === "ori")) || (data18 === "fas")) || (data18 === "srp")) || (data18 === "slv")) || (data18 === "swa")) || (data18 === "tam")) || (data18 === "tel")) || (data18 === "afr")) || (data18 === "ara")) || (data18 === "asm")) || (data18 === "ast")) || (data18 === "mya")) || (data18 === "hau")) || (data18 === "heb")) || (data18 === "jav")) || (data18 === "kor")) || (data18 === "kir")) || (data18 === "ltz")) || (data18 === "mri")) || (data18 === "oci")) || (data18 === "pan")) || (data18 === "tgk")) || (data18 === "tha")) || (data18 === "uzb")) || (data18 === "cym")) || (data18 === "amh")) || (data18 === "lug")) || (data18 === "ibo")) || (data18 === "gle")) || (data18 === "khm")) || (data18 === "kur")) || (data18 === "lao")) || (data18 === "mon")) || (data18 === "nso")) || (data18 === "pus")) || (data18 === "sna")) || (data18 === "snd")) || (data18 === "som")) || (data18 === "urd")) || (data18 === "wol")) || (data18 === "xho")) || (data18 === "yor")) || (data18 === "zul"))){
+validate23.errors = [{instancePath:instancePath+"/sourceLanguage",schemaPath:"#/properties/sourceLanguage/enum",keyword:"enum",params:{allowedValues: schema35.properties.sourceLanguage.enum},message:"must be equal to one of the allowed values"}];
+return false;
+}
+var valid16 = _errs52 === errors;
+}
+else {
+var valid16 = true;
+}
+if(valid16){
+if(data.targetLanguage !== undefined){
+let data19 = data.targetLanguage;
+const _errs54 = errors;
+if(typeof data19 !== "string"){
+validate23.errors = [{instancePath:instancePath+"/targetLanguage",schemaPath:"#/properties/targetLanguage/type",keyword:"type",params:{type: "string"},message:"must be string"}];
+return false;
+}
+if(!(((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((data19 === "bel") || (data19 === "bos")) || (data19 === "bul")) || (data19 === "cat")) || (data19 === "hrv")) || (data19 === "ces")) || (data19 === "dan")) || (data19 === "nld")) || (data19 === "eng")) || (data19 === "est")) || (data19 === "fin")) || (data19 === "fra")) || (data19 === "glg")) || (data19 === "deu")) || (data19 === "ell")) || (data19 === "hun")) || (data19 === "isl")) || (data19 === "ind")) || (data19 === "ita")) || (data19 === "jpn")) || (data19 === "kan")) || (data19 === "lav")) || (data19 === "mkd")) || (data19 === "msa")) || (data19 === "mal")) || (data19 === "nor")) || (data19 === "pol")) || (data19 === "por")) || (data19 === "ron")) || (data19 === "rus")) || (data19 === "slk")) || (data19 === "spa")) || (data19 === "swe")) || (data19 === "tur")) || (data19 === "ukr")) || (data19 === "vie")) || (data19 === "hye")) || (data19 === "aze")) || (data19 === "ben")) || (data19 === "yue")) || (data19 === "fil")) || (data19 === "kat")) || (data19 === "guj")) || (data19 === "hin")) || (data19 === "kaz")) || (data19 === "lit")) || (data19 === "mlt")) || (data19 === "cmn")) || (data19 === "mar")) || (data19 === "nep")) || (data19 === "ori")) || (data19 === "fas")) || (data19 === "srp")) || (data19 === "slv")) || (data19 === "swa")) || (data19 === "tam")) || (data19 === "tel")) || (data19 === "afr")) || (data19 === "ara")) || (data19 === "asm")) || (data19 === "ast")) || (data19 === "mya")) || (data19 === "hau")) || (data19 === "heb")) || (data19 === "jav")) || (data19 === "kor")) || (data19 === "kir")) || (data19 === "ltz")) || (data19 === "mri")) || (data19 === "oci")) || (data19 === "pan")) || (data19 === "tgk")) || (data19 === "tha")) || (data19 === "uzb")) || (data19 === "cym")) || (data19 === "amh")) || (data19 === "lug")) || (data19 === "ibo")) || (data19 === "gle")) || (data19 === "khm")) || (data19 === "kur")) || (data19 === "lao")) || (data19 === "mon")) || (data19 === "nso")) || (data19 === "pus")) || (data19 === "sna")) || (data19 === "snd")) || (data19 === "som")) || (data19 === "urd")) || (data19 === "wol")) || (data19 === "xho")) || (data19 === "yor")) || (data19 === "zul"))){
+validate23.errors = [{instancePath:instancePath+"/targetLanguage",schemaPath:"#/properties/targetLanguage/enum",keyword:"enum",params:{allowedValues: schema35.properties.targetLanguage.enum},message:"must be equal to one of the allowed values"}];
+return false;
+}
+var valid16 = _errs54 === errors;
+}
+else {
+var valid16 = true;
+}
+if(valid16){
 if(data.includeRomanization !== undefined){
-const _errs45 = errors;
+const _errs56 = errors;
 if(typeof data.includeRomanization !== "boolean"){
 validate23.errors = [{instancePath:instancePath+"/includeRomanization",schemaPath:"#/properties/includeRomanization/type",keyword:"type",params:{type: "boolean"},message:"must be boolean"}];
 return false;
 }
-var valid16 = _errs45 === errors;
+var valid16 = _errs56 === errors;
 }
 else {
 var valid16 = true;
 }
 if(valid16){
 if(data.includeTranslation !== undefined){
-const _errs47 = errors;
+const _errs58 = errors;
 if(typeof data.includeTranslation !== "boolean"){
 validate23.errors = [{instancePath:instancePath+"/includeTranslation",schemaPath:"#/properties/includeTranslation/type",keyword:"type",params:{type: "boolean"},message:"must be boolean"}];
 return false;
 }
-var valid16 = _errs47 === errors;
+var valid16 = _errs58 === errors;
 }
 else {
 var valid16 = true;
 }
 if(valid16){
 if(data.forceRegenerate !== undefined){
-const _errs49 = errors;
+const _errs60 = errors;
 if(typeof data.forceRegenerate !== "boolean"){
 validate23.errors = [{instancePath:instancePath+"/forceRegenerate",schemaPath:"#/properties/forceRegenerate/type",keyword:"type",params:{type: "boolean"},message:"must be boolean"}];
 return false;
 }
-var valid16 = _errs49 === errors;
+var valid16 = _errs60 === errors;
 }
 else {
 var valid16 = true;
 }
 if(valid16){
 if(data.aiProvider !== undefined){
-let data18 = data.aiProvider;
-const _errs51 = errors;
-if(typeof data18 !== "string"){
+let data23 = data.aiProvider;
+const _errs62 = errors;
+if(typeof data23 !== "string"){
 validate23.errors = [{instancePath:instancePath+"/aiProvider",schemaPath:"#/properties/aiProvider/type",keyword:"type",params:{type: "string"},message:"must be string"}];
 return false;
 }
-if(!(((((data18 === "openai") || (data18 === "cerebras")) || (data18 === "codex")) || (data18 === "claude")) || (data18 === "anthropic"))){
+if(!(((((data23 === "openai") || (data23 === "cerebras")) || (data23 === "codex")) || (data23 === "claude")) || (data23 === "anthropic"))){
 validate23.errors = [{instancePath:instancePath+"/aiProvider",schemaPath:"#/properties/aiProvider/enum",keyword:"enum",params:{allowedValues: schema35.properties.aiProvider.enum},message:"must be equal to one of the allowed values"}];
 return false;
 }
-var valid16 = _errs51 === errors;
+var valid16 = _errs62 === errors;
 }
 else {
 var valid16 = true;
 }
 if(valid16){
 if(data.aiModel !== undefined){
-let data19 = data.aiModel;
-const _errs53 = errors;
-if(errors === _errs53){
-if(typeof data19 === "string"){
-if(func1(data19) > 128){
+let data24 = data.aiModel;
+const _errs64 = errors;
+if(errors === _errs64){
+if(typeof data24 === "string"){
+if(func1(data24) > 128){
 validate23.errors = [{instancePath:instancePath+"/aiModel",schemaPath:"#/properties/aiModel/maxLength",keyword:"maxLength",params:{limit: 128},message:"must NOT have more than 128 characters"}];
 return false;
 }
 else {
-if(func1(data19) < 1){
+if(func1(data24) < 1){
 validate23.errors = [{instancePath:instancePath+"/aiModel",schemaPath:"#/properties/aiModel/minLength",keyword:"minLength",params:{limit: 1},message:"must NOT have fewer than 1 characters"}];
 return false;
 }
 else {
-if(!pattern5.test(data19)){
+if(!pattern5.test(data24)){
 validate23.errors = [{instancePath:instancePath+"/aiModel",schemaPath:"#/properties/aiModel/pattern",keyword:"pattern",params:{pattern: "^[A-Za-z0-9][A-Za-z0-9._-]*$"},message:"must match pattern \""+"^[A-Za-z0-9][A-Za-z0-9._-]*$"+"\""}];
 return false;
 }
@@ -1568,56 +1684,58 @@ validate23.errors = [{instancePath:instancePath+"/aiModel",schemaPath:"#/propert
 return false;
 }
 }
-var valid16 = _errs53 === errors;
+var valid16 = _errs64 === errors;
 }
 else {
 var valid16 = true;
 }
 if(valid16){
 if(data.aiFastMode !== undefined){
-const _errs55 = errors;
+const _errs66 = errors;
 if(typeof data.aiFastMode !== "boolean"){
 validate23.errors = [{instancePath:instancePath+"/aiFastMode",schemaPath:"#/properties/aiFastMode/type",keyword:"type",params:{type: "boolean"},message:"must be boolean"}];
 return false;
 }
-var valid16 = _errs55 === errors;
+var valid16 = _errs66 === errors;
 }
 else {
 var valid16 = true;
 }
 if(valid16){
 if(data.transcriptionProvider !== undefined){
-let data21 = data.transcriptionProvider;
-const _errs57 = errors;
-if(typeof data21 !== "string"){
+let data26 = data.transcriptionProvider;
+const _errs68 = errors;
+if(typeof data26 !== "string"){
 validate23.errors = [{instancePath:instancePath+"/transcriptionProvider",schemaPath:"#/properties/transcriptionProvider/type",keyword:"type",params:{type: "string"},message:"must be string"}];
 return false;
 }
-if(!((data21 === "elevenlabs") || (data21 === "cohere_local"))){
+if(!((data26 === "elevenlabs") || (data26 === "cohere_local"))){
 validate23.errors = [{instancePath:instancePath+"/transcriptionProvider",schemaPath:"#/properties/transcriptionProvider/enum",keyword:"enum",params:{allowedValues: schema35.properties.transcriptionProvider.enum},message:"must be equal to one of the allowed values"}];
 return false;
 }
-var valid16 = _errs57 === errors;
+var valid16 = _errs68 === errors;
 }
 else {
 var valid16 = true;
 }
 if(valid16){
 if(data.transcriptionModel !== undefined){
-let data22 = data.transcriptionModel;
-const _errs59 = errors;
-if(typeof data22 !== "string"){
+let data27 = data.transcriptionModel;
+const _errs70 = errors;
+if(typeof data27 !== "string"){
 validate23.errors = [{instancePath:instancePath+"/transcriptionModel",schemaPath:"#/properties/transcriptionModel/type",keyword:"type",params:{type: "string"},message:"must be string"}];
 return false;
 }
-if(!(((data22 === "scribe_v3") || (data22 === "cohere-transcribe-2.0")) || (data22 === "cohere-transcribe-2.0-nano"))){
+if(!(((data27 === "scribe_v3") || (data27 === "cohere-transcribe-2.0")) || (data27 === "cohere-transcribe-2.0-nano"))){
 validate23.errors = [{instancePath:instancePath+"/transcriptionModel",schemaPath:"#/properties/transcriptionModel/enum",keyword:"enum",params:{allowedValues: schema35.properties.transcriptionModel.enum},message:"must be equal to one of the allowed values"}];
 return false;
 }
-var valid16 = _errs59 === errors;
+var valid16 = _errs70 === errors;
 }
 else {
 var valid16 = true;
+}
+}
 }
 }
 }

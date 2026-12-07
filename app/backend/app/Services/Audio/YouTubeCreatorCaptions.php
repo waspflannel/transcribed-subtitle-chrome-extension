@@ -4,6 +4,10 @@ namespace App\Services\Audio;
 
 use App\Models\SubtitleJob;
 use App\Services\Languages\LanguageCatalog;
+use App\Services\Subtitles\SubtitleWebVttFormatter;
+use App\Services\Text\SubtitleText;
+use App\Services\Transcription\TimestampedTranscript;
+use App\Services\Transcription\TimestampedTranscriptSegment;
 use App\Support\ChildProcessEnvironment;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Log;
@@ -81,5 +85,116 @@ class YouTubeCreatorCaptions
         $text = implode("\n", $lines);
 
         return mb_strlen($text) <= 100000 ? $text : '';
+    }
+
+    /**
+     * Parse timed creator WebVTT captions directly into a monotonic
+     * TimestampedTranscript for zero-ASR fast-path ingestion.
+     */
+    public function parseTimedCues(string $vtt, string $language): ?TimestampedTranscript
+    {
+        $maxBytes = max(1024, (int) config('subtitles.caption_fast_path.max_vtt_bytes', 524288));
+        if ($vtt === '' || strlen($vtt) > $maxBytes) {
+            return null;
+        }
+
+        if (! str_starts_with(ltrim($vtt, "\xEF\xBB\xBF \r\n\t"), 'WEBVTT')) {
+            return null;
+        }
+
+        $rawSegments = [];
+        $previousText = null;
+
+        foreach (preg_split('/\R\s*\R/u', trim($vtt)) as $block) {
+            if (preg_match('/^(?:WEBVTT|NOTE|STYLE|REGION)(?:\s|$)/u', ltrim($block))) {
+                continue;
+            }
+
+            if (! preg_match('/(?:^|\n)\s*([0-9:.]+)\s*-->\s*([0-9:.]+)[^\n]*\n(.*)/s', $block, $match)) {
+                continue;
+            }
+
+            $startSeconds = $this->parseVttTimestamp($match[1]);
+            $endSeconds = $this->parseVttTimestamp($match[2]);
+
+            if ($startSeconds === null || $endSeconds === null || $endSeconds <= $startSeconds) {
+                continue;
+            }
+
+            $text = html_entity_decode(strip_tags($match[3]), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+            $text = SubtitleText::collapseWhitespace($text);
+
+            if ($text === '' || preg_match('/[\p{L}\p{N}]/u', $text) !== 1) {
+                continue;
+            }
+
+            // Merge consecutive identical rolling caption lines instead of repeating cues.
+            if ($rawSegments !== [] && $text === $previousText) {
+                $lastIndex = count($rawSegments) - 1;
+                $rawSegments[$lastIndex]['endSeconds'] = max($rawSegments[$lastIndex]['endSeconds'], $endSeconds);
+                continue;
+            }
+
+            $rawSegments[] = [
+                'startSeconds' => $startSeconds,
+                'endSeconds' => $endSeconds,
+                'text' => $text,
+            ];
+            $previousText = $text;
+        }
+
+        if ($rawSegments === []) {
+            return null;
+        }
+
+        $segments = [];
+        $previousEndMs = 0;
+
+        foreach ($rawSegments as $segment) {
+            $startMs = max($previousEndMs, (int) round($segment['startSeconds'] * 1000));
+            $endMs = (int) round($segment['endSeconds'] * 1000);
+
+            if ($endMs <= $startMs) {
+                continue;
+            }
+
+            $segments[] = new TimestampedTranscriptSegment(
+                startSeconds: $startMs / 1000,
+                endSeconds: $endMs / 1000,
+                text: $segment['text'],
+            );
+            $previousEndMs = $endMs;
+        }
+
+        if ($segments === []) {
+            return null;
+        }
+
+        $durationSeconds = $segments[count($segments) - 1]->endSeconds;
+
+        return new TimestampedTranscript(
+            language: $language,
+            durationSeconds: $durationSeconds,
+            segments: $segments,
+            webVtt: SubtitleWebVttFormatter::fromSegments($segments),
+        );
+    }
+
+    private function parseVttTimestamp(string $timestamp): ?float
+    {
+        if (preg_match('/^(?:(\d{1,3}):)?(\d{2}):(\d{2})\.(\d{3})$/', trim($timestamp), $m) !== 1) {
+            return null;
+        }
+
+        $hours = $m[1] !== '' ? (int) $m[1] : 0;
+        $minutes = (int) $m[2];
+        $seconds = (int) $m[3];
+        $millis = (int) $m[4];
+
+        if ($minutes >= 60 || $seconds >= 60) {
+            return null;
+        }
+
+        return ($hours * 3600) + ($minutes * 60) + $seconds + ($millis / 1000);
     }
 }

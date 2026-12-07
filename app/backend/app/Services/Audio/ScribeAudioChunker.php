@@ -76,6 +76,62 @@ class ScribeAudioChunker
     }
 
     /**
+     * Order chunks so the slice covering the viewer's current playhead starts
+     * first, followed by forward slices, wrapping to earlier slices last while
+     * preserving chronological keys/indices for transcript merging.
+     *
+     * @template TChunk
+     *
+     * @param  array<int, TChunk>  $chunks
+     * @param  callable(TChunk): float  $startAccessor
+     * @param  callable(TChunk): ?float  $endAccessor
+     * @return array<int, TChunk>
+     */
+    public function orderChunksForPlayhead(
+        array $chunks,
+        ?int $playheadSeconds,
+        ?callable $startAccessor = null,
+        ?callable $endAccessor = null,
+    ): array {
+        if ($chunks === [] || $playheadSeconds === null || $playheadSeconds <= 0) {
+            return $chunks;
+        }
+
+        $startOf = $startAccessor ?? static fn (mixed $chunk): float => (float) ($chunk['nominalStart'] ?? $chunk['nominalStartSeconds'] ?? 0.0);
+        $endOf = $endAccessor ?? static fn (mixed $chunk): ?float => isset($chunk['nominalEnd'])
+            ? (float) $chunk['nominalEnd']
+            : (isset($chunk['nominalEndSeconds']) ? (float) $chunk['nominalEndSeconds'] : null);
+
+        $keys = array_keys($chunks);
+        $targetPosition = 0;
+
+        foreach ($keys as $position => $key) {
+            $chunk = $chunks[$key];
+            $start = $startOf($chunk);
+            $end = $endOf($chunk);
+
+            if ($playheadSeconds >= $start && ($end === null || $playheadSeconds < $end)) {
+                $targetPosition = $position;
+                break;
+            }
+        }
+
+        if ($targetPosition === 0) {
+            return $chunks;
+        }
+
+        $ordered = [];
+        foreach (array_slice($keys, $targetPosition) as $key) {
+            $ordered[$key] = $chunks[$key];
+        }
+        foreach (array_slice($keys, 0, $targetPosition) as $key) {
+            $ordered[$key] = $chunks[$key];
+        }
+
+        return $ordered;
+    }
+
+    /**
      * Extract one slice inside its transcription job so the opening upload
      * does not wait for later slices. The run owns the shared workspace.
      */

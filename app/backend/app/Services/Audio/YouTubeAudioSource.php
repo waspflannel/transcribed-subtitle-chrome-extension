@@ -18,7 +18,7 @@ class YouTubeAudioSource
         File::ensureDirectoryExists($workDirectory, 0700);
 
         try {
-            [$metadata, $durationSeconds] = $this->validatedMetadata($youtubeUrl);
+            [$metadata, $durationSeconds] = $this->metadataForAcquire($youtubeUrl, $videoId);
             $realPath = $this->directAudio($workDirectory, $metadata) ?? $this->downloadAudio($workDirectory, $metadata);
             $sizeBytes = File::size($realPath);
 
@@ -47,7 +47,101 @@ class YouTubeAudioSource
         }
     }
 
-    private function directAudio(string $workDirectory, array $metadata): ?string
+    /**
+     * Fetch only the opening N seconds of direct m4a audio for early first-cue availability.
+     */
+    public function acquireOpeningFirst(
+        string $youtubeUrl,
+        string $workDirectory,
+        ?string $videoId = null,
+        ?int $openingSeconds = null,
+    ): ?TemporaryAudioFile {
+        if (! config('subtitles.youtube.opening_first', true) || ! config('subtitles.youtube.direct_download', false)) {
+            return null;
+        }
+
+        $seconds = max(2, min(30, $openingSeconds ?? (int) config('subtitles.prefetch.opening_seconds', 6)));
+        File::ensureDirectoryExists($workDirectory, 0700);
+
+        try {
+            [$metadata, $durationSeconds] = $this->metadataForAcquire($youtubeUrl, $videoId);
+            $source = $this->validatedDirectAudioSource($metadata);
+
+            if ($source === null) {
+                return null;
+            }
+
+            $path = $workDirectory.DIRECTORY_SEPARATOR.'opening-audio.m4a';
+            $result = Process::timeout(min(30, (int) config('subtitles.youtube.download_timeout_seconds', 600)))
+                ->env($this->processEnvironment())->run([
+                    (string) config('subtitles.audio_preparation.ffmpeg_binary', 'ffmpeg'),
+                    '-hide_banner', '-nostdin', '-y', '-rw_timeout', '15000000',
+                    '-protocol_whitelist', 'https,tls,tcp', '-tls_verify', '1',
+                    '-headers', $source['headers'],
+                    '-ss', '0',
+                    '-t', (string) $seconds,
+                    '-i', $source['url'],
+                    '-vn', '-c:a', 'copy',
+                    $path,
+                ]);
+
+            if ($result->successful() && File::isFile($path) && File::size($path) > 0) {
+                return new TemporaryAudioFile(
+                    path: $path,
+                    directory: $workDirectory,
+                    durationSeconds: min($seconds, $durationSeconds),
+                    sizeBytes: File::size($path),
+                    mimeType: $this->mimeType($path),
+                );
+            }
+        } catch (Throwable) {
+            // Opening slice is opportunistic; full acquire() handles fallback cleanly.
+        }
+
+        File::delete($workDirectory.DIRECTORY_SEPARATOR.'opening-audio.m4a');
+
+        return null;
+    }
+
+    /**
+     * @return array{array<string, mixed>, int}
+     */
+    public function extractValidatedMetadata(string $youtubeUrl): array
+    {
+        return $this->validatedMetadata($youtubeUrl);
+    }
+
+    /**
+     * @return array{array<string, mixed>, int}
+     */
+    private function metadataForAcquire(string $youtubeUrl, ?string $videoId): array
+    {
+        $prefetch = app(AudioPrefetchService::class);
+        if (is_string($videoId) && $videoId !== '') {
+            $cached = $prefetch->get($videoId);
+            if (is_array($cached['metadata'] ?? null) && is_int($cached['durationSeconds'] ?? null) && $cached['durationSeconds'] >= 1) {
+                return [$cached['metadata'], $cached['durationSeconds']];
+            }
+        }
+
+        [$metadata, $durationSeconds] = $this->validatedMetadata($youtubeUrl);
+
+        if (is_string($videoId) && $videoId !== '') {
+            $prefetch->put($videoId, [
+                'metadata' => $metadata,
+                'durationSeconds' => $durationSeconds,
+                'fetchedAt' => now()->toISOString(),
+            ]);
+        }
+
+        return [$metadata, $durationSeconds];
+    }
+
+    /**
+     * @param  array<string, mixed>  $metadata
+     * @return array{url: string, headers: string}|null
+     */
+    private function validatedDirectAudioSource(array $metadata): ?array
     {
         if (! config('subtitles.youtube.direct_download', false) || ($metadata['ext'] ?? null) !== 'm4a'
             || ($metadata['vcodec'] ?? null) !== 'none') {
@@ -68,6 +162,16 @@ class YouTubeAudioSource
             }
             $headers .= $name.': '.$value."\r\n";
         }
+
+        return ['url' => $url, 'headers' => $headers];
+    }
+
+    private function directAudio(string $workDirectory, array $metadata): ?string
+    {
+        $source = $this->validatedDirectAudioSource($metadata);
+        if ($source === null) {
+            return null;
+        }
         $path = $workDirectory.DIRECTORY_SEPARATOR.'direct-audio.m4a';
         $started = hrtime(true);
         try {
@@ -76,7 +180,7 @@ class YouTubeAudioSource
                     (string) config('subtitles.audio_preparation.ffmpeg_binary', 'ffmpeg'),
                     '-hide_banner', '-nostdin', '-y', '-rw_timeout', '15000000',
                     '-protocol_whitelist', 'https,tls,tcp', '-tls_verify', '1',
-                    '-headers', $headers, '-i', $url, '-vn', '-c:a', 'copy', $path,
+                    '-headers', $source['headers'], '-i', $source['url'], '-vn', '-c:a', 'copy', $path,
                 ]);
             if ($result->successful() && File::isFile($path) && File::size($path) > 0) {
                 Log::info('backend.youtube_direct_download', ['success' => true, 'duration_ms' => (int) round((hrtime(true) - $started) / 1_000_000)]);

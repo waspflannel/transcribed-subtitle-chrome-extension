@@ -96,6 +96,14 @@ class SubtitleGenerationPipeline
         $stage = 'acquiring-audio';
 
         try {
+            if ($job->transcript_source === 'browser_captions'
+                && $this->artifacts->hasArtifact($job, SubtitleJobArtifactStore::TRANSCRIPT)) {
+                $stage = 'transcribing';
+                $this->continueWithBrowserCaptions($job);
+
+                return;
+            }
+
             if ($job->use_creator_captions && ! $this->artifacts->hasArtifact($job, 'creator_captions')) {
                 $this->artifacts->putCreatorCaptions($job, app(YouTubeCreatorCaptions::class)->fetch($job));
             }
@@ -349,9 +357,12 @@ class SubtitleGenerationPipeline
         $audio = $plan['audio'] === null ? null : new TemporaryAudioFile(...$plan['audio']);
         $chunks = [];
         foreach ($plan['chunks'] as $index => $bounds) {
+            $chunkIndex = is_int($bounds['chunkIndex'] ?? null) ? $bounds['chunkIndex'] : $index;
+            $chunkPayload = $bounds;
+            unset($chunkPayload['chunkIndex']);
             $chunks[] = new TranscribeSubtitleAudioChunk(
-                ...$bounds,
-                subtitleJobId: $job->id, chunkIndex: $index, chunkCount: count($plan['chunks']),
+                ...$chunkPayload,
+                subtitleJobId: $job->id, chunkIndex: $chunkIndex, chunkCount: count($plan['chunks']),
                 runId: $job->run_id, chunkAudio: $audio,
             );
         }
@@ -613,6 +624,28 @@ class SubtitleGenerationPipeline
         return $cues;
     }
 
+    private function continueWithBrowserCaptions(SubtitleJob $job): void
+    {
+        $transcript = $this->artifacts->transcript($job);
+        $draftCues = $this->tracks->draftCues($transcript);
+
+        DB::transaction(function () use ($job, $transcript, $draftCues): void {
+            $locked = $this->lockRunningJob($job->id, $job->run_id);
+
+            if ($locked === null || $locked->stage !== 'acquiring-audio') {
+                return;
+            }
+
+            $this->failWithoutSpeech($draftCues);
+            $this->recordDetectedSourceLanguage($locked, $locked->source_language, $transcript->language);
+            $this->artifacts->putCueCollection($locked, SubtitleJobArtifactStore::DRAFT_CUES, $draftCues);
+            $this->telemetry->recordFirstCueAvailable($locked);
+            MergeSubtitleTranscript::dispatch($locked->id, $locked->run_id, $this->telemetry->currentTimeMs())
+                ->onQueue(SubtitleQueue::batchName())->afterCommit();
+            DB::afterCommit(fn () => app(SubtitleJobEventBus::class)->publish($locked->public_id));
+        }, attempts: 5);
+    }
+
     private function continueWithCachedTranscript(SubtitleJob $job, CachedVideoTranscript $cached): void
     {
         $transcript = $this->transcriptCache->transcript($cached);
@@ -749,6 +782,13 @@ class SubtitleGenerationPipeline
             ]);
         }
 
+        $orderedChunkJobs = array_values($this->chunker->orderChunksForPlayhead(
+            $chunkJobs,
+            $currentJob->playhead_seconds,
+            static fn (TranscribeSubtitleAudioChunk $chunk): float => $chunk->nominalStartSeconds,
+            static fn (TranscribeSubtitleAudioChunk $chunk): ?float => $chunk->nominalEndSeconds,
+        ));
+
         $this->markJobRunning($currentJob, 'transcribing', 50);
         $this->logger->transcriptionStarted($currentJob);
         $this->telemetry->recordStageStarted($currentJob, 'transcribing');
@@ -756,12 +796,13 @@ class SubtitleGenerationPipeline
         $this->artifacts->putTranscriptionPlan($currentJob, [
             'audio' => get_object_vars($preparedAudio),
             'chunks' => array_map(fn (TranscribeSubtitleAudioChunk $chunk): array => [
+                'chunkIndex' => $chunk->chunkIndex,
                 'audioStartSeconds' => $chunk->audioStartSeconds,
                 'nominalStartSeconds' => $chunk->nominalStartSeconds,
                 'nominalEndSeconds' => $chunk->nominalEndSeconds,
                 'nextAudioStartSeconds' => $chunk->nextAudioStartSeconds,
                 'audioEndSeconds' => $chunk->audioEndSeconds,
-            ], $chunkJobs),
+            ], $orderedChunkJobs),
             'startedAtMs' => $transcribingStartedAtMs,
             'dispatched' => false,
         ]);

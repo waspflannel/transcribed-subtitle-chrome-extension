@@ -24,6 +24,7 @@ database/*.sqlite
 .ruff_cache/
 .mypy_cache/
 __pycache__/
+*.egg-info/
 .venv/
 venv/
 

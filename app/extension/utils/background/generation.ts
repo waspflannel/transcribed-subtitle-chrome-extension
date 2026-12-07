@@ -214,6 +214,14 @@ export async function generateSubtitlesForTab(tabId: number, pageStatus: Support
             ...(isPositiveVideoDurationSeconds(pageSnapshot.videoDurationSeconds)
                 ? { videoDurationSeconds: pageSnapshot.videoDurationSeconds }
                 : {}),
+            ...(typeof pageSnapshot.playheadSeconds === 'number'
+                && Number.isFinite(pageSnapshot.playheadSeconds)
+                && pageSnapshot.playheadSeconds >= 0
+                ? { playheadSeconds: Math.floor(pageSnapshot.playheadSeconds) }
+                : {}),
+            ...(pageSnapshot.prefetchedCaptions
+                ? { prefetchedCaptions: pageSnapshot.prefetchedCaptions }
+                : {}),
             sourceLanguage: settings.sourceLanguage,
             targetLanguage: settings.targetLanguage,
             aiProvider: settings.aiProvider,

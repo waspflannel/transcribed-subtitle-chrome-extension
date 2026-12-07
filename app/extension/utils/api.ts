@@ -165,6 +165,33 @@ export class SubtitleApiClient {
     }, guardSubtitleJobHistoryResponse);
   }
 
+  public async prefetchSubtitleAudio(
+    installId: string,
+    youtubeVideoId: string,
+    youtubeUrl: string,
+  ): Promise<void> {
+    const baseUrl = this.baseUrl.endsWith('/') ? this.baseUrl : `${this.baseUrl}/`;
+    const controller = new AbortController();
+    const timeoutId = globalThis.setTimeout(() => controller.abort(), DEFAULT_REQUEST_TIMEOUT_MS);
+
+    try {
+      await this.fetchImpl(`${baseUrl}prefetch`, {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+          'X-Extension-Install-Id': installId,
+        },
+        body: JSON.stringify({ youtubeVideoId, youtubeUrl }),
+        signal: controller.signal,
+      });
+    } catch {
+      // Speculative prefetch must never surface errors.
+    } finally {
+      globalThis.clearTimeout(timeoutId);
+    }
+  }
+
   public async enrichLearningToken(
     installId: string,
     payload: LearningTokenRequest,

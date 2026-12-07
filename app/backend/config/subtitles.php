@@ -37,10 +37,22 @@ return [
 
     'youtube' => [
         'direct_download' => (bool) env('SUBTITLE_YOUTUBE_DIRECT_DOWNLOAD', true),
+        'opening_first' => (bool) env('SUBTITLE_YOUTUBE_OPENING_FIRST', true),
         'binary' => env('YOUTUBE_AUDIO_BINARY', 'yt-dlp'),
         'metadata_timeout_seconds' => (int) env('YOUTUBE_METADATA_TIMEOUT_SECONDS', 60),
         'download_timeout_seconds' => (int) env('YOUTUBE_AUDIO_DOWNLOAD_TIMEOUT_SECONDS', 600),
         'temp_directory' => storage_path('app/private/audio-processing'),
+    ],
+
+    'prefetch' => [
+        'enabled' => (bool) env('SUBTITLE_PREFETCH_ENABLED', true),
+        'ttl_seconds' => (int) env('SUBTITLE_PREFETCH_TTL_SECONDS', 600),
+        'opening_seconds' => (int) env('SUBTITLE_PREFETCH_OPENING_SECONDS', 6),
+    ],
+
+    'caption_fast_path' => [
+        'enabled' => (bool) env('SUBTITLE_CAPTION_FAST_PATH', true),
+        'max_vtt_bytes' => (int) env('SUBTITLE_CAPTION_FAST_PATH_MAX_VTT_BYTES', 524288),
     ],
 
     'audio_preparation' => [
