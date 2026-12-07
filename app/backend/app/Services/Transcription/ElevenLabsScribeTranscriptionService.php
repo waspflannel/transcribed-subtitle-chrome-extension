@@ -8,6 +8,7 @@ use App\Services\Audio\ElevenLabsScribeAudioPreparer;
 use App\Services\Audio\TemporaryAudioFile;
 use App\Services\Languages\LanguageCatalog;
 use App\Services\Subtitles\ProviderAdmission;
+use App\Support\ProviderEndpointUrl;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
@@ -17,6 +18,8 @@ use Throwable;
 
 class ElevenLabsScribeTranscriptionService implements TranscriptionProvider
 {
+    private ?string $pinnedProvider = null;
+
     public function __construct(
         private readonly ScribeTranscriptNormalizer $normalizer,
         private readonly ElevenLabsScribeAudioPreparer $audioPreparer,
@@ -26,12 +29,28 @@ class ElevenLabsScribeTranscriptionService implements TranscriptionProvider
 
     public function providerId(): string
     {
-        return 'elevenlabs';
+        return $this->pinnedProvider ?? (config('ai.default_for_transcription') === 'whisper_compatible'
+            ? 'whisper_compatible'
+            : 'elevenlabs');
+    }
+
+    public function forProvider(string $provider): self
+    {
+        if ($provider === $this->providerId()) {
+            return $this;
+        }
+
+        $service = clone $this;
+        $service->pinnedProvider = $provider;
+
+        return $service;
     }
 
     public function defaultModel(): string
     {
-        return (string) config('ai.providers.eleven.models.transcription.default', 'scribe_v3');
+        return $this->providerId() === 'whisper_compatible'
+            ? (string) config('ai.providers.whisper_compatible.models.transcription.default', 'whisper-1')
+            : (string) config('ai.providers.eleven.models.transcription.default', 'scribe_v3');
     }
 
     public function supportsLanguage(string $sourceLanguage): bool
@@ -53,7 +72,11 @@ class ElevenLabsScribeTranscriptionService implements TranscriptionProvider
 
     public function assertAudioCanBePrepared(TemporaryAudioFile $audio): void
     {
-        $this->transcriptionConfig(Lab::ElevenLabs);
+        if ($this->providerId() === 'whisper_compatible') {
+            $this->whisperConfig();
+        } else {
+            $this->transcriptionConfig(Lab::ElevenLabs);
+        }
         $this->assertSupportedAudioMime($audio);
     }
 
@@ -90,6 +113,10 @@ class ElevenLabsScribeTranscriptionService implements TranscriptionProvider
     /** @return array<string, mixed> */
     private function transcribeSource(TemporaryAudioFile|string $audio, string $sourceLanguage, ?SubtitleJob $job = null): array
     {
+        if (($job?->transcription_provider ?: $this->providerId()) === 'whisper_compatible') {
+            return $this->transcribeWithWhisper($audio, $sourceLanguage, $job);
+        }
+
         $provider = Lab::ElevenLabs;
         ['apiKey' => $apiKey, 'model' => $model] = $this->transcriptionConfig($provider);
 
@@ -116,6 +143,174 @@ class ElevenLabsScribeTranscriptionService implements TranscriptionProvider
         }
     }
 
+    /** @return array<string, mixed> */
+    private function transcribeWithWhisper(TemporaryAudioFile|string $audio, string $sourceLanguage, ?SubtitleJob $job = null): array
+    {
+        if (! $audio instanceof TemporaryAudioFile) {
+            throw SubtitleProcessingException::transcriptionFailed('OpenAI Whisper-compatible providers require audio file upload.', [
+                'provider' => 'whisper_compatible',
+                'adapter' => 'whisper-http',
+                'reason' => 'unsupported_url_ingestion',
+            ]);
+        }
+
+        ['apiKey' => $apiKey, 'model' => $model, 'baseUrl' => $baseUrl] = $this->whisperConfig();
+        $model = $job?->transcription_model ?: $model;
+        $url = rtrim($baseUrl, '/').'/audio/transcriptions';
+        $payload = [
+            'model' => $model,
+            'response_format' => 'verbose_json',
+        ];
+        if ($sourceLanguage !== 'auto') {
+            $iso = LanguageCatalog::iso639_1($sourceLanguage);
+            if ($iso !== null) {
+                $payload['language'] = $iso;
+            }
+        }
+
+        $stream = $this->openAudioStream($audio);
+        try {
+            $request = Http::timeout((int) config('subtitles.transcription.timeout_seconds'));
+            if ($apiKey !== '') {
+                $request = $request->withToken($apiKey);
+            }
+            $request->attach('file', $stream, $this->audioFilename($audio), ['Content-Type' => $audio->mimeType]);
+            $request->attach('timestamp_granularities[]', 'word');
+
+            $response = app(ProviderAdmission::class)->run('whisper_compatible', $job, fn () => $request->post($url, $payload));
+        } catch (ConnectionException $exception) {
+            throw SubtitleProcessingException::providerUnavailable(context: ['provider' => 'whisper_compatible', 'adapter' => 'whisper-http', 'model' => $model], previous: $exception);
+        } catch (SubtitleProcessingException $exception) {
+            throw $exception;
+        } catch (Throwable $exception) {
+            throw SubtitleProcessingException::transcriptionFailed(context: [
+                'provider' => 'whisper_compatible',
+                'adapter' => 'whisper-http',
+                'model' => $model,
+                'exception' => $exception::class,
+            ], previous: $exception);
+        } finally {
+            fclose($stream);
+        }
+
+        if ($response->failed()) {
+            $context = ['provider' => 'whisper_compatible', 'adapter' => 'whisper-http', 'model' => $model, 'status' => $response->status()];
+            if ($response->status() === 429) {
+                throw SubtitleProcessingException::rateLimited(context: $context);
+            }
+            if ($response->serverError()) {
+                throw SubtitleProcessingException::providerUnavailable(context: $context);
+            }
+            throw SubtitleProcessingException::transcriptionFailed('Transcription provider request failed.', $context);
+        }
+
+        $body = $response->json();
+        if (! is_array($body)) {
+            throw SubtitleProcessingException::transcriptionFailed('Transcription provider returned invalid JSON.', [
+                'provider' => 'whisper_compatible',
+                'adapter' => 'whisper-http',
+                'model' => $model,
+                'reason' => 'invalid_json',
+            ]);
+        }
+
+        return $this->normalizedWhisperPayload($body, $model);
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     * @return array{language_code?: string, words: array<int, array{text: string, type: string, start?: float, end?: float}>}
+     */
+    private function normalizedWhisperPayload(array $payload, string $model): array
+    {
+        $words = $payload['words'] ?? null;
+        $normalizedWords = [];
+
+        if (is_array($words) && array_is_list($words)) {
+            foreach ($words as $index => $word) {
+                if (! is_array($word) || ! is_string($word['word'] ?? $word['text'] ?? null)) {
+                    throw SubtitleProcessingException::transcriptionFailed('Transcription provider returned an invalid response.', [
+                        'provider' => 'whisper_compatible',
+                        'adapter' => 'whisper-http',
+                        'model' => $model,
+                        'reason' => 'invalid_word',
+                        'word_index' => $index,
+                    ]);
+                }
+                $text = trim((string) ($word['word'] ?? $word['text']));
+                if ($text === '') {
+                    continue;
+                }
+                $start = $word['start'] ?? null;
+                $end = $word['end'] ?? null;
+                if (! is_numeric($start) || ! is_numeric($end) || ! is_finite((float) $start) || ! is_finite((float) $end) || (float) $start < 0 || (float) $end < (float) $start) {
+                    throw SubtitleProcessingException::transcriptionFailed('Transcription provider returned an invalid response.', [
+                        'provider' => 'whisper_compatible',
+                        'adapter' => 'whisper-http',
+                        'model' => $model,
+                        'reason' => 'invalid_word_timing',
+                        'word_index' => $index,
+                    ]);
+                }
+                $normalizedWords[] = [
+                    'text' => $text,
+                    'type' => 'word',
+                    'start' => (float) $start,
+                    'end' => (float) $end,
+                ];
+            }
+        } elseif (trim((string) ($payload['text'] ?? '')) !== '') {
+            throw SubtitleProcessingException::transcriptionFailed('Transcription provider response is missing word timestamps.', [
+                'provider' => 'whisper_compatible',
+                'adapter' => 'whisper-http',
+                'model' => $model,
+                'reason' => 'missing_words',
+            ]);
+        }
+
+        $result = ['words' => $normalizedWords];
+        $language = $payload['language'] ?? $payload['language_code'] ?? null;
+        if (is_string($language) && trim($language) !== '') {
+            $result['language_code'] = trim($language);
+        }
+
+        return $result;
+    }
+
+    /** @return array{apiKey: string, model: string, baseUrl: string} */
+    private function whisperConfig(): array
+    {
+        $baseUrl = config('ai.providers.whisper_compatible.url');
+        $model = config('ai.providers.whisper_compatible.models.transcription.default');
+        $apiKey = config('ai.providers.whisper_compatible.key');
+
+        if (! is_string($baseUrl) || trim($baseUrl) === '' || ! ProviderEndpointUrl::isValid($baseUrl)) {
+            throw SubtitleProcessingException::transcriptionFailed('Transcription provider URL is not configured.', [
+                'provider' => 'whisper_compatible',
+                'adapter' => 'whisper-http',
+            ]);
+        }
+        if (! is_string($model) || trim($model) === '') {
+            throw SubtitleProcessingException::transcriptionFailed('Transcription model is not configured.', [
+                'provider' => 'whisper_compatible',
+                'adapter' => 'whisper-http',
+            ]);
+        }
+        $key = is_string($apiKey) ? trim($apiKey) : '';
+        if ($key === '' && ! ProviderEndpointUrl::isLoopback($baseUrl)) {
+            throw SubtitleProcessingException::transcriptionFailed('Transcription provider is not configured.', [
+                'provider' => 'whisper_compatible',
+                'adapter' => 'whisper-http',
+            ]);
+        }
+
+        return [
+            'apiKey' => $key,
+            'model' => trim($model),
+            'baseUrl' => trim($baseUrl),
+        ];
+    }
+
     /**
      * Merges per-chunk payloads (in chunk order) into one normalized
      * transcript. A single whole-audio chunk goes through the same merge
@@ -130,8 +325,8 @@ class ElevenLabsScribeTranscriptionService implements TranscriptionProvider
         ?string $jobId = null,
         ?string $runId = null,
     ): TimestampedTranscript {
-        $provider = Lab::ElevenLabs;
-        ['model' => $model] = $this->transcriptionConfig($provider);
+        $provider = $this->providerId();
+        $model = $this->defaultModel();
 
         try {
             $payload = $this->chunkMerger->merge($chunks);
@@ -158,8 +353,8 @@ class ElevenLabsScribeTranscriptionService implements TranscriptionProvider
         } catch (Throwable $exception) {
             throw SubtitleProcessingException::transcriptionFailed(
                 context: [
-                    'provider' => $provider->value,
-                    'adapter' => 'elevenlabs-http',
+                    'provider' => $provider,
+                    'adapter' => $provider === 'whisper_compatible' ? 'whisper-http' : 'elevenlabs-http',
                     'model' => $model,
                     'exception' => $exception::class,
                 ],

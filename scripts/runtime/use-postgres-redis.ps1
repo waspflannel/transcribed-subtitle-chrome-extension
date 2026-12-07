@@ -4,7 +4,8 @@ param(
     [string]$AppUrl = "http://127.0.0.1:8001",
     [switch]$PreserveEnvironment,
     [switch]$SkipDocker,
-    [switch]$SkipMigrate
+    [switch]$SkipMigrate,
+    [switch]$SkipRuntimeCheck
 )
 
 $ErrorActionPreference = "Stop"
@@ -22,35 +23,51 @@ function Invoke-RuntimePhp {
     if ($LASTEXITCODE -ne 0) { throw "PHP command failed: $($CommandArgs -join ' ')" }
 }
 
-function Set-EnvValue {
+function Set-EnvValues {
     param(
         [string]$Path,
-        [string]$Key,
-        [string]$Value
+        [hashtable]$Values
     )
 
-    $line = "$Key=$Value"
-    $content = if (Test-Path $Path) { Get-Content -LiteralPath $Path } else { @() }
-    $pattern = "^$([regex]::Escape($Key))="
-    if ($content -contains $line) { return }
-    if ($PreserveEnvironment) {
-        throw "The local profile needs to change $Key. Restart both backend and workers without -SkipBackend to apply it."
+    $content = if (Test-Path -LiteralPath $Path) { @(Get-Content -LiteralPath $Path) } else { @() }
+    $lines = [System.Collections.Generic.List[string]]::new()
+    foreach ($existing in $content) {
+        $lines.Add($existing)
     }
-    $updated = $false
-    $next = @(foreach ($existing in $content) {
-        if ($existing -match $pattern) {
-            $updated = $true
-            $line
-        } else {
-            $existing
+
+    $dirty = $false
+    foreach ($entry in $Values.GetEnumerator()) {
+        $key = "$($entry.Key)"
+        $line = "$key=$($entry.Value)"
+        $pattern = "^$([regex]::Escape($key))="
+        $found = $false
+
+        for ($i = 0; $i -lt $lines.Count; $i++) {
+            if ($lines[$i] -match $pattern) {
+                $found = $true
+                if ($lines[$i] -ne $line) {
+                    if ($PreserveEnvironment) {
+                        throw "The local profile needs to change $key. Restart both backend and workers without -SkipBackend to apply it."
+                    }
+                    $lines[$i] = $line
+                    $dirty = $true
+                }
+                break
+            }
         }
-    })
 
-    if (-not $updated) {
-        $next += $line
+        if (-not $found) {
+            if ($PreserveEnvironment) {
+                throw "The local profile needs to change $key. Restart both backend and workers without -SkipBackend to apply it."
+            }
+            $lines.Add($line)
+            $dirty = $true
+        }
     }
 
-    Set-Content -LiteralPath $Path -Value $next
+    if ($dirty) {
+        Set-Content -LiteralPath $Path -Value @($lines)
+    }
 }
 
 $phpBinary = Resolve-PhpBinary -Preferred $Php -BackendPath $Backend
@@ -91,9 +108,7 @@ $runtimeEnv = @{
     REDIS_QUEUE = "subtitle-generation"
 }
 
-foreach ($entry in $runtimeEnv.GetEnumerator()) {
-    Set-EnvValue -Path $EnvPath -Key $entry.Key -Value $entry.Value
-}
+Set-EnvValues -Path $EnvPath -Values $runtimeEnv
 
 if (-not $SkipDocker) {
     Push-Location $Root
@@ -112,8 +127,12 @@ if (-not $SkipDocker) {
 
 Push-Location $Backend
 try {
-    Invoke-RuntimePhp @("artisan", "config:clear")
-    Invoke-RuntimePhp @("artisan", "subtitles:runtime-check", "--json") | Out-Null
+    if (Test-Path -LiteralPath (Join-Path $Backend "bootstrap\cache\config.php")) {
+        Invoke-RuntimePhp @("artisan", "config:clear")
+    }
+    if (-not $SkipRuntimeCheck) {
+        Invoke-RuntimePhp @("artisan", "subtitles:runtime-check", "--json") | Out-Null
+    }
 
     if (-not $SkipMigrate) {
         Invoke-RuntimePhp @("artisan", "migrate", "--force")

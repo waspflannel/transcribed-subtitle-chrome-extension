@@ -43,6 +43,108 @@
             }
           }
         },
+        "gemini": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "configured",
+            "model"
+          ],
+          "properties": {
+            "configured": {
+              "type": "boolean"
+            },
+            "model": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "openrouter": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "configured",
+            "model"
+          ],
+          "properties": {
+            "configured": {
+              "type": "boolean"
+            },
+            "model": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "groq": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "configured",
+            "model"
+          ],
+          "properties": {
+            "configured": {
+              "type": "boolean"
+            },
+            "model": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "deepseek": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "configured",
+            "model"
+          ],
+          "properties": {
+            "configured": {
+              "type": "boolean"
+            },
+            "model": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "mistral": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "configured",
+            "model"
+          ],
+          "properties": {
+            "configured": {
+              "type": "boolean"
+            },
+            "model": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "xai": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "configured",
+            "model"
+          ],
+          "properties": {
+            "configured": {
+              "type": "boolean"
+            },
+            "model": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
         "elevenlabs": {
           "type": "object",
           "additionalProperties": false,
@@ -80,11 +182,78 @@
           "type": "object",
           "additionalProperties": false,
           "required": [
-            "configured"
+            "configured",
+            "model"
           ],
           "properties": {
             "configured": {
               "type": "boolean"
+            },
+            "model": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "openai_compatible": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "configured",
+            "model",
+            "baseUrl",
+            "label"
+          ],
+          "properties": {
+            "configured": {
+              "type": "boolean"
+            },
+            "model": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "baseUrl": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 512
+            },
+            "label": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 60
+            }
+          }
+        },
+        "whisper_compatible": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "configured",
+            "model",
+            "baseUrl",
+            "label"
+          ],
+          "properties": {
+            "configured": {
+              "type": "boolean"
+            },
+            "model": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "baseUrl": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 512
+            },
+            "label": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 60
             }
           }
         }
@@ -92,15 +261,24 @@
       "required": [
         "openai",
         "cerebras",
+        "gemini",
+        "openrouter",
+        "groq",
+        "deepseek",
+        "mistral",
+        "xai",
         "elevenlabs",
         "claude",
-        "anthropic"
+        "anthropic",
+        "openai_compatible",
+        "whisper_compatible"
       ]
     },
     "transcriptionProvider": {
       "type": "string",
       "enum": [
         "elevenlabs",
+        "whisper_compatible",
         "cohere_local"
       ]
     },
@@ -149,6 +327,7 @@
   },
   "required": [
     "providers",
+    "transcriptionProvider",
     "retentionDays"
   ]
 }

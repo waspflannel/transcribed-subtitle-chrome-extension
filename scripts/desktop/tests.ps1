@@ -16,13 +16,13 @@ Assert-Desktop ((Get-FileHash -LiteralPath $environmentPath).Hash -eq $originalH
 $environmentContent = Get-Content -LiteralPath $environmentPath -Raw
 Assert-Desktop ($environmentContent -match 'APP_KEY=base64:[A-Za-z0-9+/]{43}=') 'Encryption key must contain 32 random bytes.'
 Assert-Desktop ($environmentContent -match 'DB_PASSWORD=[a-f0-9]{64}') 'Database password must contain 32 random bytes.'
-Assert-Desktop ($environmentContent -match 'SUBTITLE_GENERATION_WORKERS=3' -and $environmentContent -match 'SUBTITLE_BATCH_WORKERS=6') 'New installs must use desktop-sized worker counts.'
+Assert-Desktop ($environmentContent -match 'SUBTITLE_GENERATION_WORKERS=32' -and $environmentContent -match 'SUBTITLE_BATCH_WORKERS=64') 'New installs must use the default worker counts.'
 $olderEnvironmentPath = Join-Path $fixtureRoot 'older-runtime.env'
 [IO.File]::WriteAllText($olderEnvironmentPath, "APP_KEY=base64:kept`nSUBTITLE_BATCH_WORKERS=2")
 New-RuntimeEnvironment -Path $olderEnvironmentPath
 $olderContent = Get-Content -LiteralPath $olderEnvironmentPath -Raw
-Assert-Desktop ($olderContent -match 'APP_KEY=base64:kept' -and $olderContent -match 'SUBTITLE_GENERATION_WORKERS=3') 'Repeated setup must add missing worker counts.'
-Assert-Desktop ($olderContent -match 'SUBTITLE_BATCH_WORKERS=2' -and $olderContent -notmatch 'SUBTITLE_BATCH_WORKERS=6') 'Repeated setup must keep user worker counts.'
+Assert-Desktop ($olderContent -match 'APP_KEY=base64:kept' -and $olderContent -match 'SUBTITLE_GENERATION_WORKERS=32') 'Repeated setup must add missing worker counts.'
+Assert-Desktop ($olderContent -match 'SUBTITLE_BATCH_WORKERS=2' -and $olderContent -notmatch 'SUBTITLE_BATCH_WORKERS=64') 'Repeated setup must keep user worker counts.'
 
 $previousDataDirectory = $env:TRANSCRIBE_DATA_DIR
 $previousImage = $env:TRANSCRIBE_IMAGE

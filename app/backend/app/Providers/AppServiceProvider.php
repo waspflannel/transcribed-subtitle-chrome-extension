@@ -16,6 +16,7 @@ use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 use Laravel\Ai\Ai;
 use Laravel\Ai\Providers\GroqProvider;
+use Laravel\Ai\Providers\OpenRouterProvider;
 use LogicException;
 
 class AppServiceProvider extends ServiceProvider
@@ -27,6 +28,10 @@ class AppServiceProvider extends ServiceProvider
         ini_set('zend.exception_ignore_args', '1');
 
         Ai::extend('cerebras', fn ($app, array $config): GroqProvider => new GroqProvider($config, $app->make(Dispatcher::class)));
+        Ai::extend('openai_compatible', fn ($app, array $config): OpenRouterProvider => new OpenRouterProvider([
+            ...$config,
+            'key' => filled($config['key'] ?? null) ? $config['key'] : 'local',
+        ], $app->make(Dispatcher::class)));
 
         JsonResource::withoutWrapping();
         $this->registerSubtitleQueueTracing();
@@ -41,29 +46,6 @@ class AppServiceProvider extends ServiceProvider
             Limit::perMinute(10)->by('claude-login-install:'.$this->validatedInstallId($request, 'claude-login')),
             Limit::perMinute(30)->by('claude-login-ip:'.$request->ip()),
         ]);
-
-        RateLimiter::for('subtitle-prefetch', fn (Request $request): array => [
-            Limit::perMinute(6)->by('prefetch-install:'.$this->validatedInstallId($request, 'subtitle-prefetch')),
-            Limit::perMinute(30)->by('prefetch-ip:'.$request->ip()),
-        ]);
-
-        RateLimiter::for('subtitle-api', function (Request $request): array {
-            return [
-                Limit::perMinute((int) config('subtitles.rate_limits.per_install_per_minute', 30))
-                    ->by('install:'.$this->validatedInstallId($request, 'subtitle-api')),
-                Limit::perMinute((int) config('subtitles.rate_limits.per_ip_per_minute', 120))
-                    ->by('ip:'.$request->ip()),
-            ];
-        });
-
-        RateLimiter::for('subtitle-status-api', function (Request $request): array {
-            return [
-                Limit::perMinute((int) config('subtitles.rate_limits.status_per_install_per_minute', 120))
-                    ->by('status-install:'.$this->validatedInstallId($request, 'subtitle-status-api')),
-                Limit::perMinute((int) config('subtitles.rate_limits.status_per_ip_per_minute', 300))
-                    ->by('status-ip:'.$request->ip()),
-            ];
-        });
 
     }
 

@@ -46,7 +46,6 @@ class ElevenLabsScribeTranscriptionServiceTest extends TestCase
         config([
             'ai.providers.eleven.key' => 'test-key',
             'ai.providers.eleven.url' => 'https://api.elevenlabs.test/v1',
-            'ai.providers.eleven.models.transcription.default' => 'scribe_v2',
             'subtitles.audio_preparation.ffmpeg_binary' => 'ffmpeg-test',
             'subtitles.audio_preparation.ffmpeg_timeout_seconds' => 45,
             'subtitles.transcription.timeout_seconds' => 30,
@@ -106,7 +105,7 @@ class ElevenLabsScribeTranscriptionServiceTest extends TestCase
                 && str_contains($body, 'name="file"; filename="audio.flac"')
                 && str_contains($body, 'prepared-flac')
                 && str_contains($body, 'name="model_id"')
-                && str_contains($body, 'scribe_v2')
+                && str_contains($body, 'scribe_v3')
                 && str_contains($body, 'name="timestamps_granularity"')
                 && str_contains($body, 'word')
                 && str_contains($body, 'name="diarize"')
@@ -438,7 +437,6 @@ class ElevenLabsScribeTranscriptionServiceTest extends TestCase
             'subtitles.transcription.chunking.min_audio_seconds' => 240,
             'subtitles.transcription.chunking.target_seconds' => 120,
             'subtitles.transcription.chunking.overlap_seconds' => 2.0,
-            'subtitles.transcription.chunking.max_chunks' => 8,
         ]);
 
         $longAudio = new TemporaryAudioFile(
@@ -578,6 +576,44 @@ class ElevenLabsScribeTranscriptionServiceTest extends TestCase
             sourceLanguage: $sourceLanguage,
             durationSeconds: $audio->durationSeconds,
         );
+    }
+
+    public function test_whisper_compatible_adapter_requests_word_timestamps_and_normalizes_verbose_json(): void
+    {
+        config([
+            'ai.default_for_transcription' => 'whisper_compatible',
+            'ai.providers.whisper_compatible.url' => 'http://127.0.0.1:8080/v1',
+            'ai.providers.whisper_compatible.models.transcription.default' => 'whisper-large-v3',
+            'ai.providers.whisper_compatible.key' => null,
+        ]);
+
+        $requestMatched = false;
+
+        Http::fake(function (Request $request) use (&$requestMatched) {
+            $body = $request->body();
+            $requestMatched = $request->url() === 'http://127.0.0.1:8080/v1/audio/transcriptions'
+                && str_contains($body, 'whisper-large-v3')
+                && str_contains($body, 'verbose_json')
+                && str_contains($body, 'timestamp_granularities[]');
+
+            return Http::response([
+                'task' => 'transcribe',
+                'language' => 'english',
+                'text' => 'Hello world.',
+                'words' => [
+                    ['word' => 'Hello', 'start' => 0.1, 'end' => 0.4],
+                    ['word' => 'world.', 'start' => 0.45, 'end' => 0.9],
+                ],
+            ]);
+        });
+
+        $transcript = $this->transcribeWholeAudio($this->audio, 'eng');
+
+        $this->assertTrue($requestMatched);
+        $this->assertSame('eng', $transcript->language);
+        $this->assertSame(['Hello world.'], array_column($transcript->segments, 'text'));
+        $this->assertSame(0.1, $transcript->segments[0]->startSeconds);
+        $this->assertSame(0.9, $transcript->segments[0]->endSeconds);
     }
 
     private function service(): ElevenLabsScribeTranscriptionService

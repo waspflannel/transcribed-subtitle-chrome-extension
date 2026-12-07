@@ -14,6 +14,97 @@ export type OverlayPosition = 'bottom' | 'top' | 'compact';
 export type CaptionFontSize = 'small' | 'medium' | 'large';
 export type CaptionDensity = 'compact' | 'comfortable';
 export type CaptionContrastTheme = 'default' | 'high';
+
+export type AiProviderId = NonNullable<CreateSubtitleJobRequest['aiProvider']>;
+
+export interface ApiProviderSpec {
+  id: Exclude<AiProviderId, 'codex' | 'claude'>;
+  label: string;
+  defaultModel: string;
+  hint: string;
+  customizableModel: boolean;
+  customEndpoint?: boolean;
+}
+
+export const API_PROVIDERS: readonly ApiProviderSpec[] = [
+  { id: 'openai', label: 'OpenAI', defaultModel: 'gpt-6-luna', hint: 'API key · Best for non-Latin scripts', customizableModel: true },
+  { id: 'anthropic', label: 'Claude API', defaultModel: 'claude-sonnet-5-5', hint: 'API key', customizableModel: true },
+  { id: 'gemini', label: 'Google Gemini', defaultModel: 'gemini-2.5-flash', hint: 'API key', customizableModel: true },
+  { id: 'openrouter', label: 'OpenRouter', defaultModel: 'openai/gpt-4.1-mini', hint: 'API key · Any OpenRouter model', customizableModel: true },
+  { id: 'cerebras', label: 'Cerebras', defaultModel: 'gpt-oss-120b', hint: 'API key · Fastest for Latin scripts', customizableModel: true },
+  { id: 'groq', label: 'Groq', defaultModel: 'llama-3.3-70b-versatile', hint: 'API key', customizableModel: true },
+  { id: 'deepseek', label: 'DeepSeek', defaultModel: 'deepseek-chat', hint: 'API key', customizableModel: true },
+  { id: 'mistral', label: 'Mistral', defaultModel: 'mistral-small-latest', hint: 'API key', customizableModel: true },
+  { id: 'xai', label: 'xAI', defaultModel: 'grok-3-mini', hint: 'API key', customizableModel: true },
+  {
+    id: 'openai_compatible',
+    label: 'Custom (OpenAI-compatible)',
+    defaultModel: '',
+    hint: 'Custom or local OpenAI-compatible server',
+    customizableModel: true,
+    customEndpoint: true,
+  },
+] as const;
+
+export type TranscriptionProviderId = NonNullable<CreateSubtitleJobRequest['transcriptionProvider']>;
+type TranscriptionKeyProviderId = Exclude<TranscriptionProviderId, 'cohere_local'>;
+
+export interface TranscriptionProviderSpec {
+  id: TranscriptionKeyProviderId;
+  label: string;
+  defaultModel: string;
+  defaultBaseUrl?: string;
+  hint: string;
+  customizableModel: boolean;
+  customEndpoint: boolean;
+}
+
+export const TRANSCRIPTION_PROVIDERS: readonly TranscriptionProviderSpec[] = [
+  {
+    id: 'elevenlabs',
+    label: 'ElevenLabs',
+    defaultModel: 'scribe_v3',
+    hint: 'Scribe · API key',
+    customizableModel: false,
+    customEndpoint: false,
+  },
+  {
+    id: 'whisper_compatible',
+    label: 'OpenAI Whisper / Compatible',
+    defaultModel: 'whisper-1',
+    defaultBaseUrl: 'https://api.openai.com/v1',
+    hint: 'OpenAI Whisper or local compatible server',
+    customizableModel: true,
+    customEndpoint: true,
+  },
+] as const;
+
+export const TRANSCRIPTION_ENGINES = [
+  ...TRANSCRIPTION_PROVIDERS,
+  { id: 'cohere_local', label: 'Cohere Transcribe 2', hint: 'Local ASR sidecar', customEndpoint: false },
+] as const;
+
+export function isLoopbackEndpointUrl(value: string): boolean {
+  return /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:\/|$)/i.test(value.trim());
+}
+
+export type ApiProviderId = ApiProviderSpec['id'];
+export type CustomModelApiProviderId = ApiProviderId;
+
+export const ALL_AI_PROVIDERS: readonly AiProviderId[] = [
+  ...API_PROVIDERS.map(provider => provider.id),
+  'claude',
+  'codex',
+];
+
+export function isApiProvider(value: unknown): value is ApiProviderId {
+  return typeof value === 'string' && API_PROVIDERS.some(provider => provider.id === value);
+}
+
+export function apiProviderSpec(id: ApiProviderId): ApiProviderSpec {
+  return API_PROVIDERS.find(provider => provider.id === id)!;
+}
+
 // Subscription aliases opus/sonnet/haiku are pinned to the 5.5 models by the backend.
 export const CLAUDE_MODELS = {
   opus: 'Opus 5.5', sonnet: 'Sonnet 5.5', haiku: 'Haiku 5.5',
@@ -24,21 +115,25 @@ export const CLAUDE_API_MODELS = {
   'claude-opus-5-5': 'Opus 5.5', 'claude-sonnet-5-5': 'Sonnet 5.5', 'claude-haiku-5-5': 'Haiku 5.5',
   'claude-fable-5-1': 'Fable 5.1', 'claude-opus-5': 'Opus 5', 'claude-opus-4-8': 'Opus 4.8', 'claude-sonnet-5': 'Sonnet 5',
 } as const;
-export type ClaudeApiModel = keyof typeof CLAUDE_API_MODELS;
+export type ClaudeApiModel = string;
 /** Anthropic fast mode exists only for these models on the Claude API. */
 export const CLAUDE_FAST_MODELS: readonly string[] = ['claude-opus-5-5', 'claude-opus-5', 'claude-opus-4-8'];
+
+export function isValidModelSlug(value: unknown): value is string {
+  return typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._/:-]{0,127}$/.test(value) && !value.includes('..');
+}
 
 export function isClaudeModel(value: unknown): value is ClaudeModel {
   return typeof value === 'string' && Object.hasOwn(CLAUDE_MODELS, value);
 }
 
-export function isClaudeApiModel(value: unknown): value is ClaudeApiModel {
-  return typeof value === 'string' && Object.hasOwn(CLAUDE_API_MODELS, value);
+export function isClaudeApiModel(value: unknown): value is string {
+  return isValidModelSlug(value) && value !== 'opus' && value !== 'sonnet' && value !== 'haiku';
 }
 
 export interface ExtensionSettings {
   interfaceLocale: InterfaceLocale | 'auto';
-  aiProvider: NonNullable<CreateSubtitleJobRequest['aiProvider']>;
+  aiProvider: AiProviderId;
   codexModel: string;
   codexFastMode: boolean;
   claudeModel: ClaudeModel;
@@ -99,7 +194,7 @@ export function createExtensionSettingsFromPartial(value: Partial<ExtensionSetti
   const sourceLanguage = normalizeSourceLanguage(value?.sourceLanguage);
   const targetLanguage = normalizeTargetLanguage(value?.targetLanguage);
 
-  if (value?.aiProvider === 'openai' || value?.aiProvider === 'cerebras' || value?.aiProvider === 'codex' || value?.aiProvider === 'claude' || value?.aiProvider === 'anthropic') {
+  if (typeof value?.aiProvider === 'string' && ALL_AI_PROVIDERS.includes(value.aiProvider)) {
     settings.aiProvider = value.aiProvider;
   }
   if (typeof value?.codexModel === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(value.codexModel)) settings.codexModel = value.codexModel;
@@ -194,13 +289,21 @@ export function normalizeSubtitleTimingOffsetSeconds(value: unknown): number {
   return Math.round(clamped * 10) / 10;
 }
 
-export function aiProviderLabel(provider: ExtensionSettings['aiProvider']): string {
-  return provider === 'codex' ? 'Codex' : provider === 'claude' || provider === 'anthropic' ? 'Claude' : provider === 'cerebras' ? 'Cerebras' : 'OpenAI';
+export function aiProviderLabel(provider: AiProviderId): string {
+  if (provider === 'codex') return 'Codex';
+  if (provider === 'claude' || provider === 'anthropic') return 'Claude';
+  if (provider === 'openai_compatible') return 'Custom';
+  return API_PROVIDERS.find(item => item.id === provider)?.label ?? 'OpenAI';
 }
 
-/** "Codex · gpt-x", "Claude · sonnet", "Claude API · claude-opus-5-5". */
-export function aiSelectionLabel(provider: ExtensionSettings['aiProvider'], model: string): string {
-  return `${aiProviderLabel(provider)}${provider === 'codex' || provider === 'claude' ? '' : ' API'} · ${model}`;
+/** "Codex · gpt-x", "Claude · sonnet", "OpenAI API · gpt-6-luna", "OpenRouter · openai/gpt-4.1-mini". */
+export function aiSelectionLabel(provider: AiProviderId, model: string, customLabel?: string): string {
+  if (provider === 'openai_compatible') {
+    const name = customLabel?.trim() || 'Custom';
+    return model ? `${name} · ${model}` : name;
+  }
+  const suffix = provider === 'openai' || provider === 'cerebras' || provider === 'anthropic' ? ' API' : '';
+  return `${aiProviderLabel(provider)}${suffix} · ${model}`;
 }
 
 export function createAnonymousInstallId(): string {

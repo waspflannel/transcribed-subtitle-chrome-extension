@@ -560,7 +560,7 @@ class SubtitleGenerationPipeline
             }
 
             $durationSeconds = (int) $job->video_duration_seconds;
-            $transcript = $this->transcriptionService->transcriptFromChunkPayloads(
+            $transcript = $this->transcriptionService->forProvider($job->transcription_provider ?: 'elevenlabs')->transcriptFromChunkPayloads(
                 chunks: $this->artifacts->transcriptChunks($job),
                 sourceLanguage: $job->source_language,
                 durationSeconds: $durationSeconds,

@@ -395,6 +395,13 @@
       "enum": [
         "openai",
         "cerebras",
+        "gemini",
+        "openrouter",
+        "groq",
+        "deepseek",
+        "mistral",
+        "xai",
+        "openai_compatible",
         "codex",
         "claude",
         "anthropic"
@@ -420,6 +427,7 @@
       "type": "string",
       "enum": [
         "elevenlabs",
+        "whisper_compatible",
         "cohere_local"
       ],
       "description": "Resolved speech-to-text provider pinned for this job."

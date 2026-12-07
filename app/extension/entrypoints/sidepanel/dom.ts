@@ -45,7 +45,7 @@ export interface PanelDom {
   targetLanguageSelected: HTMLElement;
   sourceLanguageList: HTMLElement;
   targetLanguageList: HTMLElement;
-  aiProviderSelect: HTMLSelectElement;
+  generationAiPicker: HTMLElement;
   overlayVisibleInput: HTMLInputElement;
   overlayAttachedToVideoInput: HTMLInputElement;
   showRomanizationInput: HTMLInputElement;
@@ -157,7 +157,7 @@ export function getPanelDom(root: ParentNode = document): PanelDom {
     targetLanguageSelected: query(root, '[data-target-language-selected]', HTMLElement),
     sourceLanguageList: query(root, '[data-source-language-list]', HTMLElement),
     targetLanguageList: query(root, '[data-target-language-list]', HTMLElement),
-    aiProviderSelect: query(root, 'select[name="aiProvider"]', HTMLSelectElement),
+    generationAiPicker: query(root, '[data-generation-ai-picker]', HTMLElement),
     overlayVisibleInput: query(root, 'input[name="overlayVisible"]', HTMLInputElement),
     overlayAttachedToVideoInput: query(root, 'input[name="overlayAttachedToVideo"]', HTMLInputElement),
     showRomanizationInput: query(root, 'input[name="showRomanization"]', HTMLInputElement),

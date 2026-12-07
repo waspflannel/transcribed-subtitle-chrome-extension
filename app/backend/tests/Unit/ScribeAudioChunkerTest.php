@@ -41,20 +41,19 @@ class ScribeAudioChunkerTest extends TestCase
             'subtitles.transcription.chunking.min_audio_seconds' => 240,
             'subtitles.transcription.chunking.target_seconds' => 120,
             'subtitles.transcription.chunking.overlap_seconds' => 2.0,
-            'subtitles.transcription.chunking.max_chunks' => 8,
             'subtitles.audio_preparation.ffmpeg_binary' => 'ffmpeg-test',
         ]);
     }
 
-    public function test_short_opening_chunk_stays_small_when_later_chunks_hit_the_upload_cap(): void
+    public function test_short_opening_chunk_stays_small_for_long_audio(): void
     {
         config(['subtitles.transcription.chunking.first_seconds' => 20]);
         $plan = $this->chunker()->plan(3600);
-        $this->assertCount(8, $plan);
+        $this->assertCount(31, $plan);
         $this->assertSame(20.0, $plan[0]['nominalEnd']);
         $this->assertSame(22.0, $plan[0]['audioEnd']);
         $this->assertSame(18.0, $plan[1]['audioStart']);
-        $this->assertSame(3600.0, $plan[7]['nominalEnd']);
+        $this->assertSame(3600.0, $plan[array_key_last($plan)]['nominalEnd']);
         foreach (array_slice($plan, 1) as $index => $chunk) {
             $this->assertSame($plan[$index]['nominalEnd'], $chunk['nominalStart']);
         }
@@ -70,8 +69,24 @@ class ScribeAudioChunkerTest extends TestCase
         $this->assertSame([], $this->chunker()->plan(44));
         $this->assertCount(2, $this->chunker()->plan(45));
         $this->assertSame(20.0, $this->chunker()->plan(45)[0]['nominalEnd']);
-        config(['subtitles.transcription.chunking.max_chunks' => 1]);
-        $this->assertSame([], $this->chunker()->plan(300));
+    }
+
+    public function test_twenty_second_target_has_no_chunk_cap_and_keeps_opening_chunks(): void
+    {
+        config([
+            'subtitles.transcription.chunking.first_seconds' => 15,
+            'subtitles.transcription.chunking.second_seconds' => 20,
+            'subtitles.transcription.chunking.min_audio_seconds' => 45,
+            'subtitles.transcription.chunking.target_seconds' => 20,
+        ]);
+        $plan = $this->chunker()->plan(3600);
+        $this->assertCount(181, $plan);
+        $this->assertSame(15.0, $plan[0]['nominalEnd']);
+        $this->assertSame(35.0, $plan[1]['nominalEnd']);
+        $this->assertSame(3600.0, $plan[array_key_last($plan)]['nominalEnd']);
+        foreach ($plan as $chunk) {
+            $this->assertLessThanOrEqual(20, $chunk['nominalEnd'] - $chunk['nominalStart']);
+        }
     }
 
     public function test_short_audio_is_not_chunked(): void
@@ -89,7 +104,7 @@ class ScribeAudioChunkerTest extends TestCase
         ]);
         foreach ([45, 245, 3600] as $duration) {
             $plan = $this->chunker()->plan($duration);
-            $this->assertLessThanOrEqual(8, count($plan));
+            $this->assertCount(2 + (int) ceil(($duration - 15 - ($duration === 45 ? 15 : 20)) / 60), $plan);
             $this->assertSame(15.0, $plan[0]['nominalEnd']);
             $this->assertSame($duration === 45 ? 30.0 : 35.0, $plan[1]['nominalEnd']);
             $this->assertSame(13.0, $plan[1]['audioStart']);
@@ -101,12 +116,6 @@ class ScribeAudioChunkerTest extends TestCase
                 }
             }
         }
-        config(['subtitles.transcription.chunking.max_chunks' => 2]);
-        $plan = $this->chunker()->plan(245);
-        $this->assertCount(2, $plan);
-        $this->assertSame(245.0, $plan[1]['nominalEnd']);
-        config(['subtitles.transcription.chunking.max_chunks' => 1]);
-        $this->assertSame([], $this->chunker()->plan(245));
     }
 
     public function test_plan_splits_audio_evenly_with_symmetric_overlap(): void
@@ -120,15 +129,13 @@ class ScribeAudioChunkerTest extends TestCase
         ], $plan);
     }
 
-    public function test_plan_caps_chunk_count_for_very_long_audio(): void
+    public function test_plan_keeps_target_chunk_length_for_very_long_audio(): void
     {
-        // 3600s at a 120s target would be 30 concurrent uploads; the cap
-        // grows chunks instead (8 x 450s).
         $plan = $this->chunker()->plan(3600);
 
-        $this->assertCount(8, $plan);
-        $this->assertSame(450.0, $plan[0]['nominalEnd']);
-        $this->assertSame(3600.0, $plan[7]['nominalEnd']);
+        $this->assertCount(30, $plan);
+        $this->assertSame(120.0, $plan[0]['nominalEnd']);
+        $this->assertSame(3600.0, $plan[array_key_last($plan)]['nominalEnd']);
     }
 
     public function test_split_extracts_one_flac_per_plan_entry(): void

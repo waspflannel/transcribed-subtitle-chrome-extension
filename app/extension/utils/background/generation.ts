@@ -110,8 +110,7 @@ export async function generateSubtitlesFromPanel(youtubeVideoId: string, tabId: 
                 if (!cohereCoversLanguage && !providers.elevenlabs.configured) {
                     throw new SubtitleApiError('transcription_failed', 'Cohere Transcribe 2 does not support this language. Add an ElevenLabs key in Settings for fallback.', 422);
                 }
-            }
-            else if (!providers.elevenlabs.configured) {
+            } else if (!providers[transcriptionProvider]?.configured) {
                 throw new SubtitleApiError('provider_not_configured', 'Add the required provider keys in Settings before generating subtitles.', 422);
             }
             if (settings.aiProvider === 'codex') {

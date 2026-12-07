@@ -11,6 +11,7 @@ export function bindCodexAccount(
   openAuthUrl: (url: string) => Promise<unknown>,
 ): { render(state: PanelState): void } {
   const status = root.querySelector<HTMLElement>('[data-codex-status]')!;
+  const badge = root.querySelector<HTMLElement>('[data-codex-badge]');
   const connect = root.querySelector<HTMLButtonElement>('[data-codex-connect]')!;
   const disconnect = root.querySelector<HTMLButtonElement>('[data-codex-disconnect]')!;
   const refresh = root.querySelector<HTMLButtonElement>('[data-codex-refresh]')!;
@@ -38,6 +39,11 @@ export function bindCodexAccount(
     authorization.hidden = !pending() || !account?.login?.authUrl;
     if (!authorization.hidden) link.href = account!.login!.authUrl!;
     else link.removeAttribute('href');
+    if (badge) {
+      const ok = Boolean(account?.available && account?.connected);
+      badge.classList.toggle('ok', ok);
+      badge.textContent = !account ? '—' : !account.available ? t('Unavailable') : ok ? `✓ ${t('Ready')}` : pending() ? t('Signing in…') : t('Not connected');
+    }
   };
   const schedule = (): void => {
     if (timer) clearTimeout(timer);

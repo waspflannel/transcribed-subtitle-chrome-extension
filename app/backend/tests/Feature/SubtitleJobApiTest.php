@@ -21,6 +21,7 @@ use App\Services\Audio\ScribeAudioChunker;
 use App\Services\Audio\SubtitleAudioWorkspace;
 use App\Services\Audio\TemporaryAudioFile;
 use App\Services\Audio\YouTubeAudioSource;
+use App\Services\Audio\YouTubeCreatorCaptions;
 use App\Services\Subtitles\LyricsCorrectionService;
 use App\Services\Subtitles\SubtitleCueBatchProcessor;
 use App\Services\Subtitles\SubtitleGenerationPipeline;
@@ -48,6 +49,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Laravel\Ai\Exceptions\RateLimitedException;
@@ -144,7 +146,7 @@ class SubtitleJobApiTest extends TestCase
 
     public function test_transcript_cache_separates_ingestion_modes_with_keys_that_fit_the_database_column(): void
     {
-        config(['ai.providers.eleven.models.transcription.default' => 'scribe_v2']);
+        config(['ai.providers.eleven.models.transcription.default' => 'scribe_v3']);
         $cache = app(VideoTranscriptCache::class);
         $transcript = $this->transcriptionService->transcriptFromChunkPayloads([], 'spa', 42);
         $cache->store('dQw4w9WgXcQ', 'spa', $transcript, 42);
@@ -714,14 +716,18 @@ class SubtitleJobApiTest extends TestCase
 
     public function test_cached_acquisition_survives_lost_continuation_publication_until_redelivery(): void
     {
+        Process::fake();
+        $this->mock(YouTubeCreatorCaptions::class)->shouldNotReceive('fetch');
         $this->withExtensionInstall($this->installId())
             ->postJson('/v1/subtitle-jobs', $this->validPayload())->assertOk();
         Queue::fake();
         $response = $this->postJson('/v1/subtitle-jobs', $this->validPayload(['targetLanguage' => 'fra']))->assertAccepted();
         $job = SubtitleJob::where('public_id', $response->json('jobId'))->firstOrFail();
         $pipeline = app(SubtitleGenerationPipeline::class);
+        $this->assertFalse($job->use_creator_captions);
         $pipeline->acquireAudioAndContinue($job->id, $job->run_id);
         Queue::assertPushed(MergeSubtitleTranscript::class, 1);
+        Process::assertNothingRan();
         $this->assertSame('acquiring-audio', $job->fresh()->stage);
         $this->assertTrue($this->artifacts()->hasArtifact($job, SubtitleJobArtifactStore::TRANSCRIPT));
 
@@ -814,7 +820,7 @@ class SubtitleJobApiTest extends TestCase
             'subtitles.transcription.chunking.min_audio_seconds' => 240,
             'subtitles.transcription.chunking.target_seconds' => 120,
             'ai.providers.eleven.key' => 'fake-key',
-            'ai.providers.eleven.models.transcription.default' => 'scribe_v2',
+            'ai.providers.eleven.models.transcription.default' => 'scribe_v3',
         ]);
         Bus::fake();
         $job = $this->runningSubtitleJob('optimizing-audio');
@@ -2119,7 +2125,9 @@ class SubtitleJobApiTest extends TestCase
         $this->assertSame(1, $this->translationAnalysis->tokenizationCalls);
     }
 
-    public function test_old_tokenization_processing_versions_are_not_reused(): void
+    #[TestWith(['elevenlabs-scribe-v2-transcript-first-tokenizer-agent-v4'])]
+    #[TestWith(['scribe-v2-analysis-v20-on-demand-scribe'])]
+    public function test_old_processing_versions_are_not_reused(string $processingVersion): void
     {
         $oldJob = SubtitleJob::factory()->create([
             'youtube_video_id' => 'dQw4w9WgXcQ',
@@ -2127,7 +2135,7 @@ class SubtitleJobApiTest extends TestCase
             'source_language' => 'auto',
             'detected_source_language' => 'spa',
             'target_language' => 'eng',
-            'processing_version' => 'elevenlabs-scribe-v2-transcript-first-tokenizer-agent-v4',
+            'processing_version' => $processingVersion,
             'status' => 'completed',
             'stage' => 'finalizing',
             'progress_percent' => 100,
@@ -2141,7 +2149,7 @@ class SubtitleJobApiTest extends TestCase
                 'source_language' => 'auto',
                 'detected_source_language' => 'spa',
                 'target_language' => 'eng',
-                'processing_version' => 'elevenlabs-scribe-v2-transcript-first-tokenizer-agent-v4',
+                'processing_version' => $processingVersion,
                 'expires_at' => now()->addDays(30),
             ]);
 
@@ -2422,15 +2430,11 @@ class SubtitleJobApiTest extends TestCase
             ->assertJsonPath('status', 'running');
     }
 
-    public function test_subtitle_job_status_polling_uses_separate_rate_limit_from_generation_requests(): void
+    public function test_subtitle_requests_and_status_polling_have_no_throttle_middleware(): void
     {
         config([
             'queue.default' => 'database',
             'subtitles.queue.connection' => 'database',
-            'subtitles.rate_limits.per_install_per_minute' => 1,
-            'subtitles.rate_limits.per_ip_per_minute' => 100,
-            'subtitles.rate_limits.status_per_install_per_minute' => 2,
-            'subtitles.rate_limits.status_per_ip_per_minute' => 100,
         ]);
         Queue::fake();
 
@@ -2461,8 +2465,13 @@ class SubtitleJobApiTest extends TestCase
         $this
             ->withExtensionInstall($installId)
             ->getJson('/v1/subtitle-jobs/'.$job->public_id)
-            ->assertStatus(429)
-            ->assertJsonPath('error.code', 'rate_limited');
+            ->assertOk();
+
+        foreach (app('router')->getRoutes() as $route) {
+            foreach ($route->gatherMiddleware() as $middleware) {
+                $this->assertNotContains($middleware, ['throttle:subtitle-api', 'throttle:subtitle-status-api', 'throttle:subtitle-prefetch']);
+            }
+        }
     }
 
     public function test_word_card_cache_is_separate_for_each_provider_even_with_the_same_model(): void

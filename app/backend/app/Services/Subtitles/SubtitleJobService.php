@@ -67,7 +67,7 @@ class SubtitleJobService
     ): string {
         return self::VERSION_PREFIX
             .'on-demand'
-            .(($creatorCaptions ?? config('subtitles.creator_captions', true)) ? '-captions' : '-scribe')
+            .(($creatorCaptions ?? config('subtitles.creator_captions', false)) ? '-captions' : '-scribe')
             .($includeRomanization ? '-romanized' : '')
             .($includeTranslation ? '-translated' : '');
     }
@@ -95,6 +95,9 @@ class SubtitleJobService
         );
         $payload['transcriptionProvider'] = $transcription['provider'];
         $payload['transcriptionModel'] = $transcription['model'];
+        if ($payload['transcriptionProvider'] !== 'elevenlabs') {
+            $mode = 'upload';
+        }
         $payload['transcriptionIngestionMode'] = $mode;
         $payload['transcriptionOptionsHash'] = SubtitleProcessingVersion::transcriptionOptionsHash($mode);
         $includeRomanization = $payload['includeRomanization'];
@@ -349,7 +352,7 @@ class SubtitleJobService
             'playhead_seconds' => $payload['playheadSeconds'] ?? null,
             'source_language' => $payload['sourceLanguage'],
             'detected_source_language' => null,
-            'use_creator_captions' => (bool) config('subtitles.creator_captions', true),
+            'use_creator_captions' => (bool) config('subtitles.creator_captions', false),
             'transcript_source' => 'scribe',
             'target_language' => $payload['targetLanguage'],
             'processing_version' => $processingVersion,
@@ -413,7 +416,7 @@ class SubtitleJobService
             'transcription_provider' => $payload['transcriptionProvider'],
             'transcription_model' => $payload['transcriptionModel'],
             'detected_source_language' => null,
-            'use_creator_captions' => (bool) config('subtitles.creator_captions', true),
+            'use_creator_captions' => (bool) config('subtitles.creator_captions', false),
             'transcript_source' => 'scribe',
             'include_romanization' => $includeRomanization,
             'include_translation' => $includeTranslation,

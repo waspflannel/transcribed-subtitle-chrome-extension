@@ -28,9 +28,9 @@ class ScribeAudioChunker
     {
         $prefix = $provider === 'cohere_local' ? 'subtitles.cohere.chunking' : 'subtitles.transcription.chunking';
         $minAudioSeconds = (int) config($prefix.'.min_audio_seconds', 45);
-        $targetSeconds = max(6, (int) config($prefix.'.target_seconds', 60));
+        $targetSeconds = max($provider === 'cohere_local' ? 6 : 10, (int) config($prefix.'.target_seconds', 20));
         $overlapSeconds = max(0.0, (float) config($prefix.'.overlap_seconds', 2.0));
-        $maxChunks = (int) config($prefix.'.max_chunks', $provider === 'cohere_local' ? 0 : 8);
+        $maxChunks = (int) config($prefix.'.max_chunks', 0);
 
         if ($minAudioSeconds <= 0 || $durationSeconds < $minAudioSeconds) {
             return [];

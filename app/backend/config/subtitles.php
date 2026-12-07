@@ -1,16 +1,10 @@
 <?php
 
 return [
-    'creator_captions' => (bool) env('SUBTITLE_CREATOR_CAPTIONS', true),
+    'creator_captions' => (bool) env('SUBTITLE_CREATOR_CAPTIONS', false),
     'translation_context' => [
         'enabled' => (bool) env('SUBTITLE_FULL_TRANSCRIPT_CONTEXT', true),
         'max_characters' => (int) env('SUBTITLE_FULL_TRANSCRIPT_MAX_CHARACTERS', 60000),
-    ],
-    'rate_limits' => [
-        'per_install_per_minute' => (int) env('SUBTITLE_RATE_LIMIT_PER_INSTALL_PER_MINUTE', 30),
-        'per_ip_per_minute' => (int) env('SUBTITLE_RATE_LIMIT_PER_IP_PER_MINUTE', 120),
-        'status_per_install_per_minute' => (int) env('SUBTITLE_STATUS_RATE_LIMIT_PER_INSTALL_PER_MINUTE', 120),
-        'status_per_ip_per_minute' => (int) env('SUBTITLE_STATUS_RATE_LIMIT_PER_IP_PER_MINUTE', 300),
     ],
 
     'queue' => [
@@ -23,8 +17,8 @@ return [
         'batch_worker_timeout_seconds' => (int) env('SUBTITLE_BATCH_WORKER_TIMEOUT_SECONDS', 330),
         'generation_name' => env('SUBTITLE_GENERATION_QUEUE', 'subtitle-generation'),
         'batch_name' => env('SUBTITLE_BATCH_QUEUE', 'subtitle-batch'),
-        'generation_workers' => (int) env('SUBTITLE_GENERATION_WORKERS', 9),
-        'batch_workers' => (int) env('SUBTITLE_BATCH_WORKERS', 22),
+        'generation_workers' => (int) env('SUBTITLE_GENERATION_WORKERS', 32),
+        'batch_workers' => (int) env('SUBTITLE_BATCH_WORKERS', 64),
     ],
 
     'tracing' => [
@@ -97,15 +91,13 @@ return [
         // length to the longest chunk. Chunks extend overlap_seconds past
         // each boundary on both sides so boundary words are heard whole by a
         // neighbouring chunk; the merger keeps each word once by timestamp
-        // midpoint. max_chunks bounds concurrent Scribe uploads -- chunks
-        // grow beyond target_seconds for very long videos instead.
+        // midpoint. Chunk count grows with video length.
         'chunking' => [
             'first_seconds' => (int) env('SUBTITLE_TRANSCRIPTION_CHUNK_FIRST_SECONDS', 15),
             'second_seconds' => (int) env('SUBTITLE_TRANSCRIPTION_CHUNK_SECOND_SECONDS', 20),
             'min_audio_seconds' => (int) env('SUBTITLE_TRANSCRIPTION_CHUNK_MIN_AUDIO_SECONDS', 45),
-            'target_seconds' => (int) env('SUBTITLE_TRANSCRIPTION_CHUNK_TARGET_SECONDS', 60),
+            'target_seconds' => (int) env('SUBTITLE_TRANSCRIPTION_CHUNK_TARGET_SECONDS', 20),
             'overlap_seconds' => (float) env('SUBTITLE_TRANSCRIPTION_CHUNK_OVERLAP_SECONDS', 2.0),
-            'max_chunks' => (int) env('SUBTITLE_TRANSCRIPTION_CHUNK_MAX_CHUNKS', 8),
         ],
     ],
 
@@ -134,20 +126,16 @@ return [
         'timeout_seconds' => (int) env('OPENAI_ENRICHMENT_TIMEOUT_SECONDS', 120),
         // Character-based batch sizing packs cues greedily up to this many
         // cumulative sourceText characters, capped at cue_batch_max_cues.
-        // Fewer, size-uniform batches cut per-call overhead and queue
-        // contention at identical token cost, and bound content-length
-        // outliers. Tune the budget against the invalid-response rate --
-        // larger batches mean more output per call.
-        'cue_batch_char_budget' => (int) env('SUBTITLE_ENRICHMENT_CUE_BATCH_CHAR_BUDGET', 1000),
-        'cue_batch_max_cues' => (int) env('SUBTITLE_ENRICHMENT_CUE_BATCH_MAX_CUES', 20),
-        // Actual calls per provider across HTTP and queue workers, including retries.
-        'global_rate_limit_per_minute' => (int) env('SUBTITLE_AI_GLOBAL_RATE_LIMIT_PER_MINUTE', 300),
+        // Small batches return sooner and let later cues run in parallel.
+        'cue_batch_char_budget' => (int) env('SUBTITLE_ENRICHMENT_CUE_BATCH_CHAR_BUDGET', 250),
+        'cue_batch_max_cues' => (int) env('SUBTITLE_ENRICHMENT_CUE_BATCH_MAX_CUES', 5),
     ],
 
     'providers' => [
-        'global_concurrency' => (int) env('SUBTITLE_PROVIDER_GLOBAL_CONCURRENCY', 30),
         'codex_concurrency' => (int) env('SUBTITLE_CODEX_CONCURRENCY', 3),
         'claude_concurrency' => (int) env('SUBTITLE_CLAUDE_CONCURRENCY', 3),
+        'local_llm_concurrency' => (int) env('SUBTITLE_LOCAL_LLM_CONCURRENCY', 2),
+        'local_transcription_concurrency' => (int) env('SUBTITLE_LOCAL_TRANSCRIPTION_CONCURRENCY', 1),
         'concurrency_cache_store' => env('SUBTITLE_CONCURRENCY_CACHE_STORE', 'subtitle_concurrency'),
         'release_delay_seconds' => (int) env('SUBTITLE_CONCURRENCY_RELEASE_DELAY_SECONDS', 2),
         'lease_seconds' => (int) env('SUBTITLE_CONCURRENCY_LEASE_SECONDS', 660),

@@ -5,11 +5,12 @@ $runtime = Join-Path $fixture 'scripts/runtime'
 $backend = Join-Path $fixture 'app/backend'
 $extension = Join-Path $fixture 'app/extension'
 $previousApiUrl = $env:WXT_BACKEND_API_BASE_URL
+$previousFullGroups = $env:TEST_FULL_WORKER_GROUPS
 function Assert-Runtime([bool]$Condition, [string]$Message) { if (-not $Condition) { throw $Message } }
 
 try {
     New-Item -ItemType Directory -Force -Path $runtime, $extension, (Join-Path $backend 'bootstrap/cache'), (Join-Path $backend 'storage/logs/local-runtime') | Out-Null
-    foreach ($file in @('start-local-backend-workers.ps1', 'start-local-dev.ps1', 'use-postgres-redis.ps1', 'php-runtime.ps1')) {
+    foreach ($file in @('start-local-backend-workers.ps1', 'start-local-dev.ps1', 'use-postgres-redis.ps1', 'php-runtime.ps1', 'quick-start.ps1')) {
         Copy-Item -LiteralPath (Join-Path $source $file) -Destination $runtime
     }
     $envPath = Join-Path $backend '.env'
@@ -22,7 +23,11 @@ try {
 param([Parameter(ValueFromRemainingArguments = $true)][string[]]$CommandArgs)
 $global:LASTEXITCODE = 0
 if ($CommandArgs -contains 'subtitles:runtime-check') {
-    '{"ok":true,"summary":{"subtitleQueueConnection":"redis","subtitleWorkerGroups":[{"name":"generation","connection":"redis","queues":["subtitle-generation"],"worker_count":1,"timeout_seconds":1320}]}}'
+    if ($env:TEST_FULL_WORKER_GROUPS -eq '1') {
+        '{"ok":true,"summary":{"subtitleQueueConnection":"redis","subtitleWorkerGroups":[{"name":"generation","queue_family":"generation","connection":"redis","queues":["subtitle-generation"],"worker_count":32,"timeout_seconds":1320},{"name":"batch","queue_family":"batch","connection":"redis-batch","queues":["subtitle-batch"],"worker_count":64,"timeout_seconds":330}]}}'
+    } else {
+        '{"ok":true,"summary":{"subtitleQueueConnection":"redis","subtitleWorkerGroups":[{"name":"generation","queue_family":"generation","connection":"redis","queues":["subtitle-generation"],"worker_count":1,"timeout_seconds":1320}]}}'
+    }
 }
 '@ | Set-Content -LiteralPath $fakePhp
     $fakeNpm = Join-Path $fixture 'npm.ps1'
@@ -30,7 +35,10 @@ if ($CommandArgs -contains 'subtitles:runtime-check') {
 
     # Only process/provider edges are faked; every test runs the actual launcher scripts.
     function Get-Command {
-        param([string]$Name, $ErrorAction)
+        param([string]$Name, $CommandType, $ErrorAction)
+        if ($Name -eq 'Test-LocalTcpPort') {
+            return Microsoft.PowerShell.Core\Get-Command @PSBoundParameters
+        }
         if ($Name -in @('npm', 'npm.cmd')) { return [pscustomobject]@{ Source = $fakeNpm } }
         if ($Name -eq 'php') { return [pscustomobject]@{ Source = $fakePhp } }
         throw "Unexpected command discovery: $Name"
@@ -38,13 +46,12 @@ if ($CommandArgs -contains 'subtitles:runtime-check') {
     function Get-CimInstance {
         param([string]$ClassName, [string]$Filter, $ErrorAction)
         $global:CimCalls++
+        if ($global:ReusedOnStop -gt 0 -and $global:CimCalls -ge 2 -and $global:FakeProcesses.ContainsKey($global:ReusedOnStop)) {
+            $global:FakeProcesses[$global:ReusedOnStop].CreationDate = $global:FakeProcesses[$global:ReusedOnStop].CreationDate.AddSeconds(1)
+            $global:ReusedOnStop = 0
+        }
         if ($Filter -match 'ProcessId = (\d+)') {
-            $id = [int]$Matches[1]
-            if ($id -eq $global:ReusedOnStop) {
-                $global:FakeProcesses[$id].CreationDate = $global:FakeProcesses[$id].CreationDate.AddSeconds(1)
-                $global:ReusedOnStop = 0
-            }
-            return $global:FakeProcesses[$id]
+            return $global:FakeProcesses[[int]$Matches[1]]
         }
         return @($global:FakeProcesses.Values)
     }
@@ -134,15 +141,51 @@ if ($CommandArgs -contains 'subtitles:runtime-check') {
     & (Join-Path $runtime 'start-local-backend-workers.ps1') -Php $fakePhp -SkipDocker -SkipMigrate -SkipBackend -SkipWorkers
     Assert-Runtime ($global:StoppedIds.Count -eq 0 -and $global:StartedIds.Count -eq 0) 'Skipping both services changed process state.'
 
+    # Batched CIM calls + worker cap flags (32+64 configured -> capped to 2+3 + 1 backend = 6 processes, <= 3 CIM calls).
+    Reset-Fixture
+    $env:TEST_FULL_WORKER_GROUPS = '1'
+    & (Join-Path $runtime 'start-local-backend-workers.ps1') -Php $fakePhp -SkipDocker -SkipMigrate -GenerationWorkers 2 -BatchWorkers 3
+    $env:TEST_FULL_WORKER_GROUPS = $null
+    Assert-Runtime ($global:StartedIds.Count -eq 6) "Worker cap failed: expected 6 started processes (1 backend + 2 generation + 3 batch), got $($global:StartedIds.Count)."
+    Assert-Runtime ($global:CimCalls -le 3) "Expected batched CIM queries (<= 3 calls), got $global:CimCalls."
+
+    # quick-start.ps1 tests: mock Test-LocalTcpPort returning $true (Docker ports already up).
+    function Test-LocalTcpPort { param([string]$HostName, [int]$Port, [int]$TimeoutMs = 150); return $true }
+
+    # 1) DryRun makes 0 process or config changes.
+    Reset-Fixture
+    $envHash = (Get-FileHash -LiteralPath $envPath).Hash
+    & (Join-Path $runtime 'quick-start.ps1') -DryRun
+    Assert-Runtime ((Get-FileHash -LiteralPath $envPath).Hash -eq $envHash) 'quick-start -DryRun changed configuration.'
+    Assert-Runtime ($global:StoppedIds.Count -eq 0 -and $global:StartedIds.Count -eq 0) 'quick-start -DryRun touched process state.'
+
+    # 2) Fast-reuse path: live backend on port 8001 + live worker -> reuses all, skips launcher, launches extension dev server.
+    Reset-Fixture
+    $global:CapturedApiUrl = $null
+    $env:WXT_BACKEND_API_BASE_URL = 'https://keep-this.example/v1'
+    & (Join-Path $runtime 'quick-start.ps1') -Php $fakePhp -Port 8001
+    Assert-Runtime ($global:StoppedIds.Count -eq 0 -and $global:StartedIds.Count -eq 0) 'quick-start fast-reuse path unexpectedly stopped or started backend/workers.'
+    Assert-Runtime ($global:CimCalls -le 1) "quick-start fast-reuse path made too many CIM calls: $global:CimCalls."
+    Assert-Runtime ($global:CapturedApiUrl -eq 'http://127.0.0.1:8001/v1') 'quick-start did not pass backend URL to extension dev server.'
+    Assert-Runtime ($env:WXT_BACKEND_API_BASE_URL -eq 'https://keep-this.example/v1') 'quick-start did not restore WXT_BACKEND_API_BASE_URL.'
+
+    # 3) -Restart -SkipExtension: restarts backend + default capped dev workers (4 + 8 = 12 workers + 1 backend = 13).
+    Reset-Fixture
+    $env:TEST_FULL_WORKER_GROUPS = '1'
+    & (Join-Path $runtime 'quick-start.ps1') -Php $fakePhp -Restart -SkipExtension
+    $env:TEST_FULL_WORKER_GROUPS = $null
+    Assert-Runtime ($global:StartedIds.Count -eq 13) "quick-start -Restart expected 13 started processes (1 backend + 4 gen + 8 batch), got $($global:StartedIds.Count)."
+
     Reset-Fixture
     $env:WXT_BACKEND_API_BASE_URL = 'https://keep-this.example/v1'
     & (Join-Path $runtime 'start-local-dev.ps1') -Php $fakePhp -SkipDocker -SkipMigrate -Port 8123
     Assert-Runtime ($global:CapturedApiUrl -eq 'http://127.0.0.1:8123/v1') 'Development port did not reach the extension.'
     Assert-Runtime ((Get-Content -LiteralPath $envPath) -contains 'APP_URL=http://127.0.0.1:8123') 'Development port did not reach the backend configuration.'
     Assert-Runtime ($env:WXT_BACKEND_API_BASE_URL -eq 'https://keep-this.example/v1') 'Development launcher did not restore its environment.'
-    Write-Host 'Runtime ownership, skip flags, dry-run, port and PHP resolver checks passed.'
+    Write-Host 'Runtime ownership, skip flags, dry-run, port, worker caps, quick-start, and PHP resolver checks passed.'
 } finally {
     $env:WXT_BACKEND_API_BASE_URL = $previousApiUrl
+    $env:TEST_FULL_WORKER_GROUPS = $previousFullGroups
     $resolvedFixture = [IO.Path]::GetFullPath($fixture)
     $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
     if ($resolvedFixture.StartsWith($tempRoot, [StringComparison]::OrdinalIgnoreCase) -and (Split-Path $resolvedFixture -Leaf) -like 'transcribe-runtime-test-*') {

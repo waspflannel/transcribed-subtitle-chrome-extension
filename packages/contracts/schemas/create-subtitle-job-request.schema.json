@@ -273,6 +273,13 @@
       "enum": [
         "openai",
         "cerebras",
+        "gemini",
+        "openrouter",
+        "groq",
+        "deepseek",
+        "mistral",
+        "xai",
+        "openai_compatible",
         "codex",
         "claude",
         "anthropic"
@@ -283,8 +290,11 @@
       "type": "string",
       "minLength": 1,
       "maxLength": 128,
-      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
-      "description": "Required for Codex (a model from the connected account), Claude subscription and Claude API (models listed below); omitted for other providers."
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._/:-]{0,127}$",
+      "not": {
+        "pattern": "\\.\\."
+      },
+      "description": "Required for Codex and Claude subscription; optional custom slug for Claude API; omitted for other providers."
     },
     "aiFastMode": {
       "type": "boolean",
@@ -295,6 +305,7 @@
       "type": "string",
       "enum": [
         "elevenlabs",
+        "whisper_compatible",
         "cohere_local"
       ],
       "description": "Preferred speech-to-text provider for this job."
@@ -319,8 +330,7 @@
           "aiProvider": {
             "enum": [
               "codex",
-              "claude",
-              "anthropic"
+              "claude"
             ]
           }
         }
@@ -331,10 +341,23 @@
         ]
       },
       "else": {
-        "not": {
+        "if": {
           "required": [
-            "aiModel"
-          ]
+            "aiProvider"
+          ],
+          "properties": {
+            "aiProvider": {
+              "const": "anthropic"
+            }
+          }
+        },
+        "then": {},
+        "else": {
+          "not": {
+            "required": [
+              "aiModel"
+            ]
+          }
         }
       }
     },
@@ -401,15 +424,13 @@
       "then": {
         "properties": {
           "aiModel": {
-            "enum": [
-              "claude-opus-5-5",
-              "claude-sonnet-5-5",
-              "claude-haiku-5-5",
-              "claude-fable-5-1",
-              "claude-opus-5",
-              "claude-opus-4-8",
-              "claude-sonnet-5"
-            ]
+            "not": {
+              "enum": [
+                "opus",
+                "sonnet",
+                "haiku"
+              ]
+            }
           }
         }
       }

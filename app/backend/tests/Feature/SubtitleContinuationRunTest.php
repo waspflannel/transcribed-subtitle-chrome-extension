@@ -57,7 +57,7 @@ class SubtitleContinuationRunTest extends TestCase
             app(SubtitleGenerationPipeline::class)->acquireAudioAndContinue($job->id, $oldRunId);
         } else {
             $artifacts->shouldReceive('transcriptChunks')->once()->andReturn([]);
-            $this->mock(ElevenLabsScribeTranscriptionService::class)
+            $this->partialMock(ElevenLabsScribeTranscriptionService::class)
                 ->shouldReceive('transcriptFromChunkPayloads')->once()->andReturn($transcript);
             app(SubtitleGenerationPipeline::class)->mergeTranscriptAndDispatchAnalysis($job->id, $oldRunId, 0);
         }

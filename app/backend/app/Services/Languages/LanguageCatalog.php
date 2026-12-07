@@ -88,6 +88,21 @@ class LanguageCatalog
         return $languages;
     }
 
+    public static function iso639_1(string $code): ?string
+    {
+        $language = self::languagesByCode()[$code] ?? null;
+        if (! is_array($language) || ! is_array($language['aliases'] ?? null)) {
+            return null;
+        }
+        foreach ($language['aliases'] as $alias) {
+            if (is_string($alias) && strlen(trim($alias)) === 2) {
+                return strtolower(trim($alias));
+            }
+        }
+
+        return null;
+    }
+
     public static function normalizeCode(?string $code): ?string
     {
         foreach (self::codeCandidates($code) as $candidate) {
@@ -170,6 +185,9 @@ class LanguageCatalog
         self::$aliases = [];
 
         foreach (self::languages() as $language) {
+            if (! self::isSourceOnly($language) && is_string($language['label'] ?? null)) {
+                self::$aliases[strtolower($language['label'])] = (string) $language['code'];
+            }
             if (! is_array($language['aliases'] ?? null)) {
                 continue;
             }

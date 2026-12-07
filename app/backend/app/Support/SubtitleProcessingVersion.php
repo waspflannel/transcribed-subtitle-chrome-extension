@@ -8,9 +8,9 @@ namespace App\Support;
  */
 final class SubtitleProcessingVersion
 {
-    public const JOB = 'scribe-v2-analysis-v20-';
+    public const JOB = 'scribe-v3-analysis-v21-';
 
-    public const TRANSCRIPT_CACHE = 'transcript-chunks-v9';
+    public const TRANSCRIPT_CACHE = 'transcript-chunks-v10';
 
     public const LEARNING_TOKEN_CACHE = 'learning-token-v11';
 

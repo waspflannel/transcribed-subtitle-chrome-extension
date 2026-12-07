@@ -153,7 +153,7 @@ class SubtitleJobArtifactBatchPlanTest extends TestCase
             $cues[] = $this->cue('cue-'.$index, $texts[$index % count($texts)]);
         }
 
-        foreach ([[23, 3], [100, 7], [1000, 20], [1, 1]] as [$charBudget, $maxCues]) {
+        foreach ([[250, 5], [23, 3], [100, 7], [1000, 20], [1, 1]] as [$charBudget, $maxCues]) {
             config([
                 'subtitles.enrichment.cue_batch_char_budget' => $charBudget,
                 'subtitles.enrichment.cue_batch_max_cues' => $maxCues,

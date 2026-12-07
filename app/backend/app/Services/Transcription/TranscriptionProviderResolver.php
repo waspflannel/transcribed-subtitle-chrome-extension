@@ -20,7 +20,7 @@ class TranscriptionProviderResolver
     {
         return match ($provider) {
             'cohere_local' => $this->cohere,
-            default => $this->elevenlabs,
+            default => $this->elevenlabs->forProvider($provider),
         };
     }
 
@@ -36,7 +36,7 @@ class TranscriptionProviderResolver
         $settings->apply();
 
         $provider = $requestedProvider ?: $settings->transcriptionProvider();
-        if (! in_array($provider, ['elevenlabs', 'cohere_local'], true)) {
+        if (! in_array($provider, InstanceSettings::TRANSCRIPTION_PROVIDERS, true)) {
             $provider = 'elevenlabs';
         }
 
@@ -56,7 +56,7 @@ class TranscriptionProviderResolver
             if (config('subtitles.cohere.fallback_to_elevenlabs', true) && filled(config('ai.providers.eleven.key'))) {
                 return [
                     'provider' => 'elevenlabs',
-                    'model' => $this->elevenlabs->defaultModel(),
+                    'model' => $this->elevenlabs->forProvider('elevenlabs')->defaultModel(),
                     'fallbackFrom' => 'cohere_local',
                 ];
             }
@@ -70,8 +70,8 @@ class TranscriptionProviderResolver
         }
 
         return [
-            'provider' => 'elevenlabs',
-            'model' => $this->elevenlabs->defaultModel(),
+            'provider' => $provider,
+            'model' => $this->elevenlabs->forProvider($provider)->defaultModel(),
             'fallbackFrom' => null,
         ];
     }

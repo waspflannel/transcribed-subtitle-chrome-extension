@@ -13,6 +13,7 @@ export function bindClaudeAccount(
   openAuthUrl: (url: string) => Promise<unknown>,
 ): { render(state: PanelState): void } {
   const status = root.querySelector<HTMLElement>('[data-claude-status]')!;
+  const badge = root.querySelector<HTMLElement>('[data-claude-badge]');
   const connect = root.querySelector<HTMLButtonElement>('[data-claude-connect]')!;
   const disconnect = root.querySelector<HTMLButtonElement>('[data-claude-disconnect]')!;
   const refresh = root.querySelector<HTMLButtonElement>('[data-claude-refresh]')!;
@@ -21,6 +22,7 @@ export function bindClaudeAccount(
   const code = authorization.elements.namedItem('claudeCode') as HTMLInputElement;
   const submit = authorization.querySelector<HTMLButtonElement>('button[type="submit"]')!;
   let account: ClaudeAccount | undefined;
+  let tokenConfigured = false;
   let error: string | undefined;
   let busy = false;
   let autoOpenRequested = false;
@@ -45,6 +47,15 @@ export function bindClaudeAccount(
     submit.disabled = busy;
     if (!authorization.hidden) link.href = account!.login!.authUrl!;
     else { link.removeAttribute('href'); code.value = ''; }
+    if (badge) {
+      const ok = Boolean(account?.available !== false && (account?.connected || tokenConfigured));
+      badge.classList.toggle('ok', ok);
+      badge.textContent = !account && !tokenConfigured ? '—'
+        : account?.available === false ? t('Unavailable')
+        : ok ? `✓ ${t('Ready')}`
+        : pending() ? t('Signing in…')
+        : t('Not connected');
+    }
   };
   const schedule = (): void => {
     if (timer) clearTimeout(timer);
@@ -92,6 +103,7 @@ export function bindClaudeAccount(
   refresh.addEventListener('click', () => void perform({ type: 'panel.getClaudeAccount' }));
   root.defaultView?.addEventListener('pagehide', () => { autoOpenRequested = false; if (timer) clearTimeout(timer); });
   return { render(state): void {
+    tokenConfigured = Boolean(state.instanceSettings?.providers.claude.configured);
     if (busy) return;
     account = state.claudeAccount;
     error = state.claudeAccountError;

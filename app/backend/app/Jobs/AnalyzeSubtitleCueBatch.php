@@ -62,7 +62,7 @@ class AnalyzeSubtitleCueBatch implements ShouldQueue
      */
     public function backoff(): array
     {
-        return [15, 60];
+        return [1, 3];
     }
 
     public function handle(SubtitleCueBatchProcessor $processor): void

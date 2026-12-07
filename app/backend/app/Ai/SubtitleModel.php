@@ -7,13 +7,30 @@ use App\Models\SubtitleJob;
 use App\Models\SubtitleTrackLyricsCorrection;
 use App\Services\ClaudeCode\ClaudeCodeService;
 use App\Services\Codex\CodexService;
+use Closure;
 use Illuminate\Validation\Rule;
 
 final class SubtitleModel
 {
-    public const PROVIDERS = ['openai', 'cerebras', 'codex', 'claude', 'anthropic'];
+    public const PROVIDERS = [
+        'openai',
+        'cerebras',
+        'gemini',
+        'openrouter',
+        'groq',
+        'deepseek',
+        'mistral',
+        'xai',
+        'openai_compatible',
+        'codex',
+        'claude',
+        'anthropic',
+    ];
 
-    /** Claude API (Anthropic API key) models. */
+    /** Bare subscription aliases reserved for Claude Code CLI, rejected on the Claude API. */
+    public const SUBSCRIPTION_ALIASES = ['opus', 'sonnet', 'haiku'];
+
+    /** Claude API (Anthropic API key) preset models. */
     public const CLAUDE_API_MODELS = ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-fable-5-1', 'claude-opus-5', 'claude-opus-4-8', 'claude-sonnet-5'];
 
     /** Anthropic fast mode exists only on these models, and only on the Claude API. */
@@ -24,6 +41,13 @@ final class SubtitleModel
         public readonly string $model,
         public readonly bool $fastMode = false,
     ) {}
+
+    public static function isValidSlug(mixed $model): bool
+    {
+        return is_string($model)
+            && preg_match('/\A[A-Za-z0-9][A-Za-z0-9._\/:-]{0,127}\z/D', $model) === 1
+            && ! str_contains($model, '..');
+    }
 
     public static function configured(?string $provider = null, ?string $model = null, bool $fastMode = false): self
     {
@@ -41,11 +65,16 @@ final class SubtitleModel
             return new self($provider, $model);
         }
         if ($provider === 'anthropic') {
-            if (! in_array($model, self::CLAUDE_API_MODELS, true) || ($fastMode && ! in_array($model, self::CLAUDE_FAST_MODELS, true))) {
-                throw new SubtitleProcessingException('validation_failed', 'Choose a Claude API model. Fast mode works only with Opus 5.5, Opus 5 and Opus 4.8.', 422);
+            $resolvedModel = $model ?? self::model('anthropic');
+            if (
+                ! self::isValidSlug($resolvedModel)
+                || in_array($resolvedModel, self::SUBSCRIPTION_ALIASES, true)
+                || ($fastMode && ! in_array($resolvedModel, self::CLAUDE_FAST_MODELS, true))
+            ) {
+                throw new SubtitleProcessingException('validation_failed', 'Choose a valid Claude API model slug. Fast mode works only with Opus 5.5, Opus 5 and Opus 4.8.', 422);
             }
 
-            return new self($provider, $model, $fastMode);
+            return new self($provider, $resolvedModel, $fastMode);
         }
         if ($model !== null || $fastMode) {
             throw new SubtitleProcessingException('validation_failed', 'Choose Codex or Claude to select a model, and Codex or Claude API for fast mode.', 422);
@@ -57,18 +86,50 @@ final class SubtitleModel
     /** Request rules for aiProvider, aiModel and aiFastMode, shared by generation and lyrics correction. */
     public static function requestRules(mixed $provider, mixed $model, mixed $fastMode): array
     {
-        $models = match ($provider) {
-            'claude' => ClaudeCodeService::MODELS,
-            'anthropic' => $fastMode === true ? self::CLAUDE_FAST_MODELS : self::CLAUDE_API_MODELS,
-            default => null,
-        };
-        $chooses = in_array($provider, ['codex', 'claude', 'anthropic'], true);
+        $required = in_array($provider, ['codex', 'claude'], true);
+        $allowsModel = in_array($provider, ['codex', 'claude', 'anthropic'], true);
         $fast = in_array($provider, ['codex', 'anthropic'], true);
+
+        $modelRules = [
+            $required ? Rule::requiredIf(true) : 'sometimes',
+            Rule::prohibitedIf(! $allowsModel),
+            'string',
+            'max:128',
+            'regex:/\A[A-Za-z0-9][A-Za-z0-9._\/:-]{0,127}\z/D',
+            function (string $attribute, mixed $value, Closure $fail): void {
+                if (is_string($value) && str_contains($value, '..')) {
+                    $fail('Invalid model identifier.');
+                }
+            },
+        ];
+
+        if ($provider === 'claude') {
+            $modelRules[] = Rule::in(ClaudeCodeService::MODELS);
+        } elseif ($provider === 'anthropic') {
+            $modelRules[] = Rule::notIn(self::SUBSCRIPTION_ALIASES);
+            if ($fastMode === true) {
+                $modelRules[] = Rule::in(self::CLAUDE_FAST_MODELS);
+            }
+        } elseif ($provider === 'codex') {
+            $modelRules[] = 'regex:/\A[A-Za-z0-9][A-Za-z0-9._-]*\z/D';
+        }
 
         return [
             'aiProvider' => ['sometimes', 'string', Rule::in(self::PROVIDERS)],
-            'aiModel' => [Rule::requiredIf($chooses), Rule::prohibitedIf(! $chooses), 'string', 'max:128', 'regex:/\A[A-Za-z0-9][A-Za-z0-9._-]*\z/D', ...($models ? [Rule::in($models)] : [])],
-            'aiFastMode' => ['sometimes', 'boolean:strict', Rule::prohibitedIf(! $fast && $fastMode !== false)],
+            'aiModel' => $modelRules,
+            'aiFastMode' => [
+                'sometimes',
+                'boolean:strict',
+                Rule::prohibitedIf(! $fast && $fastMode !== false),
+                function (string $attribute, mixed $value, Closure $fail) use ($provider, $model): void {
+                    if ($provider === 'anthropic' && $value === true && $model === null) {
+                        $configuredModel = config('ai.providers.anthropic.models.text.default');
+                        if (! is_string($configuredModel) || ! in_array($configuredModel, self::CLAUDE_FAST_MODELS, true)) {
+                            $fail('Fast mode works only with Opus 5.5, Opus 5 and Opus 4.8.');
+                        }
+                    }
+                },
+            ],
         ];
     }
 

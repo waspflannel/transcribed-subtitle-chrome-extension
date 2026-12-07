@@ -32,7 +32,7 @@ here; build that ZIP on your computer after https://YOUR_DOMAIN/v1 works.
 
 Before deploy, copy app/backend/.env.example to app/backend/.env and set
 production values, including APP_URL, database, Redis, and provider keys.
-The default worker pool is 31 processes. Lower SUBTITLE_*_WORKERS in .env
+The default worker pool is 96 processes. Lower SUBTITLE_*_WORKERS in .env
 on a small instance before the first deploy.
 EOF
 }

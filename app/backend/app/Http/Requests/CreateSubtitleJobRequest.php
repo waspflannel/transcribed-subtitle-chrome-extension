@@ -35,7 +35,7 @@ class CreateSubtitleJobRequest extends FormRequest
             'includeRomanization' => ['required', 'boolean'],
             'includeTranslation' => ['required', 'boolean'],
             'forceRegenerate' => ['sometimes', 'boolean:strict'],
-            'transcriptionProvider' => ['sometimes', 'string', Rule::in(['elevenlabs', 'cohere_local'])],
+            'transcriptionProvider' => ['sometimes', 'string', Rule::in(InstanceSettings::TRANSCRIPTION_PROVIDERS)],
             'transcriptionModel' => ['sometimes', 'string', Rule::in(['scribe_v3', ...CohereLanguageSupport::MODELS])],
             'playheadSeconds' => ['sometimes', 'nullable', 'integer', 'min:0', 'max:86400'],
             'prefetchedCaptions' => ['sometimes', 'nullable', 'array'],
@@ -113,11 +113,16 @@ class CreateSubtitleJobRequest extends FormRequest
                 if ($provider === 'anthropic' && blank(config('ai.providers.anthropic.key'))) {
                     $validator->errors()->add('aiProvider', 'Add a Claude API key in Settings before using the Claude API.');
                 }
-                if (in_array($provider, ['openai', 'cerebras'], true)) {
+                if ($provider === 'openai_compatible') {
+                    if (! app(InstanceSettings::class)->isCustomEndpointConfiguredFor('openai_compatible')) {
+                        $label = config('ai.providers.openai_compatible.label') ?: 'Custom provider';
+                        $validator->errors()->add('aiProvider', "{$label} is not configured on the backend.");
+                    }
+                } elseif ($provider !== 'anthropic' && in_array($provider, InstanceSettings::customModelProviders(), true)) {
                     $key = config("ai.providers.{$provider}.key");
                     $model = config("ai.providers.{$provider}.models.text.default");
                     if (! is_string($key) || trim($key) === '' || ! is_string($model) || trim($model) === '') {
-                        $label = $provider === 'cerebras' ? 'Cerebras' : 'OpenAI';
+                        $label = InstanceSettings::PROVIDER_LABELS[$provider] ?? $provider;
                         $validator->errors()->add('aiProvider', "{$label} is not configured on the backend.");
                     }
                 }
@@ -126,6 +131,8 @@ class CreateSubtitleJobRequest extends FormRequest
                 $sourceLanguage = (string) $this->input('sourceLanguage', 'auto');
                 if ($transcriptionProvider === 'elevenlabs' && blank(config('ai.providers.eleven.key'))) {
                     $validator->errors()->add('providers.elevenlabs', 'Add an ElevenLabs API key in Settings before generating.');
+                } elseif ($transcriptionProvider === 'whisper_compatible' && ! app(InstanceSettings::class)->isCustomEndpointConfiguredFor('whisper_compatible')) {
+                    $validator->errors()->add('providers.whisper_compatible', 'Configure the transcription provider in Settings before generating.');
                 } elseif ($transcriptionProvider === 'cohere_local' && ! CohereLanguageSupport::supports($sourceLanguage)) {
                     if (! config('subtitles.cohere.fallback_to_elevenlabs', true) || blank(config('ai.providers.eleven.key'))) {
                         $validator->errors()->add('sourceLanguage', 'Cohere Transcribe 2 does not support this language. Configure ElevenLabs or choose one of Cohere\'s 14 supported languages.');

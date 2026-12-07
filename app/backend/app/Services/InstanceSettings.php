@@ -11,34 +11,138 @@ use App\Services\ClaudeCode\ClaudeCodeService;
 use App\Services\Codex\CodexService;
 use App\Services\Transcription\CohereLanguageSupport;
 use App\Services\Transcription\CohereLocalTranscriptionService;
+use App\Support\ProviderEndpointUrl;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Laravel\Ai\AiManager;
 
 class InstanceSettings
 {
-    private const PROVIDERS = [
-        'openai' => ['key' => 'ai.providers.openai.key', 'model' => 'ai.providers.openai.models.text.default'],
-        'cerebras' => ['key' => 'ai.providers.cerebras.key', 'model' => 'ai.providers.cerebras.models.text.default'],
-        // Claude API: each job carries its own model.
-        'anthropic' => ['key' => 'ai.providers.anthropic.key'],
-        'elevenlabs' => ['key' => 'ai.providers.eleven.key', 'model' => 'ai.providers.eleven.models.transcription.default'],
-        // Each Claude job carries its own model, like Codex.
-        'claude' => ['key' => 'claude-code.token'],
+    public const TRANSCRIPTION_PROVIDERS = ['elevenlabs', 'whisper_compatible', 'cohere_local'];
+
+    public const PROVIDER_LABELS = [
+        'openai' => 'OpenAI',
+        'cerebras' => 'Cerebras',
+        'gemini' => 'Google Gemini',
+        'openrouter' => 'OpenRouter',
+        'groq' => 'Groq',
+        'deepseek' => 'DeepSeek',
+        'mistral' => 'Mistral',
+        'xai' => 'xAI',
+        'openai_compatible' => 'Custom',
+        'whisper_compatible' => 'OpenAI Whisper',
+        'anthropic' => 'Claude',
+        'elevenlabs' => 'ElevenLabs',
+        'claude' => 'Claude',
     ];
+
+    private const PROVIDERS = [
+        'openai' => ['key' => 'ai.providers.openai.key', 'model' => 'ai.providers.openai.models.text.default', 'customModel' => true, 'customEndpoint' => false],
+        'cerebras' => ['key' => 'ai.providers.cerebras.key', 'model' => 'ai.providers.cerebras.models.text.default', 'customModel' => true, 'customEndpoint' => false],
+        'gemini' => ['key' => 'ai.providers.gemini.key', 'model' => 'ai.providers.gemini.models.text.default', 'customModel' => true, 'customEndpoint' => false],
+        'openrouter' => ['key' => 'ai.providers.openrouter.key', 'model' => 'ai.providers.openrouter.models.text.default', 'customModel' => true, 'customEndpoint' => false],
+        'groq' => ['key' => 'ai.providers.groq.key', 'model' => 'ai.providers.groq.models.text.default', 'customModel' => true, 'customEndpoint' => false],
+        'deepseek' => ['key' => 'ai.providers.deepseek.key', 'model' => 'ai.providers.deepseek.models.text.default', 'customModel' => true, 'customEndpoint' => false],
+        'mistral' => ['key' => 'ai.providers.mistral.key', 'model' => 'ai.providers.mistral.models.text.default', 'customModel' => true, 'customEndpoint' => false],
+        'xai' => ['key' => 'ai.providers.xai.key', 'model' => 'ai.providers.xai.models.text.default', 'customModel' => true, 'customEndpoint' => false],
+        'openai_compatible' => [
+            'key' => 'ai.providers.openai_compatible.key',
+            'model' => 'ai.providers.openai_compatible.models.text.default',
+            'url' => 'ai.providers.openai_compatible.url',
+            'label' => 'ai.providers.openai_compatible.label',
+            'customModel' => true,
+            'customEndpoint' => true,
+        ],
+        'whisper_compatible' => [
+            'key' => 'ai.providers.whisper_compatible.key',
+            'model' => 'ai.providers.whisper_compatible.models.transcription.default',
+            'url' => 'ai.providers.whisper_compatible.url',
+            'label' => 'ai.providers.whisper_compatible.label',
+            'customModel' => true,
+            'customEndpoint' => true,
+        ],
+        // Claude API: default model slug can be customized in Settings; jobs can also pin a slug.
+        'anthropic' => ['key' => 'ai.providers.anthropic.key', 'model' => 'ai.providers.anthropic.models.text.default', 'customModel' => true, 'customEndpoint' => false],
+        'elevenlabs' => ['key' => 'ai.providers.eleven.key', 'model' => 'ai.providers.eleven.models.transcription.default', 'customModel' => false, 'customEndpoint' => false],
+        // Each Claude job carries its own model, like Codex.
+        'claude' => ['key' => 'claude-code.token', 'customModel' => false, 'customEndpoint' => false],
+    ];
+
+    /** @return list<string> */
+    public static function customModelProviders(): array
+    {
+        return array_keys(array_filter(self::PROVIDERS, static fn (array $paths): bool => $paths['customModel']));
+    }
+
+    /** @return list<string> */
+    public static function customEndpointProviders(): array
+    {
+        return array_keys(array_filter(self::PROVIDERS, static fn (array $paths): bool => $paths['customEndpoint']));
+    }
+
+    /** @return list<string> */
+    public static function allProviderIds(): array
+    {
+        return array_keys(self::PROVIDERS);
+    }
 
     public function apply(): void
     {
         $values = $this->stored();
+
+        $txBaseKey = 'ai._base_default_for_transcription';
+        $txAppliedKey = 'ai._applied_default_for_transcription';
+        $tx = $values['transcriptionProvider'] ?? null;
+        if (is_string($tx) && in_array($tx, ['elevenlabs', 'whisper_compatible'], true)) {
+            $mapped = $tx === 'whisper_compatible' ? 'whisper_compatible' : 'eleven';
+            if (! config()->has($txAppliedKey)) {
+                config([$txBaseKey => config('ai.default_for_transcription', 'eleven')]);
+            }
+            config(['ai.default_for_transcription' => $mapped, $txAppliedKey => $mapped]);
+        } elseif (config()->has($txAppliedKey)) {
+            $applied = config($txAppliedKey);
+            $base = config($txBaseKey);
+            if (config('ai.default_for_transcription') === $applied && $base !== null) {
+                config(['ai.default_for_transcription' => $base]);
+            }
+            config([$txAppliedKey => null]);
+        }
+
         foreach (self::PROVIDERS as $provider => $paths) {
             $changed = false;
-            if (array_key_exists('apiKey', $values['providers'][$provider] ?? [])) {
-                $value = $values['providers'][$provider]['apiKey'];
+            $stored = $values['providers'][$provider] ?? [];
+            if (array_key_exists('apiKey', $stored)) {
+                $value = $stored['apiKey'];
                 $changed = config($paths['key']) !== $value;
                 config([$paths['key'] => $value]);
             }
-            // Claude Code runs as a CLI, not a Laravel AI SDK provider.
-            if ($changed && $provider !== 'claude') {
+
+            if ($paths['customModel'] && isset($paths['model'])) {
+                $changed = $this->applyOverridableConfig(
+                    $paths['model'],
+                    "ai.providers.{$provider}._base_model",
+                    "ai.providers.{$provider}._applied_model",
+                    $stored['model'] ?? null,
+                ) || $changed;
+            }
+
+            if ($paths['customEndpoint']) {
+                $changed = $this->applyOverridableConfig(
+                    $paths['url'],
+                    "ai.providers.{$provider}._base_url",
+                    "ai.providers.{$provider}._applied_url",
+                    $stored['baseUrl'] ?? null,
+                ) || $changed;
+                $changed = $this->applyOverridableConfig(
+                    $paths['label'],
+                    "ai.providers.{$provider}._base_label",
+                    "ai.providers.{$provider}._applied_label",
+                    $stored['label'] ?? null,
+                ) || $changed;
+            }
+
+            // Claude Code and whisper_compatible do not use Laravel AI SDK cached instances.
+            if ($changed && ! in_array($provider, ['claude', 'whisper_compatible'], true)) {
                 app(AiManager::class)->forgetInstance($provider === 'elevenlabs' ? 'eleven' : $provider);
             }
         }
@@ -52,13 +156,19 @@ class InstanceSettings
     public function transcriptionProvider(): string
     {
         $stored = $this->stored()['transcriptionProvider'] ?? null;
-        if (is_string($stored) && in_array($stored, ['elevenlabs', 'cohere_local'], true)) {
+        if (is_string($stored) && in_array($stored, self::TRANSCRIPTION_PROVIDERS, true)) {
             return $stored;
         }
 
         $configured = (string) config('subtitles.transcription.provider', 'elevenlabs');
 
-        return in_array($configured, ['elevenlabs', 'cohere_local'], true) ? $configured : 'elevenlabs';
+        if ($configured === 'cohere_local' || $configured === 'whisper_compatible') {
+            return $configured;
+        }
+
+        return config('ai.default_for_transcription') === 'whisper_compatible'
+            ? 'whisper_compatible'
+            : 'elevenlabs';
     }
 
     public function summary(): array
@@ -66,6 +176,18 @@ class InstanceSettings
         $this->apply();
         $providers = [];
         foreach (self::PROVIDERS as $provider => $paths) {
+            if ($paths['customEndpoint']) {
+                $url = config($paths['url']);
+                $label = config($paths['label']);
+                $providers[$provider] = [
+                    'configured' => $this->isCustomEndpointConfigured($paths),
+                    'model' => (string) config($paths['model'], ''),
+                    'baseUrl' => is_string($url) && trim($url) !== '' ? trim($url) : null,
+                    'label' => is_string($label) && trim($label) !== '' ? trim($label) : (self::PROVIDER_LABELS[$provider] ?? $provider),
+                ];
+
+                continue;
+            }
             $providers[$provider] = ['configured' => filled(config($paths['key']))];
             if (isset($paths['model'])) {
                 $providers[$provider]['model'] = (string) config($paths['model']);
@@ -93,10 +215,16 @@ class InstanceSettings
                     if ($field === 'apiKey' && is_string($value) && trim($value) === '') {
                         continue;
                     }
+                    if (in_array($field, ['model', 'baseUrl', 'label'], true) && is_string($value)) {
+                        $value = trim($value);
+                        if ($value === '') {
+                            $value = null;
+                        }
+                    }
                     $values['providers'][$provider][$field] = $value;
                 }
             }
-            if (isset($patch['transcriptionProvider']) && in_array($patch['transcriptionProvider'], ['elevenlabs', 'cohere_local'], true)) {
+            if (isset($patch['transcriptionProvider']) && in_array($patch['transcriptionProvider'], self::TRANSCRIPTION_PROVIDERS, true)) {
                 $values['transcriptionProvider'] = $patch['transcriptionProvider'];
             }
             if (isset($patch['cohereModel']) && in_array($patch['cohereModel'], CohereLanguageSupport::MODELS, true)) {
@@ -134,7 +262,7 @@ class InstanceSettings
                 }
             }
         } else {
-            $this->requireProviderKey('elevenlabs');
+            $this->requireProviderKey($effectiveTranscription);
         }
 
         $this->requireProviderKey($selection);
@@ -157,12 +285,35 @@ class InstanceSettings
         $this->apply();
         $provider = $provider === 'eleven' ? 'elevenlabs' : $provider;
         $paths = self::PROVIDERS[$provider] ?? null;
-        if ($paths === null || blank(config($paths['key'])) || (isset($paths['model']) && blank(config($paths['model'])))) {
-            throw new SubtitleProcessingException('provider_not_configured', 'Configure the '.($provider === 'anthropic' ? 'Claude' : $provider).' API key in Settings before generating.', 422);
+        if ($paths === null) {
+            throw new SubtitleProcessingException('provider_not_configured', 'Configure the '.$provider.' API key in Settings before generating.', 422);
+        }
+        if ($paths['customEndpoint']) {
+            if (! $this->isCustomEndpointConfigured($paths)) {
+                $label = config($paths['label']);
+                $name = is_string($label) && trim($label) !== '' ? trim($label) : (self::PROVIDER_LABELS[$provider] ?? $provider);
+                throw new SubtitleProcessingException('provider_not_configured', 'Configure '.$name.' in Settings before generating.', 422);
+            }
+
+            return;
+        }
+        if (blank(config($paths['key'])) || (isset($paths['model']) && blank(config($paths['model'])))) {
+            $label = self::PROVIDER_LABELS[$provider] ?? $provider;
+            throw new SubtitleProcessingException('provider_not_configured', 'Configure the '.$label.' API key in Settings before generating.', 422);
         }
         if ($provider === 'claude' && ! ClaudeCodeService::available()) {
             throw new SubtitleProcessingException('provider_not_configured', 'Install Claude Code CLI '.ClaudeCodeService::MINIMUM_VERSION.' or newer on the backend and set CLAUDE_BINARY.', 422);
         }
+    }
+
+    public function isCustomEndpointConfiguredFor(string $provider): bool
+    {
+        $paths = self::PROVIDERS[$provider] ?? null;
+        if ($paths === null || ! $paths['customEndpoint']) {
+            return false;
+        }
+
+        return $this->isCustomEndpointConfigured($paths);
     }
 
     public function retentionDays(): ?int
@@ -176,6 +327,47 @@ class InstanceSettings
         InstanceSetting::query()->firstOrCreate(['id' => 1], ['values' => []]);
 
         return InstanceSetting::query()->lockForUpdate()->findOrFail(1);
+    }
+
+    private function applyOverridableConfig(string $configKey, string $baseKey, string $appliedKey, mixed $override): bool
+    {
+        $changed = false;
+        if (is_string($override) && trim($override) !== '') {
+            $override = trim($override);
+            if (! config()->has($appliedKey)) {
+                config([$baseKey => config($configKey)]);
+            }
+            if (config($configKey) !== $override) {
+                $changed = true;
+            }
+            config([$configKey => $override, $appliedKey => $override]);
+        } elseif (config()->has($appliedKey)) {
+            $applied = config($appliedKey);
+            $base = config($baseKey);
+            if (config($configKey) === $applied) {
+                $changed = config($configKey) !== $base;
+                config([$configKey => $base]);
+            }
+            config([$appliedKey => null]);
+        }
+
+        return $changed;
+    }
+
+    /** @param array<string, mixed> $paths */
+    private function isCustomEndpointConfigured(array $paths): bool
+    {
+        $url = config($paths['url']);
+        $model = config($paths['model']);
+        $key = config($paths['key']);
+        if (! is_string($url) || trim($url) === '' || ! ProviderEndpointUrl::isValid($url)) {
+            return false;
+        }
+        if (! is_string($model) || trim($model) === '') {
+            return false;
+        }
+
+        return filled($key) || ProviderEndpointUrl::isLoopback($url);
     }
 
     private function stored(): array
