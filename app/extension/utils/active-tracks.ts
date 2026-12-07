@@ -1,6 +1,7 @@
 import { storage } from 'wxt/utils/storage';
 import type { TrackResponse } from './contracts';
 import type { PartialSubtitleTrack } from './messages';
+import { clearCachedTracks, deleteCachedTrack, getCachedTrack, putCachedTrack } from './track-cache';
 const MAX_STORED_TRACKS = 5;
 interface RememberedTrack {
     track: TrackResponse;
@@ -36,6 +37,7 @@ export async function rememberActiveTrack(track: TrackResponse): Promise<void> {
             [track.youtubeVideoId]: { track, rememberedAt: Date.now() },
         };
         await activeTracksStorage.setValue(limitStoredTracks(nextTracks));
+        await putCachedTrack(track);
     });
     rememberedTracksQueue = write.then(() => undefined, () => undefined);
     try {
@@ -57,11 +59,12 @@ export async function getRememberedTrack(youtubeVideoId: string): Promise<TrackR
         const storedTracks = await activeTracksStorage.getValue();
         const remembered = storedTracks[youtubeVideoId];
         if (!isRememberedTrack(remembered)) {
-            return null;
+            return getCachedTrack(youtubeVideoId);
         }
         if (isExpired(remembered.track)) {
             delete storedTracks[youtubeVideoId];
             await activeTracksStorage.setValue(storedTracks);
+            await deleteCachedTrack(youtubeVideoId, remembered.track.trackId);
             return null;
         }
         return remembered.track;
@@ -76,13 +79,17 @@ export async function forgetRememberedTrack(youtubeVideoId: string, expectedTrac
             delete storedTracks[youtubeVideoId];
             await activeTracksStorage.setValue(storedTracks);
         }
+        await deleteCachedTrack(youtubeVideoId, expectedTrackId);
     });
     rememberedTracksQueue = write.then(() => undefined, () => undefined);
     await write;
 }
 export async function clearRememberedTracks(): Promise<void> {
     rememberedTracksEpoch += 1;
-    const clear = rememberedTracksQueue.then(() => activeTracksStorage.removeValue());
+    const clear = rememberedTracksQueue.then(async () => {
+        await activeTracksStorage.removeValue();
+        await clearCachedTracks();
+    });
     rememberedTracksQueue = clear.then(() => undefined, () => undefined);
     await clear;
 }

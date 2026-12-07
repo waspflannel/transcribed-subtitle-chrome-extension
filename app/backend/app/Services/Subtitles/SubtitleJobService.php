@@ -103,7 +103,7 @@ class SubtitleJobService
         $payload['reuseKey'] = hash('sha256', json_encode([
             $payload['youtubeVideoId'], $payload['sourceLanguage'], $payload['targetLanguage'],
             $processingVersion, $payload['transcriptionOptionsHash'],
-            $payload['transcriptionProvider'], $payload['transcriptionModel'],
+            ...($payload['transcriptionProvider'] !== 'elevenlabs' ? [$payload['transcriptionProvider'], $payload['transcriptionModel']] : []),
             $payload['aiProvider'], $payload['aiModel'],
             ...(in_array($selection->provider, ['codex', 'anthropic'], true) ? [$selection->fastMode] : []),
         ], JSON_THROW_ON_ERROR));
