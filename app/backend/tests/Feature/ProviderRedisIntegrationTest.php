@@ -2,7 +2,6 @@
 
 namespace Tests\Feature;
 
-use App\Exceptions\SubtitleProcessingException;
 use App\Models\SubtitleJob;
 use App\Services\Subtitles\ProviderAdmission;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -29,7 +28,7 @@ class ProviderRedisIntegrationTest extends TestCase
         (require __DIR__.'/../Fixtures/provider-redis.php')($port, $this->prefix);
     }
 
-    public function test_native_provider_permits_are_shared_across_processes_and_release(): void
+    public function test_api_provider_calls_are_not_serialized_across_processes(): void
     {
         $script = <<<'PHP'
 require 'tests/bootstrap.php';
@@ -55,14 +54,7 @@ PHP;
                 usleep(20000);
             }
             $this->assertTrue($cache->get('started') === true, $worker->getErrorOutput());
-            foreach (['openai'] as $provider) {
-                try {
-                    app(ProviderAdmission::class)->run($provider, SubtitleJob::factory()->create(), fn () => $this->fail('Concurrent process bypassed capacity.'));
-                    $this->fail('Expected admission rejection.');
-                } catch (SubtitleProcessingException $exception) {
-                    $this->assertSame('provider_admission', $exception->context['reason']);
-                }
-            }
+            $this->assertSame('admitted', app(ProviderAdmission::class)->run('openai', SubtitleJob::factory()->create(), fn () => 'admitted'));
             $cache->put('release', true, 20);
             $worker->wait();
             $this->assertTrue($worker->isSuccessful(), $worker->getErrorOutput());

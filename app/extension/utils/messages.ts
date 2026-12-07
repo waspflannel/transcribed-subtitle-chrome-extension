@@ -394,11 +394,18 @@ function optionalBoolean(value: Record<string, unknown>, key: string): boolean {
 
 function isLyricsAiSelection(value: Record<string, unknown>): boolean {
   if (!optionalBoolean(value, 'aiFastMode')) return false;
-  if (value.aiProvider === 'codex' || value.aiProvider === 'claude' || value.aiProvider === 'anthropic') {
+  if (value.aiProvider === 'codex' || value.aiProvider === 'claude') {
     return typeof value.aiModel === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(value.aiModel)
       && (value.aiProvider !== 'claude' || value.aiFastMode !== true);
   }
-  return (!('aiProvider' in value) || value.aiProvider === 'openai' || value.aiProvider === 'cerebras')
+  if (value.aiProvider === 'anthropic') {
+    return (!('aiModel' in value) || (typeof value.aiModel === 'string'
+      && /^[A-Za-z0-9][A-Za-z0-9._/:-]{0,127}$/.test(value.aiModel)
+      && !value.aiModel.includes('..')
+      && value.aiModel !== 'opus' && value.aiModel !== 'sonnet' && value.aiModel !== 'haiku'));
+  }
+  const fixedModelProviders = ['openai', 'cerebras', 'gemini', 'openrouter', 'groq', 'deepseek', 'mistral', 'xai', 'openai_compatible'];
+  return (!('aiProvider' in value) || (typeof value.aiProvider === 'string' && fixedModelProviders.includes(value.aiProvider)))
     && !('aiModel' in value) && value.aiFastMode !== true;
 }
 

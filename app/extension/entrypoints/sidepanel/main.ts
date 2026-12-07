@@ -5,6 +5,7 @@ import { bindKnownLyrics } from './known-lyrics';
 import { bindInstanceSettings } from './instance-settings';
 import { bindCodexAccount } from './codex-account';
 import { bindClaudeAccount } from './claude-account';
+import { bindAiPicker, type AiPickerSelection } from './ai-picker';
 import { bindLyricsAiOptions, correctionAiLabel } from './lyrics-ai-options';
 import { hydrateIcons } from '../../utils/panel/icons';
 import { bindSheets } from './sheets';
@@ -103,7 +104,7 @@ const {
   targetLanguageSelected,
   sourceLanguageList,
   targetLanguageList,
-  aiProviderSelect,
+  generationAiPicker,
   overlayVisibleInput,
   overlayAttachedToVideoInput,
   showRomanizationInput,
@@ -167,20 +168,6 @@ const {
 } = getPanelDom();
 
 const interfaceLanguageSelect = document.querySelector<HTMLSelectElement>('[data-interface-language]')!;
-const aiSourceInputs = [...document.querySelectorAll<HTMLInputElement>('input[name="aiSource"]')];
-const apiOptions = document.querySelector<HTMLElement>('[data-api-options]')!;
-const codexOptions = document.querySelector<HTMLElement>('[data-codex-options]')!;
-const codexModelSelect = document.querySelector<HTMLSelectElement>('select[name="codexModel"]')!;
-const codexFastModeInput = document.querySelector<HTMLInputElement>('input[name="codexFastMode"]')!;
-const codexReadiness = document.querySelector<HTMLElement>('[data-codex-readiness]')!;
-const claudeOptions = document.querySelector<HTMLElement>('[data-claude-options]')!;
-const claudeModelSelect = document.querySelector<HTMLSelectElement>('select[name="claudeModel"]')!;
-const claudeApiOptions = document.querySelector<HTMLElement>('[data-claude-api-options]')!;
-const claudeApiModelSelect = document.querySelector<HTMLSelectElement>('select[name="claudeApiModel"]')!;
-const claudeApiFastModeInput = document.querySelector<HTMLInputElement>('input[name="claudeApiFastMode"]')!;
-for (const [select, models] of [[claudeModelSelect, CLAUDE_MODELS], [claudeApiModelSelect, CLAUDE_API_MODELS]] as const) {
-  for (const [value, label] of Object.entries(models)) select.append(Object.assign(document.createElement('option'), { value, textContent: label }));
-}
 const aiBilling = document.querySelector<HTMLElement>('[data-ai-billing]')!;
 interfaceLanguageSelect.innerHTML = '<option value="auto" data-i18n="Browser language">Browser language</option>'
   + Object.entries(INTERFACE_LOCALES).map(([code, name]) => `<option value="${code}">${name}</option>`).join('');
@@ -219,7 +206,7 @@ let stateSeq = 0;
 let latestAppliedSeq = 0;
 let panelRequestState: PanelRequestOrder = panelRequestOrder();
 let lastProgressAnnouncement: string | null = null;
-let codexModelOptionsKey = '';
+let settingsControlsDisabled = false;
 
 /* Watch opens on the transcript; whole-track tasks each occupy one screen. */
 let watchScreen: 'transcript' | 'replace' | 'generate' | 'progress' = 'transcript';
@@ -370,10 +357,15 @@ sourceLanguageSearchInput.addEventListener('input', handleSourceLanguageSearch);
 targetLanguageSearchInput.addEventListener('input', handleTargetLanguageSearch);
 sourceLanguageList.addEventListener('click', handleSourceLanguageClick);
 targetLanguageList.addEventListener('click', handleTargetLanguageClick);
+const openSettingsTab = (): void => {
+  sheets.closeAll();
+  showTab(tabButtons, panels, 'settings');
+  scroll.scrollTop = 0;
+};
 const lyricsAiOptions = bindLyricsAiOptions(document.querySelector<HTMLElement>('[data-lyrics-ai-options]')!, () => {
   lyricsReplaceConfirm = false;
   renderLyricsEditState();
-});
+}, openSettingsTab);
 const savedGenerations = bindSavedGenerations({
   button: trackButton,
   pairLabel: trackPair,
@@ -390,31 +382,28 @@ const savedGenerations = bindSavedGenerations({
   hiddenJobIds: () => pendingDeletes,
 });
 
-aiProviderSelect.addEventListener('change', () => {
-  const aiProvider = aiProviderSelect.value;
-  if (aiProvider === 'openai' || aiProvider === 'cerebras' || aiProvider === 'anthropic') void updateSettings({ aiProvider });
+const generationAi = bindAiPicker(generationAiPicker, {
+  radioName: 'generationAiProvider',
+  mode: 'generate',
+  showTranscription: true,
+  onChange(next) {
+    const patch: Partial<ExtensionSettings> = { aiProvider: next.aiProvider };
+    if (next.aiProvider === 'codex') {
+      patch.codexModel = next.aiModel;
+      patch.codexFastMode = next.aiFastMode;
+    } else if (next.aiProvider === 'claude' && isClaudeModel(next.aiModel)) {
+      patch.claudeModel = next.aiModel;
+    } else if (next.aiProvider === 'anthropic' && isClaudeApiModel(next.aiModel)) {
+      patch.claudeApiModel = next.aiModel;
+      patch.claudeApiFastMode = next.aiFastMode && CLAUDE_FAST_MODELS.includes(next.aiModel);
+    }
+    void updateSettings(patch);
+  },
+  onTranscriptionChange(provider) {
+    void sendPanelRequest({ type: 'panel.saveInstanceSettings', patch: { transcriptionProvider: provider } }, 'settings', 'mutation');
+  },
+  onOpenSettings: openSettingsTab,
 });
-for (const input of aiSourceInputs) input.addEventListener('change', () => {
-  if (!input.checked) return;
-  const aiProvider = input.value === 'codex' ? 'codex' : input.value === 'claude' ? 'claude'
-    : aiProviderSelect.value === 'cerebras' || aiProviderSelect.value === 'anthropic' ? aiProviderSelect.value : 'openai';
-  const codexModel = currentSettings?.codexModel || latestState?.codexAccount?.models[0]?.id || '';
-  void updateSettings({ aiProvider, ...(aiProvider === 'codex' ? { codexModel } : {}) });
-});
-codexModelSelect.addEventListener('change', () => {
-  const model = latestState?.codexAccount?.models.find(model => model.id === codexModelSelect.value);
-  if (model) void updateSettings({ codexModel: model.id, ...(!model.supportsFastMode ? { codexFastMode: false } : {}) });
-});
-codexFastModeInput.addEventListener('change', () => void updateSettings({ codexFastMode: codexFastModeInput.checked }));
-claudeModelSelect.addEventListener('change', () => {
-  const claudeModel = claudeModelSelect.value;
-  if (isClaudeModel(claudeModel)) void updateSettings({ claudeModel });
-});
-claudeApiModelSelect.addEventListener('change', () => {
-  const claudeApiModel = claudeApiModelSelect.value;
-  if (isClaudeApiModel(claudeApiModel)) void updateSettings({ claudeApiModel, ...(!CLAUDE_FAST_MODELS.includes(claudeApiModel) ? { claudeApiFastMode: false } : {}) });
-});
-claudeApiFastModeInput.addEventListener('change', () => void updateSettings({ claudeApiFastMode: claudeApiFastModeInput.checked }));
 overlayVisibleInput.addEventListener('change', () => void updateSettings({ overlayVisible: overlayVisibleInput.checked }));
 overlayAttachedToVideoInput.addEventListener('change', () =>
   void updateSettings({ overlayAttachedToVideo: overlayAttachedToVideoInput.checked }),
@@ -888,8 +877,7 @@ function renderLyricsEditState(): void {
      actions; the pasted text stays visible while confirming. */
   lyricsConfirmation.hidden = !lyricsReplaceConfirm;
   lyricsConfirmationBox.hidden = !lyricsReplaceConfirm;
-  const readiness = document.querySelector<HTMLElement>('[data-lyrics-ai-readiness]');
-  lyricsAiReadinessInline.textContent = readiness?.hidden ? '' : readiness?.textContent ?? '';
+  lyricsAiReadinessInline.textContent = lyricsAiOptions.readinessMessage();
   lyricsAiReadinessInline.hidden = !lyricsAiReadinessInline.textContent;
   lyricsConfirmation.textContent = t("This replaces the entire transcript and has no undo. Your current subtitles stay active until the replacement succeeds.");
   lyricsCorrectionButton.hidden = lyricsReplaceConfirm;
@@ -1131,7 +1119,6 @@ function showPanelState(incoming: PanelState): void {
   renderLanguagePickers(settings);
   overlayVisibleInput.checked = settings.overlayVisible;
   overlayAttachedToVideoInput.checked = settings.overlayAttachedToVideo;
-  if (settings.aiProvider === 'openai' || settings.aiProvider === 'cerebras' || settings.aiProvider === 'anthropic') aiProviderSelect.value = settings.aiProvider;
   renderAiOptions(state);
   renderSegments(settings);
   captionContrastInput.checked = settings.captionContrastTheme === 'high';
@@ -1348,45 +1335,44 @@ function renderGenerateNote(state: PanelState, supported: boolean): void {
     ? t("Long videos can take longer and use more provider credits. Generation is still available.") : '';
 }
 
-function renderAiOptions(state: PanelState): void {
-  const codex = state.settings.aiProvider === 'codex';
-  const source = codex ? 'codex' : state.settings.aiProvider === 'claude' ? 'claude' : 'api';
-  for (const input of aiSourceInputs) input.checked = input.value === source;
-  apiOptions.hidden = source !== 'api';
-  codexOptions.hidden = !codex;
-  claudeOptions.hidden = source !== 'claude';
-  claudeModelSelect.value = state.settings.claudeModel;
-  claudeApiOptions.hidden = state.settings.aiProvider !== 'anthropic';
-  claudeApiModelSelect.value = state.settings.claudeApiModel;
-  claudeApiFastModeInput.checked = state.settings.claudeApiFastMode && CLAUDE_FAST_MODELS.includes(state.settings.claudeApiModel);
-  const models = state.codexAccount?.models ?? [];
-  const optionsKey = JSON.stringify([interfaceLocale(), models]);
-  if (optionsKey !== codexModelOptionsKey) {
-    codexModelOptionsKey = optionsKey;
-    codexModelSelect.replaceChildren();
-    const placeholder = document.createElement('option');
-    placeholder.value = '';
-    placeholder.textContent = t('Select a Codex model');
-    codexModelSelect.append(placeholder);
-    for (const model of models) {
-      const option = document.createElement('option');
-      option.value = model.id;
-      option.textContent = model.name === model.id ? model.id : `${model.name} (${model.id})`;
-      codexModelSelect.append(option);
+function currentGenerationSelection(state: PanelState): AiPickerSelection {
+  const settings = state.settings;
+  switch (settings.aiProvider) {
+    case 'codex':
+      return { aiProvider: 'codex', aiModel: settings.codexModel, aiFastMode: settings.codexFastMode };
+    case 'claude':
+      return { aiProvider: 'claude', aiModel: settings.claudeModel, aiFastMode: false };
+    case 'anthropic':
+      return {
+        aiProvider: 'anthropic',
+        aiModel: settings.claudeApiModel,
+        aiFastMode: settings.claudeApiFastMode && CLAUDE_FAST_MODELS.includes(settings.claudeApiModel),
+      };
+    default: {
+      const providerState = state.instanceSettings?.providers[settings.aiProvider];
+      return {
+        aiProvider: settings.aiProvider,
+        aiModel: providerState && 'model' in providerState ? providerState.model : '',
+        aiFastMode: false,
+      };
     }
   }
-  codexModelSelect.value = state.settings.codexModel;
-  codexFastModeInput.checked = state.settings.codexFastMode;
-  codexReadiness.textContent = !state.codexAccount?.connected ? t('Connect Codex in Settings before generating subtitles.')
-    : !models.some(model => model.id === state.settings.codexModel) ? t('Select an available Codex model before generating subtitles.') : '';
+}
+
+function renderAiOptions(state: PanelState): void {
+  generationAi.render(state, currentGenerationSelection(state), settingsControlsDisabled);
   const summary = generationAiLabel(state);
   aiSummary.textContent = summary;
   aiSummarySettings.textContent = summary;
-  aiBilling.textContent = codex
-    ? t('Text analysis uses Codex credits. Audio transcription uses your ElevenLabs API key.')
-    : source === 'claude' ? t('Text analysis uses your Claude subscription. Audio transcription uses your ElevenLabs API key.')
-    : state.settings.aiProvider === 'anthropic' ? t('Text analysis uses your Claude API key. Audio transcription uses your ElevenLabs API key.')
-    : t('Text analysis and audio transcription use your API keys.');
+  const txProvider = state.instanceSettings?.transcriptionProvider ?? 'elevenlabs';
+  aiBilling.textContent = txProvider !== 'elevenlabs'
+    ? t('Text analysis and audio transcription use your configured providers.')
+    : state.settings.aiProvider === 'codex'
+      ? t('Text analysis uses Codex credits. Audio transcription uses your ElevenLabs API key.')
+      : state.settings.aiProvider === 'claude' ? t('Text analysis uses your Claude subscription. Audio transcription uses your ElevenLabs API key.')
+      : state.settings.aiProvider === 'anthropic' ? t('Text analysis uses your Claude API key. Audio transcription uses your ElevenLabs API key.')
+      : state.settings.aiProvider === 'openai_compatible' ? t('Text analysis and audio transcription use your configured providers.')
+      : t('Text analysis and audio transcription use your API keys.');
 }
 
 function renderLanguagePair(settings: ExtensionSettings | null): void {
@@ -1402,11 +1388,19 @@ function generationAiLabel(state: PanelState): string {
       return settings.codexModel ? `${aiSelectionLabel('codex', settings.codexModel)}${fast(settings.codexFastMode)}` : t('Codex credits');
     case 'claude':
       return aiSelectionLabel('claude', CLAUDE_MODELS[settings.claudeModel] ?? settings.claudeModel);
-    case 'anthropic':
-      return `${aiSelectionLabel('anthropic', CLAUDE_API_MODELS[settings.claudeApiModel] ?? settings.claudeApiModel)}${fast(settings.claudeApiFastMode && CLAUDE_FAST_MODELS.includes(settings.claudeApiModel))}`;
+    case 'anthropic': {
+      const label = Object.hasOwn(CLAUDE_API_MODELS, settings.claudeApiModel)
+        ? CLAUDE_API_MODELS[settings.claudeApiModel as keyof typeof CLAUDE_API_MODELS]
+        : settings.claudeApiModel;
+      return `${aiSelectionLabel('anthropic', label)}${fast(settings.claudeApiFastMode && CLAUDE_FAST_MODELS.includes(settings.claudeApiModel))}`;
+    }
     default: {
-      const model = state.instanceSettings?.providers[settings.aiProvider]?.model;
-      return model ? aiSelectionLabel(settings.aiProvider, model) : aiSelectionLabel(settings.aiProvider, '').replace(/ · $/, '');
+      const providerState = state.instanceSettings?.providers[settings.aiProvider];
+      const model = providerState && 'model' in providerState ? providerState.model : '';
+      const customLabel = providerState && 'label' in providerState ? providerState.label : undefined;
+      return model
+        ? aiSelectionLabel(settings.aiProvider, model, customLabel ?? undefined)
+        : aiSelectionLabel(settings.aiProvider, '', customLabel ?? undefined).replace(/ · $/, '');
     }
   }
 }
@@ -1678,14 +1672,8 @@ function setSettingsDisabled(disabled: boolean): void {
   }
   overlayVisibleInput.disabled = disabled;
   overlayAttachedToVideoInput.disabled = disabled;
-  aiProviderSelect.disabled = disabled;
-  for (const input of aiSourceInputs) input.disabled = disabled;
-  codexModelSelect.disabled = disabled || !latestState?.codexAccount?.connected;
-  claudeModelSelect.disabled = disabled;
-  claudeApiModelSelect.disabled = disabled;
-  claudeApiFastModeInput.disabled = disabled || !CLAUDE_FAST_MODELS.includes(latestState?.settings.claudeApiModel ?? '');
-  codexFastModeInput.disabled = disabled || !latestState?.codexAccount?.connected
-    || (!latestState.settings.codexFastMode && !latestState.codexAccount.models.find(model => model.id === latestState?.settings.codexModel)?.supportsFastMode);
+  settingsControlsDisabled = disabled;
+  if (latestState) generationAi.render(latestState, currentGenerationSelection(latestState), disabled);
   for (const button of settingSegments.flatMap(segment => [...segment.querySelectorAll('button')])) button.disabled = disabled;
   captionContrastInput.disabled = disabled;
   showRomanizationInput.disabled = disabled;

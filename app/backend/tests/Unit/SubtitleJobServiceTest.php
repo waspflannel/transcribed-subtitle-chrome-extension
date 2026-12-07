@@ -17,14 +17,14 @@ class SubtitleJobServiceTest extends TestCase
     public function test_current_processing_versions_preserve_all_feature_combinations(): void
     {
         $this->assertSame([
-            'scribe-v2-analysis-v20-on-demand-captions',
-            'scribe-v2-analysis-v20-on-demand-scribe',
-            'scribe-v2-analysis-v20-on-demand-captions-romanized',
-            'scribe-v2-analysis-v20-on-demand-scribe-romanized',
-            'scribe-v2-analysis-v20-on-demand-captions-translated',
-            'scribe-v2-analysis-v20-on-demand-scribe-translated',
-            'scribe-v2-analysis-v20-on-demand-captions-romanized-translated',
-            'scribe-v2-analysis-v20-on-demand-scribe-romanized-translated',
+            'scribe-v3-analysis-v21-on-demand-captions',
+            'scribe-v3-analysis-v21-on-demand-scribe',
+            'scribe-v3-analysis-v21-on-demand-captions-romanized',
+            'scribe-v3-analysis-v21-on-demand-scribe-romanized',
+            'scribe-v3-analysis-v21-on-demand-captions-translated',
+            'scribe-v3-analysis-v21-on-demand-scribe-translated',
+            'scribe-v3-analysis-v21-on-demand-captions-romanized-translated',
+            'scribe-v3-analysis-v21-on-demand-scribe-romanized-translated',
         ], SubtitleJobService::currentProcessingVersions());
     }
 }

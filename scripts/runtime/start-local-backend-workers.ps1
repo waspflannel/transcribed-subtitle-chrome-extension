@@ -9,6 +9,9 @@ param(
     [int]$WorkerSleepSeconds = 0,
     [int]$WorkerTries = 0,
     [int]$GracefulWorkerShutdownSeconds = 5,
+    [ValidateRange(0, 256)][int]$GenerationWorkers = 0,
+    [ValidateRange(0, 256)][int]$BatchWorkers = 0,
+    [ValidateRange(0, 10000)][int]$StartupVerifyDelayMs = 1000,
     [switch]$SkipDocker,
     [switch]$SkipMigrate,
     [switch]$SkipBackend,
@@ -60,12 +63,22 @@ function Get-WorkerGroupsFromRuntime {
     param($Runtime)
 
     return @($Runtime.summary.subtitleWorkerGroups | ForEach-Object {
+        $count = [int]$_.worker_count
+        $family = "$($_.queue_family)"
+        $name = "$($_.name)"
+        if ($count -gt 0) {
+            if ($GenerationWorkers -gt 0 -and ($family -eq 'generation' -or $name -match 'generation')) {
+                $count = [Math]::Min($count, $GenerationWorkers)
+            } elseif ($BatchWorkers -gt 0 -and ($family -eq 'batch' -or $name -match 'batch')) {
+                $count = [Math]::Min($count, $BatchWorkers)
+            }
+        }
         [pscustomobject]@{
-            name = "$($_.name)"
-            queue_family = "$($_.queue_family)"
+            name = $name
+            queue_family = $family
             connection = "$($_.connection)"
             queues = @($_.queues)
-            worker_count = [int]$_.worker_count
+            worker_count = $count
             timeout_seconds = if ($_.timeout_seconds) { [int]$_.timeout_seconds } else { $WorkerTimeoutSeconds }
         }
     })
@@ -150,13 +163,19 @@ function Stop-ExistingProcesses {
         }
     }
 
+    # Take one process snapshot instead of querying WMI per process.
+    $currentByPid = @{}
+    foreach ($proc in @(Get-CimInstance Win32_Process)) {
+        $currentByPid[[int]$proc.ProcessId] = $proc
+    }
+
     # Stop children before parents so the tree tears down cleanly.
     foreach ($process in ($Processes | Sort-Object Depth -Descending)) {
         if ([int]$process.ProcessId -eq [int]$PID) {
             continue
         }
 
-        $current = Get-CimInstance Win32_Process -Filter "ProcessId = $($process.ProcessId)" -ErrorAction SilentlyContinue
+        $current = $currentByPid[[int]$process.ProcessId]
         if (Test-RecordedProcess $current $process) {
             Stop-Process -Id $process.ProcessId -Force -ErrorAction SilentlyContinue
         }
@@ -261,10 +280,17 @@ function Test-StartedProcesses {
         return
     }
 
-    Start-Sleep -Seconds 2
+    if ($StartupVerifyDelayMs -gt 0) {
+        Start-Sleep -Milliseconds $StartupVerifyDelayMs
+    }
+
+    $runningByPid = @{}
+    foreach ($proc in @(Get-CimInstance Win32_Process)) {
+        $runningByPid[[int]$proc.ProcessId] = $proc
+    }
 
     foreach ($process in $StartedProcesses) {
-        $running = Get-CimInstance Win32_Process -Filter "ProcessId = $($process.pid)" -ErrorAction SilentlyContinue
+        $running = $runningByPid[[int]$process.pid]
 
         if ($running -eq $null) {
             $stderr = if (Test-Path -LiteralPath $process.stderr) {
@@ -287,7 +313,11 @@ if ($DryRun) {
     return
 }
 
-$profileArgs = @{ AppUrl = "http://${HostName}:$Port"; PreserveEnvironment = $SkipBackend }
+$profileArgs = @{
+    AppUrl = "http://${HostName}:$Port"
+    PreserveEnvironment = $SkipBackend
+    SkipRuntimeCheck = $true
+}
 if ($Php) {
     $profileArgs.Php = $Php
 }

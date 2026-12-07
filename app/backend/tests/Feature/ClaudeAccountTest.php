@@ -117,9 +117,13 @@ class ClaudeAccountTest extends TestCase
 
         $this->postJson('/v1/subtitle-jobs', [...$payload, 'aiModel' => 'claude-opus-5-5', 'aiFastMode' => true])->assertAccepted()
             ->assertJsonPath('aiProvider', 'anthropic')->assertJsonPath('aiModel', 'claude-opus-5-5')->assertJsonPath('aiFastMode', true);
+        $this->postJson('/v1/subtitle-jobs', [...$payload, 'aiModel' => 'claude-sonnet-4-6'])->assertAccepted()
+            ->assertJsonPath('aiProvider', 'anthropic')->assertJsonPath('aiModel', 'claude-sonnet-4-6')->assertJsonPath('aiFastMode', false);
+        $this->postJson('/v1/subtitle-jobs', $payload)->assertAccepted()
+            ->assertJsonPath('aiProvider', 'anthropic')->assertJsonPath('aiModel', 'claude-sonnet-5-5')->assertJsonPath('aiFastMode', false);
         $this->postJson('/v1/subtitle-jobs', [...$payload, 'aiModel' => 'claude-sonnet-5-5', 'aiFastMode' => true])->assertUnprocessable();
         $this->postJson('/v1/subtitle-jobs', [...$payload, 'aiModel' => 'sonnet'])->assertUnprocessable();
-        $this->postJson('/v1/subtitle-jobs', $payload)->assertUnprocessable();
+        $this->postJson('/v1/subtitle-jobs', [...$payload, 'aiModel' => '../etc'])->assertUnprocessable();
 
         config(['ai.providers.anthropic.key' => null]);
         $this->postJson('/v1/subtitle-jobs', [...$payload, 'aiModel' => 'claude-haiku-5-5', 'forceRegenerate' => true])->assertUnprocessable();
@@ -152,7 +156,9 @@ class ClaudeAccountTest extends TestCase
     public function test_settings_store_the_claude_api_key_without_returning_it(): void
     {
         $this->putJson('/v1/settings', ['providers' => ['anthropic' => ['apiKey' => 'sk-ant-private']]])->assertOk()
-            ->assertJsonPath('providers.anthropic', ['configured' => true])->assertDontSee('sk-ant-private');
+            ->assertJsonPath('providers.anthropic', ['configured' => true, 'model' => 'claude-sonnet-5-5'])->assertDontSee('sk-ant-private');
+        $this->putJson('/v1/settings', ['providers' => ['anthropic' => ['model' => 'claude-sonnet-4-6']]])->assertOk()
+            ->assertJsonPath('providers.anthropic', ['configured' => true, 'model' => 'claude-sonnet-4-6']);
     }
 
     private function pushedAttempt(): string

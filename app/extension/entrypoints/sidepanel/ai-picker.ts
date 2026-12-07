@@ -1,0 +1,491 @@
+import { interfaceLocale, t } from '../../utils/i18n';
+import type { PanelState } from '../../utils/messages';
+import {
+  aiProviderLabel,
+  API_PROVIDERS,
+  CLAUDE_API_MODELS,
+  CLAUDE_FAST_MODELS,
+  CLAUDE_MODELS,
+  isClaudeApiModel,
+  TRANSCRIPTION_PROVIDERS,
+  type AiProviderId,
+  type ExtensionSettings,
+  type TranscriptionProviderId,
+} from '../../utils/settings-model';
+
+export type { AiProviderId };
+
+export interface AiPickerSelection {
+  aiProvider: AiProviderId;
+  aiModel: string;
+  aiFastMode: boolean;
+}
+
+export interface ReadinessResult {
+  message: string;
+  needsSettings: boolean;
+}
+
+export function analysisReadiness(
+  selection: AiPickerSelection | null,
+  state: PanelState | null,
+  mode: 'generate' | 'lyrics',
+): ReadinessResult {
+  if (!selection) return { message: '', needsSettings: false };
+  const suffix = mode === 'lyrics' ? 'before replacing lyrics.' : 'before generating subtitles.';
+
+  if (selection.aiProvider === 'claude') {
+    if (state?.instanceSettings?.providers.claude.available === false) {
+      return { message: t('Install Claude Code CLI 2.1.280 or newer on the backend.'), needsSettings: false };
+    }
+    const ready = Boolean(state?.instanceSettings?.providers.claude.configured || state?.claudeAccount?.connected);
+    return state?.instanceSettings && !ready
+      ? { message: t(`Sign in with Claude in Settings ${suffix}`), needsSettings: true }
+      : { message: '', needsSettings: false };
+  }
+
+  if (selection.aiProvider === 'codex') {
+    if (!state?.codexAccount?.available || !state.codexAccount.connected) {
+      return { message: t(`Connect Codex in Settings ${suffix}`), needsSettings: true };
+    }
+    const selectedModel = state.codexAccount.models.find(model => model.id === selection.aiModel);
+    if (!selectedModel) {
+      return { message: t(`Select an available Codex model ${suffix}`), needsSettings: false };
+    }
+    if (selection.aiFastMode && !selectedModel.supportsFastMode) {
+      return { message: t('Fast mode is unavailable for this Codex model.'), needsSettings: false };
+    }
+    return { message: '', needsSettings: false };
+  }
+
+  const providerState = state?.instanceSettings?.providers[selection.aiProvider];
+  if (providerState && !providerState.configured) {
+    const label = t(aiProviderLabel(selection.aiProvider));
+    const template = mode === 'lyrics'
+      ? 'Add a {provider} API key in Settings before replacing lyrics.'
+      : 'Add a {provider} API key in Settings before generating subtitles.';
+    return { message: t(template, { provider: label }), needsSettings: true };
+  }
+  return { message: '', needsSettings: false };
+}
+
+export interface AiPickerHandle {
+  render(state: PanelState | null, selection: AiPickerSelection | null, disabled: boolean): void;
+}
+
+interface VisibleProvider {
+  id: AiProviderId;
+  label: string;
+  hint: string;
+}
+
+const DEFAULT_FALLBACK_IDS: readonly AiProviderId[] = ['openai', 'cerebras', 'anthropic', 'claude', 'codex'];
+
+function visibleProvidersForState(state: PanelState | null, selection: AiPickerSelection | null): VisibleProvider[] {
+  const specs = new Map<AiProviderId, VisibleProvider>();
+  for (const item of API_PROVIDERS) {
+    specs.set(item.id, { id: item.id, label: item.label, hint: item.hint });
+  }
+  specs.set('claude', { id: 'claude', label: 'Claude subscription', hint: 'Claude sign-in' });
+  specs.set('codex', { id: 'codex', label: 'Codex', hint: 'ChatGPT sign-in' });
+
+  const ids: AiProviderId[] = [];
+  const push = (id: AiProviderId | undefined): void => {
+    if (id && specs.has(id) && !ids.includes(id)) ids.push(id);
+  };
+
+  if (!state?.instanceSettings) {
+    for (const id of DEFAULT_FALLBACK_IDS) push(id);
+    push(selection?.aiProvider);
+    return ids.map(id => specs.get(id)!);
+  }
+
+  for (const item of API_PROVIDERS) {
+    if (state.instanceSettings.providers[item.id]?.configured) push(item.id);
+  }
+  if (state.instanceSettings.providers.claude.configured || state.claudeAccount?.connected) push('claude');
+  if (state.codexAccount?.connected) push('codex');
+  push(selection?.aiProvider);
+
+  if (ids.length === 0) push('openai');
+  return ids.map(id => specs.get(id)!);
+}
+
+export function bindAiPicker(
+  root: HTMLElement,
+  options: {
+    radioName: string;
+    mode: 'generate' | 'lyrics';
+    showTranscription: boolean;
+    onChange: (next: AiPickerSelection) => void;
+    onTranscriptionChange?: (provider: TranscriptionProviderId) => void;
+    onOpenSettings?: () => void;
+  },
+): AiPickerHandle {
+  const doc = root.ownerDocument;
+  const prefix = options.radioName;
+
+  root.innerHTML = `
+    ${options.showTranscription ? `
+      <div class="ai-section" data-transcription-section>
+        <p class="micro ai-section-label" data-i18n="Audio transcription">${t('Audio transcription')}</p>
+        <fieldset class="provider-list" data-transcription-picker>
+          <legend class="sr-only" data-i18n="Audio transcription">${t('Audio transcription')}</legend>
+        </fieldset>
+        ${options.onOpenSettings ? `
+          <button type="button" class="link-button add-provider-link" data-action="open-settings" data-i18n="Add provider in Settings">${t('Add provider in Settings')}</button>
+        ` : ''}
+        <div class="readiness-row" data-transcription-readiness hidden>
+          <p class="error-copy" data-transcription-readiness-text role="status"></p>
+          <button type="button" class="link-button" data-action="open-settings" data-i18n="Open Settings">${t('Open Settings')}</button>
+        </div>
+      </div>
+    ` : ''}
+    <div class="ai-section">
+      <p class="micro ai-section-label" data-i18n="Text analysis">${t('Text analysis')}</p>
+      <fieldset class="provider-list" data-analysis-picker>
+        <legend class="sr-only" data-i18n="Text analysis">${t('Text analysis')}</legend>
+      </fieldset>
+      ${options.onOpenSettings ? `
+        <button type="button" class="link-button add-provider-link" data-action="open-settings" data-i18n="Add provider in Settings">${t('Add provider in Settings')}</button>
+      ` : ''}
+    </div>
+    <div class="stack" data-fixed-model-info hidden>
+      <p class="meta" data-fixed-model-label></p>
+    </div>
+    <div class="stack" data-claude-api-options hidden>
+      <label class="field">
+        <span data-i18n="desired-model-slug">${t('desired-model-slug')}</span>
+        <input type="text" data-picker-claude-api-model name="${prefix}ClaudeApiModel" list="${prefix}-claude-api-models" maxlength="128" autocomplete="off" spellcheck="false" placeholder="claude-sonnet-5-5">
+        <datalist id="${prefix}-claude-api-models"></datalist>
+      </label>
+      <label class="row inline-row"><span class="row-key grow"><b data-i18n="Fast mode">${t('Fast mode')}</b><small id="${prefix}-claude-api-fast-help" data-i18n="Fast mode answers faster and costs twice as much. Only Opus 5.5, Opus 5 and Opus 4.8 support it.">${t('Fast mode answers faster and costs twice as much. Only Opus 5.5, Opus 5 and Opus 4.8 support it.')}</small></span><input type="checkbox" class="switch" data-picker-claude-api-fast name="${prefix}ClaudeApiFastMode" aria-describedby="${prefix}-claude-api-fast-help"></label>
+    </div>
+    <div class="stack" data-claude-options hidden>
+      <label class="field"><span data-i18n="Claude model">${t('Claude model')}</span><select data-picker-claude-model name="${prefix}ClaudeModel"></select></label>
+    </div>
+    <div class="stack" data-codex-options hidden>
+      <label class="field"><span data-i18n="Codex model">${t('Codex model')}</span><select data-picker-codex-model name="${prefix}CodexModel"></select></label>
+      <label class="row inline-row"><span class="row-key grow"><b data-i18n="Fast mode">${t('Fast mode')}</b><small id="${prefix}-codex-fast-help" data-i18n="Fast mode uses more Codex credits when supported by the model.">${t('Fast mode uses more Codex credits when supported by the model.')}</small></span><input type="checkbox" class="switch" data-picker-codex-fast name="${prefix}CodexFastMode" aria-describedby="${prefix}-codex-fast-help"></label>
+    </div>
+    <div class="readiness-row" data-picker-readiness hidden>
+      <p class="error-copy" data-picker-readiness-text role="status"></p>
+      <button type="button" class="link-button" data-picker-open-settings data-action="open-settings" data-i18n="Open Settings">${t('Open Settings')}</button>
+    </div>
+  `;
+
+  const providerList = root.querySelector<HTMLFieldSetElement>('[data-analysis-picker]')!;
+  const fixedModelInfo = root.querySelector<HTMLElement>('[data-fixed-model-info]')!;
+  const fixedModelLabel = root.querySelector<HTMLElement>('[data-fixed-model-label]')!;
+  const claudeApiOptions = root.querySelector<HTMLElement>('[data-claude-api-options]')!;
+  const claudeApiModel = root.querySelector<HTMLInputElement>('[data-picker-claude-api-model]')!;
+  const claudeApiDatalist = root.querySelector<HTMLDataListElement>(`#${prefix}-claude-api-models`)!;
+  const claudeApiFast = root.querySelector<HTMLInputElement>('[data-picker-claude-api-fast]')!;
+  const claudeOptions = root.querySelector<HTMLElement>('[data-claude-options]')!;
+  const claudeModel = root.querySelector<HTMLSelectElement>('[data-picker-claude-model]')!;
+  const codexOptions = root.querySelector<HTMLElement>('[data-codex-options]')!;
+  const codexModel = root.querySelector<HTMLSelectElement>('[data-picker-codex-model]')!;
+  const codexFast = root.querySelector<HTMLInputElement>('[data-picker-codex-fast]')!;
+  const readinessBox = root.querySelector<HTMLElement>('[data-picker-readiness]')!;
+  const readinessText = root.querySelector<HTMLElement>('[data-picker-readiness-text]')!;
+  const readinessSettingsBtn = root.querySelector<HTMLButtonElement>('[data-picker-open-settings]')!;
+
+  const transcriptionList = root.querySelector<HTMLFieldSetElement>('[data-transcription-picker]');
+  const transcriptionReadiness = root.querySelector<HTMLElement>('[data-transcription-readiness]');
+  const transcriptionReadinessText = root.querySelector<HTMLElement>('[data-transcription-readiness-text]');
+
+  for (const [value, label] of Object.entries(CLAUDE_MODELS)) {
+    claudeModel.append(Object.assign(doc.createElement('option'), { value, textContent: label }));
+  }
+  for (const [value, label] of Object.entries(CLAUDE_API_MODELS)) {
+    claudeApiDatalist.append(Object.assign(doc.createElement('option'), { value, label }));
+  }
+
+  let latestState: PanelState | null = null;
+  let currentSelection: AiPickerSelection | null = null;
+  let busy = false;
+  let codexOptionsKey = '';
+  let renderedProvidersKey = '';
+  let renderedTxKey = '';
+  let radios: HTMLInputElement[] = [];
+  let txRadios: HTMLInputElement[] = [];
+
+  transcriptionList?.addEventListener('change', event => {
+    const target = event.target;
+    if (!(target instanceof HTMLInputElement) || target.name !== `${prefix}Transcription` || !target.checked || busy) return;
+    options.onTranscriptionChange?.(target.value as TranscriptionProviderId);
+  });
+
+  const defaultForProvider = (provider: AiProviderId): AiPickerSelection => {
+    switch (provider) {
+      case 'anthropic': {
+        const model = latestState?.instanceSettings?.providers.anthropic?.model
+          || latestState?.settings.claudeApiModel
+          || 'claude-opus-5-5';
+        return {
+          aiProvider: 'anthropic',
+          aiModel: model,
+          aiFastMode: Boolean(latestState?.settings.claudeApiFastMode && CLAUDE_FAST_MODELS.includes(model)),
+        };
+      }
+      case 'claude':
+        return { aiProvider: 'claude', aiModel: latestState?.settings.claudeModel ?? 'sonnet', aiFastMode: false };
+      case 'codex': {
+        const saved = latestState?.settings.codexModel ?? '';
+        const models = latestState?.codexAccount?.models ?? [];
+        const model = (saved && models.some(m => m.id === saved) ? saved : models[0]?.id) ?? saved;
+        const supportsFast = Boolean(models.find(m => m.id === model)?.supportsFastMode);
+        return { aiProvider: 'codex', aiModel: model, aiFastMode: Boolean(latestState?.settings.codexFastMode && supportsFast) };
+      }
+      default: {
+        const providerState = latestState?.instanceSettings?.providers[provider];
+        const model = providerState && 'model' in providerState ? providerState.model : '';
+        return { aiProvider: provider, aiModel: model, aiFastMode: false };
+      }
+    }
+  };
+
+  providerList.addEventListener('change', event => {
+    const target = event.target;
+    if (!(target instanceof HTMLInputElement) || target.name !== prefix || !target.checked || busy) return;
+    options.onChange(defaultForProvider(target.value as AiProviderId));
+  });
+
+  claudeApiModel.addEventListener('input', () => {
+    const trimmed = claudeApiModel.value.trim();
+    claudeApiFast.disabled = busy || !CLAUDE_FAST_MODELS.includes(trimmed);
+  });
+  claudeApiModel.addEventListener('change', () => {
+    if (busy) return;
+    const model = claudeApiModel.value.trim();
+    if (!isClaudeApiModel(model)) {
+      claudeApiModel.value = currentSelection?.aiProvider === 'anthropic' ? currentSelection.aiModel : '';
+      return;
+    }
+    options.onChange({
+      aiProvider: 'anthropic',
+      aiModel: model,
+      aiFastMode: Boolean(currentSelection?.aiFastMode && CLAUDE_FAST_MODELS.includes(model)),
+    });
+  });
+  claudeApiFast.addEventListener('change', () => {
+    if (busy || !currentSelection) return;
+    options.onChange({ ...currentSelection, aiFastMode: claudeApiFast.checked });
+  });
+  claudeModel.addEventListener('change', () => {
+    if (busy) return;
+    options.onChange({ aiProvider: 'claude', aiModel: claudeModel.value, aiFastMode: false });
+  });
+  codexModel.addEventListener('change', () => {
+    if (busy) return;
+    const selectedModel = latestState?.codexAccount?.models.find(item => item.id === codexModel.value);
+    options.onChange({
+      aiProvider: 'codex',
+      aiModel: selectedModel?.id ?? '',
+      aiFastMode: Boolean(selectedModel?.supportsFastMode && currentSelection?.aiFastMode),
+    });
+  });
+  codexFast.addEventListener('change', () => {
+    if (busy || !currentSelection) return;
+    options.onChange({ ...currentSelection, aiFastMode: codexFast.checked });
+  });
+
+  if (options.onOpenSettings) {
+    for (const btn of root.querySelectorAll<HTMLButtonElement>('[data-action="open-settings"]')) {
+      btn.addEventListener('click', () => options.onOpenSettings?.());
+    }
+  }
+
+  const badgeText = (provider: AiProviderId, state: PanelState | null): { text: string; ok: boolean } => {
+    if (!state) return { text: '—', ok: false };
+    if (provider === 'codex') {
+      if (!state.codexAccount) return { text: '—', ok: false };
+      if (!state.codexAccount.available) return { text: t('Unavailable'), ok: false };
+      return state.codexAccount.connected ? { text: `✓ ${t('Ready')}`, ok: true } : { text: t('Not connected'), ok: false };
+    }
+    if (provider === 'claude') {
+      if (state.instanceSettings?.providers.claude.available === false || state.claudeAccount?.available === false) {
+        return { text: t('Unavailable'), ok: false };
+      }
+      const ok = Boolean(state.instanceSettings?.providers.claude.configured || state.claudeAccount?.connected);
+      return state.instanceSettings || state.claudeAccount
+        ? (ok ? { text: `✓ ${t('Ready')}`, ok: true } : { text: t('Not connected'), ok: false })
+        : { text: '—', ok: false };
+    }
+    const configured = state.instanceSettings?.providers[provider]?.configured;
+    if (configured === undefined) return { text: '—', ok: false };
+    return configured ? { text: `✓ ${t('Ready')}`, ok: true } : { text: t('No key'), ok: false };
+  };
+
+  const syncProviderCards = (state: PanelState | null, selection: AiPickerSelection | null): void => {
+    const visible = visibleProvidersForState(state, selection);
+    const nextKey = JSON.stringify([interfaceLocale(), visible.map(item => item.id)]);
+    if (nextKey === renderedProvidersKey) return;
+    renderedProvidersKey = nextKey;
+
+    const legend = providerList.querySelector('legend')!;
+    providerList.replaceChildren(legend);
+    for (const item of visible) {
+      const card = doc.createElement('label');
+      card.className = 'provider-option';
+      card.dataset.providerCard = item.id;
+      card.innerHTML = `
+        <input type="radio" name="${prefix}" value="${item.id}">
+        <span class="provider-main">
+          <b data-i18n="${item.label}">${t(item.label)}</b>
+          <small data-provider-hint="${item.id}" data-i18n="${item.hint}">${t(item.hint)}</small>
+        </span>
+        <span class="row-status" data-picker-status="${item.id}">—</span>
+      `;
+      providerList.append(card);
+    }
+    radios = [...providerList.querySelectorAll<HTMLInputElement>(`input[name="${prefix}"]`)];
+  };
+
+  return {
+    render(state, selection, disabled): void {
+      latestState = state;
+      currentSelection = selection;
+      busy = disabled;
+
+      if (options.showTranscription && transcriptionList && transcriptionReadiness && transcriptionReadinessText) {
+        const activeTx: TranscriptionProviderId = state?.instanceSettings?.transcriptionProvider ?? 'elevenlabs';
+        const visibleTx = !state?.instanceSettings
+          ? TRANSCRIPTION_PROVIDERS.filter(item => item.id === 'elevenlabs')
+          : TRANSCRIPTION_PROVIDERS.filter(item =>
+              item.id === activeTx || Boolean(state.instanceSettings?.providers[item.id]?.configured),
+            );
+        const txKey = JSON.stringify([interfaceLocale(), visibleTx.map(item => item.id)]);
+        if (txKey !== renderedTxKey) {
+          renderedTxKey = txKey;
+          const legend = transcriptionList.querySelector('legend')!;
+          transcriptionList.replaceChildren(legend);
+          for (const item of visibleTx) {
+            const card = doc.createElement('label');
+            card.className = 'provider-option';
+            card.dataset.transcriptionCard = item.id;
+            card.innerHTML = `
+              <input type="radio" name="${prefix}Transcription" value="${item.id}">
+              <span class="provider-main">
+                <b data-transcription-title="${item.id}" data-i18n="${item.label}">${t(item.label)}</b>
+                <small data-transcription-hint="${item.id}" data-i18n="${item.hint}">${t(item.hint)}</small>
+              </span>
+              <span class="row-status" data-transcription-status="${item.id}">—</span>
+            `;
+            transcriptionList.append(card);
+          }
+          txRadios = [...transcriptionList.querySelectorAll<HTMLInputElement>(`input[name="${prefix}Transcription"]`)];
+        }
+
+        for (const radio of txRadios) {
+          const id = radio.value as TranscriptionProviderId;
+          const spec = TRANSCRIPTION_PROVIDERS.find(item => item.id === id)!;
+          const providerState = state?.instanceSettings?.providers[id];
+          radio.checked = activeTx === id;
+          radio.disabled = disabled;
+
+          const titleEl = root.querySelector<HTMLElement>(`[data-transcription-title="${id}"]`);
+          const customLabel = providerState && 'label' in providerState && typeof providerState.label === 'string'
+            ? providerState.label.trim()
+            : '';
+          if (titleEl) titleEl.textContent = spec.customEndpoint && customLabel ? customLabel : t(spec.label);
+
+          const hintEl = root.querySelector<HTMLElement>(`[data-transcription-hint="${id}"]`);
+          if (hintEl) {
+            if (id === 'elevenlabs') {
+              hintEl.textContent = `${providerState?.model || 'scribe_v3'} · ${t('API key')}`;
+            } else {
+              const baseUrl = providerState && 'baseUrl' in providerState && typeof providerState.baseUrl === 'string'
+                ? providerState.baseUrl
+                : '';
+              hintEl.textContent = [providerState?.model || 'whisper-1', baseUrl].filter(Boolean).join(' · ');
+            }
+          }
+
+          const badge = root.querySelector<HTMLElement>(`[data-transcription-status="${id}"]`)!;
+          const ok = Boolean(providerState?.configured);
+          badge.classList.toggle('ok', ok);
+          badge.textContent = providerState === undefined ? '—' : ok ? `✓ ${t('Ready')}` : t('No key');
+        }
+
+        const activeState = state?.instanceSettings?.providers[activeTx];
+        const missing = activeState !== undefined && !activeState.configured;
+        transcriptionReadiness.hidden = !missing;
+        transcriptionReadinessText.textContent = missing
+          ? (activeTx === 'elevenlabs'
+            ? t('Add an ElevenLabs API key in Settings before generating subtitles.')
+            : t('Configure an audio transcription provider in Settings before generating subtitles.'))
+          : '';
+      }
+
+      syncProviderCards(state, selection);
+
+      for (const radio of radios) {
+        const id = radio.value as AiProviderId;
+        radio.checked = selection?.aiProvider === id;
+        radio.disabled = disabled;
+        const badge = root.querySelector<HTMLElement>(`[data-picker-status="${id}"]`)!;
+        const status = badgeText(id, state);
+        badge.textContent = status.text;
+        badge.classList.toggle('ok', status.ok);
+
+        const titleEl = radio.closest('.provider-option')?.querySelector<HTMLElement>('.provider-main > b');
+        const hint = root.querySelector<HTMLElement>(`[data-provider-hint="${id}"]`);
+        const providerState = id !== 'codex' && id !== 'claude' ? state?.instanceSettings?.providers[id] : undefined;
+        if (titleEl && id === 'openai_compatible' && providerState && 'label' in providerState && typeof providerState.label === 'string' && providerState.label.trim()) {
+          titleEl.textContent = providerState.label.trim();
+        }
+        if (hint && providerState) {
+          const model = 'model' in providerState && typeof providerState.model === 'string' ? providerState.model : '';
+          const baseUrl = 'baseUrl' in providerState && typeof providerState.baseUrl === 'string' && providerState.baseUrl ? providerState.baseUrl : '';
+          const summary = id === 'openai_compatible'
+            ? [model, baseUrl].filter(Boolean).join(' · ')
+            : model;
+          if (summary) hint.textContent = summary;
+        }
+      }
+
+      const provider = selection?.aiProvider;
+      const isConfigurableApi = Boolean(provider && provider !== 'codex' && provider !== 'claude' && provider !== 'anthropic');
+      const providerState = provider && provider !== 'codex' && provider !== 'claude' && provider !== 'anthropic'
+        ? state?.instanceSettings?.providers[provider] : undefined;
+      const savedModel = providerState && 'model' in providerState && typeof providerState.model === 'string' ? providerState.model : '';
+      const fixedModel = isConfigurableApi ? (savedModel || selection?.aiModel || '') : '';
+      fixedModelInfo.hidden = !isConfigurableApi || !fixedModel;
+      if (!fixedModelInfo.hidden) fixedModelLabel.textContent = `${t('Model')}: ${fixedModel}`;
+
+      claudeApiOptions.hidden = provider !== 'anthropic';
+      if (selection && provider === 'anthropic' && doc.activeElement !== claudeApiModel) {
+        claudeApiModel.value = selection.aiModel;
+      }
+      claudeApiModel.disabled = disabled;
+      claudeApiFast.checked = Boolean(selection && provider === 'anthropic' && selection.aiFastMode && CLAUDE_FAST_MODELS.includes(selection.aiModel));
+      claudeApiFast.disabled = disabled || !CLAUDE_FAST_MODELS.includes(selection?.aiModel ?? '');
+
+      claudeOptions.hidden = provider !== 'claude';
+      if (selection && provider === 'claude') claudeModel.value = selection.aiModel;
+      claudeModel.disabled = disabled;
+
+      const codexModels = state?.codexAccount?.models ?? [];
+      const nextKey = JSON.stringify([interfaceLocale(), codexModels]);
+      if (nextKey !== codexOptionsKey) {
+        codexOptionsKey = nextKey;
+        const makeOption = (label: string, value: string) => Object.assign(doc.createElement('option'), { textContent: label, value });
+        codexModel.replaceChildren(makeOption(t('Select a Codex model'), ''));
+        for (const item of codexModels) {
+          codexModel.add(makeOption(item.name === item.id ? item.id : `${item.name} (${item.id})`, item.id));
+        }
+      }
+      codexOptions.hidden = provider !== 'codex';
+      codexModel.value = selection && provider === 'codex' ? selection.aiModel : '';
+      codexModel.disabled = disabled || !state?.codexAccount?.connected;
+      codexFast.checked = Boolean(selection && provider === 'codex' && selection.aiFastMode);
+      codexFast.disabled = disabled || (!codexFast.checked && (!state?.codexAccount?.connected || !codexModels.find(item => item.id === selection?.aiModel)?.supportsFastMode));
+
+      const readiness = analysisReadiness(selection, state, options.mode);
+      readinessText.textContent = readiness.message;
+      readinessBox.hidden = !readiness.message;
+      readinessSettingsBtn.hidden = !readiness.needsSettings || !options.onOpenSettings;
+    },
+  };
+}

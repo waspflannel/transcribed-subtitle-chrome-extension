@@ -4,83 +4,108 @@
   "title": "UpdateInstanceSettings",
   "type": "object",
   "additionalProperties": false,
+  "$defs": {
+    "apiKeyValue": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 4096,
+      "pattern": "^[^\\u0000-\\u001F\\u007F]*$"
+    },
+    "modelValue": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._/:-]{0,127}$",
+          "not": {
+            "pattern": "\\.\\."
+          }
+        }
+      ]
+    },
+    "customModelProvider": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "apiKey": {
+          "$ref": "#/$defs/apiKeyValue"
+        },
+        "model": {
+          "$ref": "#/$defs/modelValue"
+        }
+      }
+    },
+    "keyOnlyProvider": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "apiKey": {
+          "$ref": "#/$defs/apiKeyValue"
+        }
+      }
+    },
+    "customEndpointProvider": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "apiKey": {
+          "$ref": "#/$defs/apiKeyValue"
+        },
+        "model": {
+          "$ref": "#/$defs/modelValue"
+        },
+        "baseUrl": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 512,
+          "pattern": "^[^\\u0000-\\u001F\\u007F]*$"
+        },
+        "label": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 60,
+          "pattern": "^[^\\u0000-\\u001F\\u007F]*$"
+        }
+      }
+    }
+  },
   "properties": {
     "providers": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "openai": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "apiKey": {
-              "type": [
-                "string",
-                "null"
-              ],
-              "maxLength": 4096,
-              "pattern": "^[^\\u0000-\\u001F\\u007F]*$"
-            }
-          }
-        },
-        "cerebras": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "apiKey": {
-              "type": [
-                "string",
-                "null"
-              ],
-              "maxLength": 4096,
-              "pattern": "^[^\\u0000-\\u001F\\u007F]*$"
-            }
-          }
-        },
-        "elevenlabs": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "apiKey": {
-              "type": [
-                "string",
-                "null"
-              ],
-              "maxLength": 4096,
-              "pattern": "^[^\\u0000-\\u001F\\u007F]*$"
-            }
-          }
-        },
-        "claude": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "apiKey": {
-              "type": [
-                "string",
-                "null"
-              ],
-              "maxLength": 4096,
-              "pattern": "^[^\\u0000-\\u001F\\u007F]*$"
-            }
-          }
-        },
-        "anthropic": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "apiKey": {
-              "type": [
-                "string",
-                "null"
-              ],
-              "maxLength": 4096,
-              "pattern": "^[^\\u0000-\\u001F\\u007F]*$"
-            }
-          }
-        }
+        "openai": { "$ref": "#/$defs/customModelProvider" },
+        "cerebras": { "$ref": "#/$defs/customModelProvider" },
+        "gemini": { "$ref": "#/$defs/customModelProvider" },
+        "openrouter": { "$ref": "#/$defs/customModelProvider" },
+        "groq": { "$ref": "#/$defs/customModelProvider" },
+        "deepseek": { "$ref": "#/$defs/customModelProvider" },
+        "mistral": { "$ref": "#/$defs/customModelProvider" },
+        "xai": { "$ref": "#/$defs/customModelProvider" },
+        "elevenlabs": { "$ref": "#/$defs/keyOnlyProvider" },
+        "claude": { "$ref": "#/$defs/keyOnlyProvider" },
+        "anthropic": { "$ref": "#/$defs/customModelProvider" },
+        "openai_compatible": { "$ref": "#/$defs/customEndpointProvider" },
+        "whisper_compatible": { "$ref": "#/$defs/customEndpointProvider" }
       },
       "required": []
+    },
+    "transcriptionProvider": {
+      "type": "string",
+      "enum": [
+        "elevenlabs",
+        "whisper_compatible"
+      ]
     },
     "retentionDays": {
       "type": [

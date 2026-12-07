@@ -64,7 +64,7 @@ class SubtitleJobService
     ): string {
         return self::VERSION_PREFIX
             .'on-demand'
-            .(($creatorCaptions ?? config('subtitles.creator_captions', true)) ? '-captions' : '-scribe')
+            .(($creatorCaptions ?? config('subtitles.creator_captions', false)) ? '-captions' : '-scribe')
             .($includeRomanization ? '-romanized' : '')
             .($includeTranslation ? '-translated' : '');
     }
@@ -318,7 +318,7 @@ class SubtitleJobService
             'video_duration_seconds' => $payload['videoDurationSeconds'] ?? null,
             'source_language' => $payload['sourceLanguage'],
             'detected_source_language' => null,
-            'use_creator_captions' => (bool) config('subtitles.creator_captions', true),
+            'use_creator_captions' => (bool) config('subtitles.creator_captions', false),
             'transcript_source' => 'scribe',
             'target_language' => $payload['targetLanguage'],
             'processing_version' => $processingVersion,
@@ -377,7 +377,7 @@ class SubtitleJobService
             'ai_model' => $payload['aiModel'],
             'ai_fast_mode' => $payload['aiFastMode'],
             'detected_source_language' => null,
-            'use_creator_captions' => (bool) config('subtitles.creator_captions', true),
+            'use_creator_captions' => (bool) config('subtitles.creator_captions', false),
             'transcript_source' => 'scribe',
             'include_romanization' => $includeRomanization,
             'include_translation' => $includeTranslation,

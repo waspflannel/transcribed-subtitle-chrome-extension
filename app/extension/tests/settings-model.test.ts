@@ -23,7 +23,9 @@ describe('settings model', () => {
     expect(aiProviderLabel('claude')).toBe('Claude');
     expect(createExtensionSettingsFromPartial({ aiProvider: 'anthropic', claudeApiModel: 'claude-opus-4-8', claudeApiFastMode: true }))
       .toMatchObject({ aiProvider: 'anthropic', claudeApiModel: 'claude-opus-4-8', claudeApiFastMode: true });
-    expect(createExtensionSettingsFromPartial({ claudeApiModel: 'toString' as never }).claudeApiModel).toBe('claude-opus-5-5');
+    expect(createExtensionSettingsFromPartial({ claudeApiModel: '../config' as never }).claudeApiModel).toBe('claude-opus-5-5');
+    expect(createExtensionSettingsFromPartial({ claudeApiModel: 'sonnet' as never }).claudeApiModel).toBe('claude-opus-5-5');
+    expect(createExtensionSettingsFromPartial({ claudeApiModel: 'claude-sonnet-4-6' }).claudeApiModel).toBe('claude-sonnet-4-6');
     expect(createExtensionSettingsFromPartial({ claudeModel: 'claude-fable-5-1' }).claudeModel).toBe('claude-fable-5-1');
   });
   it('keeps existing installs attached and saves only boolean movement preferences', () => {
@@ -32,11 +34,14 @@ describe('settings model', () => {
     expect(createExtensionSettingsFromPartial({ overlayAttachedToVideo: 'false' as never }).overlayAttachedToVideo).toBe(true);
   });
 
-  it('defaults to OpenAI, remembers Cerebras, and resets retired Auto and unknown providers', () => {
+  it('defaults to OpenAI, remembers Cerebras and added BYOK providers, and resets retired Auto and unknown providers', () => {
     expect(createExtensionSettingsFromPartial(undefined).aiProvider).toBe('openai');
     expect(createExtensionSettingsFromPartial({ aiProvider: 'auto' as never }).aiProvider).toBe('openai');
     expect(createExtensionSettingsFromPartial({ sourceLanguage: 'auto' }).sourceLanguage).toBe('auto');
     expect(createExtensionSettingsFromPartial({ aiProvider: 'cerebras' }).aiProvider).toBe('cerebras');
+    expect(createExtensionSettingsFromPartial({ aiProvider: 'openrouter' }).aiProvider).toBe('openrouter');
+    expect(createExtensionSettingsFromPartial({ aiProvider: 'gemini' }).aiProvider).toBe('gemini');
+    expect(aiProviderLabel('openrouter')).toBe('OpenRouter');
     expect(createExtensionSettingsFromPartial({ aiProvider: 'hybrid' as never }).aiProvider).toBe('openai');
   });
 

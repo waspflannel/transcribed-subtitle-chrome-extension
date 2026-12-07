@@ -92,7 +92,7 @@ final class SubtitleQueue
             'queue_family' => $family,
             'connection' => $family === self::FAMILY_GENERATION ? self::connection() : self::batchConnection(),
             'queues' => [$family === self::FAMILY_GENERATION ? self::generationName() : self::batchName()],
-            'worker_count' => max(1, (int) config('subtitles.queue.'.$family.'_workers', $family === self::FAMILY_GENERATION ? 9 : 22)),
+            'worker_count' => max(1, (int) config('subtitles.queue.'.$family.'_workers', $family === self::FAMILY_GENERATION ? 32 : 64)),
             'timeout_seconds' => self::workerTimeoutSeconds($family),
         ], [self::FAMILY_GENERATION, self::FAMILY_BATCH]);
     }

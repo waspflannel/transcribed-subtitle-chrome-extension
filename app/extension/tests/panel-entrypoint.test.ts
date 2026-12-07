@@ -151,15 +151,16 @@ it('cancels generation and saves the model selected for the next generation', as
   expect(dom.window.document.querySelector<HTMLElement>('[data-progress]')?.hidden).toBe(true);
 
   responseState = { ...preparingState, subtitleState: { type: 'no-track' } };
-  const selector = dom.window.document.querySelector<HTMLSelectElement>('select[name="aiProvider"]')!;
-  expect(selector.disabled).toBe(false);
-  expect(selector.value).toBe('openai');
-  selector.value = 'cerebras';
-  selector.dispatchEvent(new dom.window.Event('change'));
+  const openaiRadio = dom.window.document.querySelector<HTMLInputElement>('input[name="generationAiProvider"][value="openai"]')!;
+  const cerebrasRadio = dom.window.document.querySelector<HTMLInputElement>('input[name="generationAiProvider"][value="cerebras"]')!;
+  expect(openaiRadio.disabled).toBe(false);
+  expect(openaiRadio.checked).toBe(true);
+  cerebrasRadio.click();
   await vi.advanceTimersByTimeAsync(0);
   expect(mocks.sendMessage).toHaveBeenCalledWith(expect.objectContaining({ type: 'panel.updateSettings', patch: { aiProvider: 'cerebras' } }));
-  expect(selector.value).toBe('cerebras');
-  expect([...selector.options].map(option => option.value)).toEqual(['openai', 'cerebras', 'anthropic']);
+  expect(cerebrasRadio.checked).toBe(true);
+  expect([...dom.window.document.querySelectorAll<HTMLInputElement>('input[name="generationAiProvider"]')].map(input => input.value))
+    .toEqual(['openai', 'cerebras', 'anthropic', 'claude', 'codex']);
 
   const attachInput = dom.window.document.querySelector<HTMLInputElement>('input[name="overlayAttachedToVideo"]')!;
   expect(attachInput.disabled).toBe(false);
@@ -255,14 +256,13 @@ it('switches API and Codex billing and stores a discovered model with capability
   });
   await import('../entrypoints/sidepanel/main');
   await vi.advanceTimersByTimeAsync(0);
-  const source = dom.window.document.querySelector<HTMLInputElement>('input[name="aiSource"][value="codex"]')!;
-  source.click();
+  const codexRadio = dom.window.document.querySelector<HTMLInputElement>('input[name="generationAiProvider"][value="codex"]')!;
+  codexRadio.click();
   await vi.advanceTimersByTimeAsync(0);
   expect(state.settings).toMatchObject({ aiProvider: 'codex', codexModel: 'fast-model' });
-  expect(dom.window.document.querySelector<HTMLElement>('[data-api-options]')!.hidden).toBe(true);
-  const model = dom.window.document.querySelector<HTMLSelectElement>('select[name="codexModel"]')!;
+  const model = dom.window.document.querySelector<HTMLSelectElement>('[data-generation-ai-picker] [data-picker-codex-model]')!;
   expect([...model.options].map(option => option.value)).toEqual(['', 'fast-model', 'standard-model']);
-  const fast = dom.window.document.querySelector<HTMLInputElement>('input[name="codexFastMode"]')!;
+  const fast = dom.window.document.querySelector<HTMLInputElement>('[data-generation-ai-picker] [data-picker-codex-fast]')!;
   expect(fast.disabled).toBe(false);
   fast.click();
   await vi.advanceTimersByTimeAsync(0);
@@ -280,10 +280,10 @@ it('switches API and Codex billing and stores a discovered model with capability
   fast.click();
   await vi.advanceTimersByTimeAsync(0);
   expect(state.settings.codexFastMode).toBe(false);
-  dom.window.document.querySelector<HTMLInputElement>('input[name="aiSource"][value="api"]')!.click();
+  dom.window.document.querySelector<HTMLInputElement>('input[name="generationAiProvider"][value="openai"]')!.click();
   await vi.advanceTimersByTimeAsync(0);
   expect(state.settings.aiProvider).toBe('openai');
-  expect(dom.window.document.querySelector<HTMLElement>('[data-codex-options]')!.hidden).toBe(true);
+  expect(dom.window.document.querySelector<HTMLElement>('[data-generation-ai-picker] [data-codex-options]')!.hidden).toBe(true);
   dom.window.close();
 });
 
@@ -302,20 +302,20 @@ it('shows the Claude model picker for Claude billing and stores the chosen model
   });
   await import('../entrypoints/sidepanel/main');
   await vi.advanceTimersByTimeAsync(0);
-  const claudeOptions = dom.window.document.querySelector<HTMLElement>('[data-claude-options]')!;
+  const claudeOptions = dom.window.document.querySelector<HTMLElement>('[data-generation-ai-picker] [data-claude-options]')!;
   expect(claudeOptions.hidden).toBe(true);
-  dom.window.document.querySelector<HTMLInputElement>('input[name="aiSource"][value="claude"]')!.click();
+  dom.window.document.querySelector<HTMLInputElement>('input[name="generationAiProvider"][value="claude"]')!.click();
   await vi.advanceTimersByTimeAsync(0);
   expect(state.settings.aiProvider).toBe('claude');
   expect(claudeOptions.hidden).toBe(false);
-  const model = dom.window.document.querySelector<HTMLSelectElement>('select[name="claudeModel"]')!;
+  const model = dom.window.document.querySelector<HTMLSelectElement>('[data-generation-ai-picker] [data-picker-claude-model]')!;
   expect([...model.options].map(option => option.value)).toEqual(['opus', 'sonnet', 'haiku', 'claude-fable-5-1', 'claude-opus-5', 'claude-opus-4-8', 'claude-sonnet-5']);
   expect(model.value).toBe('sonnet');
   model.value = 'haiku';
   model.dispatchEvent(new dom.window.Event('change'));
   await vi.advanceTimersByTimeAsync(0);
   expect(state.settings.claudeModel).toBe('haiku');
-  dom.window.document.querySelector<HTMLInputElement>('input[name="aiSource"][value="codex"]')!.click();
+  dom.window.document.querySelector<HTMLInputElement>('input[name="generationAiProvider"][value="codex"]')!.click();
   await vi.advanceTimersByTimeAsync(0);
   expect(claudeOptions.hidden).toBe(true);
   dom.window.close();
@@ -337,25 +337,24 @@ it('shows the Claude API model picker with fast mode only for fast-capable model
   await import('../entrypoints/sidepanel/main');
   await vi.advanceTimersByTimeAsync(0);
   const document = dom.window.document;
-  const options = document.querySelector<HTMLElement>('[data-claude-api-options]')!;
+  const options = document.querySelector<HTMLElement>('[data-generation-ai-picker] [data-claude-api-options]')!;
   expect(options.hidden).toBe(true);
-  const provider = document.querySelector<HTMLSelectElement>('select[name="aiProvider"]')!;
-  provider.value = 'anthropic';
-  provider.dispatchEvent(new dom.window.Event('change'));
+  document.querySelector<HTMLInputElement>('input[name="generationAiProvider"][value="anthropic"]')!.click();
   await vi.advanceTimersByTimeAsync(0);
   expect(state.settings.aiProvider).toBe('anthropic');
   expect(options.hidden).toBe(false);
-  const fast = document.querySelector<HTMLInputElement>('input[name="claudeApiFastMode"]')!;
+  const fast = document.querySelector<HTMLInputElement>('[data-generation-ai-picker] [data-picker-claude-api-fast]')!;
   expect(fast.disabled).toBe(false);
   fast.click();
   await vi.advanceTimersByTimeAsync(0);
   expect(state.settings.claudeApiFastMode).toBe(true);
-  const model = document.querySelector<HTMLSelectElement>('select[name="claudeApiModel"]')!;
-  model.value = 'claude-sonnet-5-5';
+  const model = document.querySelector<HTMLInputElement>('[data-generation-ai-picker] [data-picker-claude-api-model]')!;
+  model.value = 'claude-sonnet-4-6';
   model.dispatchEvent(new dom.window.Event('change'));
   await vi.advanceTimersByTimeAsync(0);
-  expect(state.settings).toMatchObject({ claudeApiModel: 'claude-sonnet-5-5', claudeApiFastMode: false });
+  expect(state.settings).toMatchObject({ claudeApiModel: 'claude-sonnet-4-6', claudeApiFastMode: false });
   expect(fast.disabled).toBe(true);
+  expect(document.querySelector('[data-generation-ai-picker] [data-claude-api-options] label span')?.textContent).toBe('desired-model-slug');
   dom.window.close();
 });
 
@@ -473,5 +472,58 @@ it.each([false, true])('deletes the shown track with one click and undo restores
   expect(shown).toBe(track);
   expect(document.querySelector<HTMLElement>('[data-watch-ready]')!.hidden).toBe(false);
   expect(document.querySelector<HTMLElement>('[data-watch-setup]')!.hidden).toBe(true);
+  dom.window.close();
+});
+
+it('shows configured flexible BYOK providers like OpenRouter in Watch AI and saves the selection', async () => {
+  vi.resetModules();
+  vi.useFakeTimers();
+  const dom = new JSDOM(markup);
+  stubPanelDom(dom);
+  let state: PanelState = {
+    installId: 'install_test',
+    settings: DEFAULT_EXTENSION_SETTINGS,
+    backendUrl: 'http://localhost/v1',
+    subtitleState: { type: 'no-track' },
+    jobHistory: [],
+    instanceSettings: {
+      providers: {
+        openai: { configured: false, model: 'gpt-6-luna' },
+        cerebras: { configured: false, model: 'gpt-oss-120b' },
+        gemini: { configured: false, model: 'gemini-2.5-flash' },
+        openrouter: { configured: true, model: 'anthropic/claude-sonnet-4' },
+        groq: { configured: false, model: 'llama-3.3-70b-versatile' },
+        deepseek: { configured: false, model: 'deepseek-chat' },
+        mistral: { configured: false, model: 'mistral-small-latest' },
+        xai: { configured: false, model: 'grok-3-mini' },
+        elevenlabs: { configured: true, model: 'scribe_v3' },
+        whisper_compatible: { configured: true, model: 'whisper-large-v3', baseUrl: 'http://127.0.0.1:8080/v1', label: 'Local Whisper' },
+        claude: { configured: false, available: false },
+        anthropic: { configured: false, model: 'claude-sonnet-5-5' },
+        openai_compatible: { configured: false, model: '', baseUrl: null, label: 'Custom' },
+      },
+      transcriptionProvider: 'elevenlabs',
+      retentionDays: null,
+    },
+  };
+  const savedInstancePatches: unknown[] = [];
+  mocks.sendMessage.mockReset().mockImplementation(async (request?: { type?: string; patch?: Partial<PanelState['settings']> }) => {
+    if (request?.type === 'panel.updateSettings') state = { ...state, settings: { ...state.settings, ...request.patch } };
+    if (request?.type === 'panel.saveInstanceSettings') savedInstancePatches.push(request.patch);
+    return structuredClone(state);
+  });
+  await import('../entrypoints/sidepanel/main');
+  await vi.advanceTimersByTimeAsync(0);
+  const orRadio = dom.window.document.querySelector<HTMLInputElement>('input[name="generationAiProvider"][value="openrouter"]')!;
+  expect(orRadio).not.toBeNull();
+  orRadio.click();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(state.settings.aiProvider).toBe('openrouter');
+  expect(dom.window.document.querySelector('[data-ai-summary]')?.textContent).toBe('OpenRouter · anthropic/claude-sonnet-4');
+  const whisperRadio = dom.window.document.querySelector<HTMLInputElement>('input[name="generationAiProviderTranscription"][value="whisper_compatible"]')!;
+  expect(whisperRadio).not.toBeNull();
+  whisperRadio.click();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(savedInstancePatches).toContainEqual({ transcriptionProvider: 'whisper_compatible' });
   dom.window.close();
 });

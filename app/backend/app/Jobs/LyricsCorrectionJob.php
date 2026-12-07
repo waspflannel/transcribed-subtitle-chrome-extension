@@ -63,7 +63,7 @@ class LyricsCorrectionJob implements ShouldQueue
      */
     public function backoff(): array
     {
-        return [15, self::MAX_BACKOFF_SECONDS];
+        return [1, 3];
     }
 
     public function handle(LyricsCorrectionService $corrections): void

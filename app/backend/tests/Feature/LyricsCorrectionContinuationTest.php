@@ -695,7 +695,7 @@ class LyricsCorrectionContinuationTest extends TestCase
     {
         $queue = $this->completedTrackWithCues(20, fn (int $position): string => 'Lyrics line '.($position + 1), ['include_translation' => true]);
         LyricsAlignmentAgent::fake([['isMatch' => true, 'isComplete' => true, 'cues' => $queue['alignmentCues']]]);
-        $this->translationAnalysis->invalidBatchAboveCueCount = 10;
+        $this->translationAnalysis->invalidBatchAboveCueCount = 3;
         $response = $this->submitLyrics($queue['job'], $queue['texts']);
         $service = app(LyricsCorrectionService::class);
 
@@ -712,7 +712,7 @@ class LyricsCorrectionContinuationTest extends TestCase
 
     public function test_batches_fan_out_and_finish_out_of_order_before_atomic_publication(): void
     {
-        $queue = $this->completedTrackWithCues(45, fn (int $position): string => 'Lyrics line '.($position + 1));
+        $queue = $this->completedTrackWithCues(15, fn (int $position): string => 'Lyrics line '.($position + 1));
         LyricsAlignmentAgent::fake([['isMatch' => true, 'isComplete' => true, 'cues' => $queue['alignmentCues']]]);
         $response = $this->submitLyrics($queue['job'], $queue['texts']);
         $service = app(LyricsCorrectionService::class);
@@ -739,14 +739,14 @@ class LyricsCorrectionContinuationTest extends TestCase
         $this->assertSame(2, $row->work_revision);
         $this->assertNull($row->work_state);
         $this->assertNotSame($originalId, $track->fresh()->public_id);
-        $this->assertCount(45, $track->fresh()->cues);
+        $this->assertCount(15, $track->fresh()->cues);
         $this->assertSame(3, $this->translationAnalysis->tokenizationCalls);
         Queue::assertPushed(LyricsCorrectionJob::class, 4);
     }
 
     public function test_overlapping_batches_merge_current_results_and_recover_only_unfinished_work(): void
     {
-        $queue = $this->completedTrackWithCues(45, fn (int $position): string => 'Lyrics line '.($position + 1));
+        $queue = $this->completedTrackWithCues(15, fn (int $position): string => 'Lyrics line '.($position + 1));
         LyricsAlignmentAgent::fake([['isMatch' => true, 'isComplete' => true, 'cues' => $queue['alignmentCues']]]);
         $response = $this->submitLyrics($queue['job'], $queue['texts']);
         $service = app(LyricsCorrectionService::class);
@@ -762,7 +762,7 @@ class LyricsCorrectionContinuationTest extends TestCase
         $row = $this->correctionRow($queue['job'], $attempt);
         $this->assertSame([2, 0], $row->work_state['completedBatches']);
         $this->assertNotEmpty($row->work_state['cues'][0]['tokens']);
-        $this->assertNotEmpty($row->work_state['cues'][44]['tokens']);
+        $this->assertNotEmpty($row->work_state['cues'][14]['tokens']);
         $this->assertSame($originalId, $track->fresh()->public_id);
         Queue::fake();
         $row->forceFill(['updated_at' => now()->subHours(2)])->saveQuietly();
@@ -800,7 +800,7 @@ class LyricsCorrectionContinuationTest extends TestCase
 
     public function test_persisted_serial_work_dispatches_only_its_remaining_batches(): void
     {
-        $queue = $this->completedTrackWithCues(45, fn (int $position): string => 'Lyrics line '.($position + 1));
+        $queue = $this->completedTrackWithCues(15, fn (int $position): string => 'Lyrics line '.($position + 1));
         LyricsAlignmentAgent::fake([['isMatch' => true, 'isComplete' => true, 'cues' => $queue['alignmentCues']]]);
         $response = $this->submitLyrics($queue['job'], $queue['texts']);
         $service = app(LyricsCorrectionService::class);

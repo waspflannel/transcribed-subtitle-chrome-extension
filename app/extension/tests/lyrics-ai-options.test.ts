@@ -4,13 +4,37 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { bindLyricsAiOptions, correctionAiLabel } from '../entrypoints/sidepanel/lyrics-ai-options';
 import { DEFAULT_EXTENSION_SETTINGS } from '../utils/settings-model';
 import type { PanelState } from '../utils/messages';
-import type { SubtitleJobHistoryItem, TrackResponse } from '../utils/contracts';
+import type { InstanceSettings, SubtitleJobHistoryItem, TrackResponse } from '../utils/contracts';
 
 const track = JSON.parse(readFileSync('../../packages/contracts/fixtures/valid-track-response.json', 'utf8')) as TrackResponse;
 const originalJob = JSON.parse(readFileSync('../../packages/contracts/fixtures/valid-subtitle-job-history-response.json', 'utf8')).jobs[0] as SubtitleJobHistoryItem;
 let state: PanelState;
 const field = <T extends HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
 const change = (element: HTMLElement) => element.dispatchEvent(new Event('change'));
+const radio = (provider: string) => field<HTMLInputElement>(`input[name="lyricsAiProvider"][value="${provider}"]`);
+
+function makeProviders(overrides: Partial<InstanceSettings['providers']> = {}): InstanceSettings {
+  return {
+    providers: {
+      openai: { configured: true, model: 'gpt-6-luna' },
+      cerebras: { configured: true, model: 'gpt-oss-120b' },
+      gemini: { configured: false, model: 'gemini-2.5-flash' },
+      openrouter: { configured: false, model: 'openai/gpt-4.1-mini' },
+      groq: { configured: false, model: 'llama-3.3-70b-versatile' },
+      deepseek: { configured: false, model: 'deepseek-chat' },
+      mistral: { configured: false, model: 'mistral-small-latest' },
+      xai: { configured: false, model: 'grok-3-mini' },
+      elevenlabs: { configured: true, model: 'scribe_v3' },
+      whisper_compatible: { configured: false, model: 'whisper-1', baseUrl: 'https://api.openai.com/v1', label: 'OpenAI Whisper' },
+      claude: { configured: false, available: true },
+      anthropic: { configured: true, model: 'claude-opus-5-5' },
+      openai_compatible: { configured: false, model: '', baseUrl: null, label: 'Custom' },
+      ...overrides,
+    },
+    transcriptionProvider: 'elevenlabs',
+    retentionDays: null,
+  };
+}
 
 beforeEach(() => {
   document.documentElement.innerHTML = readFileSync('entrypoints/sidepanel/index.html', 'utf8');
@@ -32,12 +56,12 @@ it('loads original job defaults outside global history and preserves a correctio
   expect(field('[data-lyrics-ai-summary]').textContent).toContain('saved AI settings');
   expect(controls.payload()).toEqual({});
   controls.setSavedJobs([{ ...originalJob, jobId: track.jobId, aiProvider: 'cerebras', aiModel: 'saved-api-model' }]);
-  expect(field<HTMLSelectElement>('[data-lyrics-ai-provider]').value).toBe('cerebras');
+  expect(radio('cerebras').checked).toBe(true);
   expect(field('[data-lyrics-ai-summary]').textContent).toBe('Cerebras API · saved-api-model');
   expect(controls.payload()).toEqual({});
-  field<HTMLInputElement>('input[name="lyricsAiSource"][value="codex"]').click();
-  const fast = field<HTMLInputElement>('[data-lyrics-ai-fast]');
-  fast.click();
+  radio('codex').click();
+  const fast = field<HTMLInputElement>('[data-lyrics-ai-options] [data-picker-codex-fast]');
+  if (!fast.checked) fast.click();
   controls.render(structuredClone(state), false);
   controls.setSavedJobs([{ ...originalJob, jobId: track.jobId }]);
   expect(controls.payload()).toEqual({ aiProvider: 'codex', aiModel: 'codex-model', aiFastMode: true });
@@ -46,42 +70,47 @@ it('loads original job defaults outside global history and preserves a correctio
   expect(correctionAiLabel({ aiProvider: 'codex', aiModel: 'codex-model', aiFastMode: true })).toBe('Codex · codex-model · Fast mode');
   controls.render({ ...state, subtitleState: { type: 'ready', track: { ...track, trackId: 'next-track' } } }, false);
   expect(controls.payload()).toEqual({});
-  expect(field<HTMLInputElement>('input[name="lyricsAiSource"][value="api"]').checked).toBe(true);
+  expect(radio('openai').checked).toBe(true);
 });
 
 it('defaults to the saved Codex model and fast mode, then sends only API provider when overridden', () => {
   state.jobHistory = [{ ...originalJob, jobId: track.jobId, aiProvider: 'codex', aiModel: 'codex-model', aiFastMode: true }];
   const controls = bindLyricsAiOptions(field('[data-lyrics-ai-options]'), vi.fn());
   controls.render(state, false);
-  expect(field<HTMLSelectElement>('[data-lyrics-ai-model]').value).toBe('codex-model');
-  expect(field<HTMLInputElement>('[data-lyrics-ai-fast]').checked).toBe(true);
+  expect(field<HTMLSelectElement>('[data-lyrics-ai-options] [data-picker-codex-model]').value).toBe('codex-model');
+  expect(field<HTMLInputElement>('[data-lyrics-ai-options] [data-picker-codex-fast]').checked).toBe(true);
   expect(controls.ready()).toBe(true);
   expect(controls.payload()).toEqual({});
-  field<HTMLInputElement>('input[name="lyricsAiSource"][value="api"]').click();
+  radio('openai').click();
   expect(controls.payload()).toEqual({ aiProvider: 'openai' });
-  const provider = field<HTMLSelectElement>('[data-lyrics-ai-provider]');
-  provider.value = 'cerebras';
-  change(provider);
+  radio('cerebras').click();
   expect(controls.payload()).toEqual({ aiProvider: 'cerebras' });
 });
 
+it('allows picking any newly added BYOK provider like OpenRouter', () => {
+  state.instanceSettings = makeProviders({
+    openrouter: { configured: true, model: 'anthropic/claude-sonnet-4' },
+  });
+  state.jobHistory = [{ ...originalJob, jobId: track.jobId, aiProvider: 'openai', aiModel: 'gpt-6-luna', aiFastMode: false }];
+  const controls = bindLyricsAiOptions(field('[data-lyrics-ai-options]'), vi.fn());
+  controls.render(state, false);
+  radio('openrouter').click();
+  expect(controls.ready()).toBe(true);
+  expect(controls.payload()).toEqual({ aiProvider: 'openrouter' });
+  expect(field('[data-lyrics-ai-summary]').textContent).toBe('OpenRouter · anthropic/claude-sonnet-4');
+});
+
 it('selects Claude with the generation page model, and blocks it until a token is configured', () => {
-  state.instanceSettings = { providers: {
-    openai: { configured: true, model: 'gpt-6-luna' }, cerebras: { configured: true, model: 'gpt-oss-120b' },
-    elevenlabs: { configured: true, model: 'scribe_v2' }, claude: { configured: false, available: true },
-    anthropic: { configured: true },
-  }, retentionDays: null };
+  state.instanceSettings = makeProviders({ claude: { configured: false, available: true } });
+  state.jobHistory = [{ ...originalJob, jobId: track.jobId, aiProvider: 'claude', aiModel: 'haiku', aiFastMode: false }];
   const controls = bindLyricsAiOptions(field('[data-lyrics-ai-options]'), vi.fn());
   controls.render({ ...state, settings: { ...state.settings, claudeModel: 'haiku' } }, false);
-  field<HTMLInputElement>('input[name="lyricsAiSource"][value="claude"]').click();
-  expect(controls.payload()).toEqual({ aiProvider: 'claude', aiModel: 'haiku' });
   expect(controls.ready()).toBe(false);
-  expect(field('[data-lyrics-ai-readiness]').textContent).toContain('Sign in with Claude');
-  expect(field('[data-lyrics-api-options]').hidden).toBe(true);
-  controls.render({ ...state, instanceSettings: { ...state.instanceSettings!, providers: { ...state.instanceSettings!.providers, claude: { configured: true, available: true } } } }, false);
+  expect(field('[data-lyrics-ai-options] [data-picker-readiness-text]').textContent).toContain('Sign in with Claude');
+  controls.render({ ...state, instanceSettings: makeProviders({ claude: { configured: true, available: true } }) }, false);
   expect(controls.ready()).toBe(true);
   expect(correctionAiLabel({ aiProvider: 'claude', aiModel: 'sonnet', aiFastMode: false })).toBe('Claude · sonnet');
-  const model = field<HTMLSelectElement>('[data-lyrics-claude-model]');
+  const model = field<HTMLSelectElement>('[data-lyrics-ai-options] [data-picker-claude-model]');
   model.value = 'claude-opus-5';
   change(model);
   expect(controls.payload()).toEqual({ aiProvider: 'claude', aiModel: 'claude-opus-5' });
@@ -89,23 +118,17 @@ it('selects Claude with the generation page model, and blocks it until a token i
 
 it('selects the Claude API with its model and fast mode only on fast-capable models', () => {
   const controls = bindLyricsAiOptions(field('[data-lyrics-ai-options]'), vi.fn());
-  controls.render({ ...state, instanceSettings: { providers: {
-    openai: { configured: true, model: 'gpt-6-luna' }, cerebras: { configured: true, model: 'gpt-oss-120b' },
-    elevenlabs: { configured: true, model: 'scribe_v2' }, claude: { configured: false, available: true }, anthropic: { configured: true },
-  }, retentionDays: null } }, false);
-  field<HTMLInputElement>('input[name="lyricsAiSource"][value="api"]').click();
-  const provider = field<HTMLSelectElement>('[data-lyrics-ai-provider]');
-  provider.value = 'anthropic';
-  change(provider);
+  controls.render({ ...state, instanceSettings: makeProviders() }, false);
+  radio('anthropic').click();
   expect(controls.payload()).toEqual({ aiProvider: 'anthropic', aiModel: 'claude-opus-5-5', aiFastMode: false });
-  const fast = field<HTMLInputElement>('[data-lyrics-claude-api-fast]');
+  const fast = field<HTMLInputElement>('[data-lyrics-ai-options] [data-picker-claude-api-fast]');
   fast.checked = true;
   change(fast);
   expect(controls.payload()).toEqual({ aiProvider: 'anthropic', aiModel: 'claude-opus-5-5', aiFastMode: true });
-  const model = field<HTMLSelectElement>('[data-lyrics-claude-api-model]');
-  model.value = 'claude-haiku-5-5';
+  const model = field<HTMLInputElement>('[data-lyrics-ai-options] [data-picker-claude-api-model]');
+  model.value = 'claude-sonnet-4-6';
   change(model);
-  expect(controls.payload()).toEqual({ aiProvider: 'anthropic', aiModel: 'claude-haiku-5-5', aiFastMode: false });
+  expect(controls.payload()).toEqual({ aiProvider: 'anthropic', aiModel: 'claude-sonnet-4-6', aiFastMode: false });
   expect(fast.disabled).toBe(true);
   expect(controls.ready()).toBe(true);
   expect(correctionAiLabel({ aiProvider: 'anthropic', aiModel: 'claude-opus-5-5', aiFastMode: true })).toBe('Claude API · claude-opus-5-5 · Fast mode');
@@ -116,10 +139,10 @@ it('blocks disconnected, missing-model and unsupported-fast selections without s
   const controls = bindLyricsAiOptions(field('[data-lyrics-ai-options]'), vi.fn());
   controls.render(state, false);
   expect(controls.ready()).toBe(false);
-  expect(field('[data-lyrics-ai-readiness]').textContent).toContain('Fast mode is unavailable');
-  field<HTMLInputElement>('[data-lyrics-ai-fast]').click();
+  expect(field('[data-lyrics-ai-options] [data-picker-readiness-text]').textContent).toContain('Fast mode is unavailable');
+  field<HTMLInputElement>('[data-lyrics-ai-options] [data-picker-codex-fast]').click();
   expect(controls.ready()).toBe(true);
-  const model = field<HTMLSelectElement>('[data-lyrics-ai-model]');
+  const model = field<HTMLSelectElement>('[data-lyrics-ai-options] [data-picker-codex-model]');
   model.value = '';
   change(model);
   expect(controls.ready()).toBe(false);
@@ -129,9 +152,9 @@ it('blocks disconnected, missing-model and unsupported-fast selections without s
   expect(controls.ready()).toBe(true);
   controls.render({ ...state, codexAccount: { ...state.codexAccount!, connected: false } }, false);
   expect(controls.ready()).toBe(false);
-  expect(field('[data-lyrics-ai-readiness]').textContent).toContain('Connect Codex in Settings');
+  expect(field('[data-lyrics-ai-options] [data-picker-readiness-text]').textContent).toContain('Connect Codex in Settings');
   expect(controls.payload().aiProvider).toBe('codex');
   controls.render(state, true);
   expect(model.disabled).toBe(true);
-  expect(field<HTMLInputElement>('input[name="lyricsAiSource"][value="api"]').disabled).toBe(true);
+  expect(radio('openai').disabled).toBe(true);
 });

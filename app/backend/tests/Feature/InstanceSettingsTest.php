@@ -66,33 +66,59 @@ class InstanceSettingsTest extends TestCase
         ]]);
         $settings->apply();
         $this->assertSame('rotated-key', config('ai.providers.openai.key'));
-        $this->assertSame('gpt-6-luna', config('ai.providers.openai.models.text.default'));
+        $this->assertSame('new-model', config('ai.providers.openai.models.text.default'));
         $this->assertNotSame($firstProvider, app(AiManager::class)->textProvider('openai'));
+
+        // Resetting model to null restores the backend default and invalidates the cached provider.
+        $secondProvider = app(AiManager::class)->textProvider('openai');
+        $settings->update(['providers' => ['openai' => ['model' => null]]]);
+        $this->assertSame('gpt-6-luna', config('ai.providers.openai.models.text.default'));
+        $this->assertNotSame($secondProvider, app(AiManager::class)->textProvider('openai'));
     }
 
     public function test_generation_requires_the_selected_provider_key(): void
     {
         config(['ai.providers.eleven.key' => 'eleven-key', 'ai.providers.openai.key' => null]);
         $this->expectException(SubtitleProcessingException::class);
-        $this->expectExceptionMessage('Configure the openai API key');
+        $this->expectExceptionMessage('Configure the OpenAI API key');
         app(InstanceSettings::class)->requireGenerationKeys('openai');
     }
 
-    public function test_models_are_fixed_and_legacy_saved_overrides_are_ignored(): void
+    public function test_custom_models_save_for_byok_api_providers_and_reject_unsafe_or_forbidden_overrides(): void
     {
-        InstanceSetting::query()->create(['id' => 1, 'values' => ['providers' => [
-            'openai' => ['model' => 'old-openai'],
-            'cerebras' => ['model' => 'old-cerebras'],
-            'elevenlabs' => ['model' => 'old-elevenlabs'],
-        ]]]);
-        $this->withExtensionInstall('install_settings_test')->getJson('/v1/settings')->assertOk()
-            ->assertJsonPath('providers.openai.model', 'gpt-6-luna')
-            ->assertJsonPath('providers.cerebras.model', 'gpt-oss-120b')
-            ->assertJsonPath('providers.elevenlabs.model', 'scribe_v2');
-        foreach (['openai', 'cerebras', 'elevenlabs'] as $provider) {
+        $this->withExtensionInstall('install_settings_test');
+
+        $this->putJson('/v1/settings', [
+            'providers' => [
+                'openrouter' => ['apiKey' => 'or-secret', 'model' => 'anthropic/claude-sonnet-4'],
+                'gemini' => ['apiKey' => 'gem-secret', 'model' => 'gemini-2.5-pro'],
+            ],
+        ])->assertOk()
+            ->assertJsonPath('providers.openrouter.configured', true)
+            ->assertJsonPath('providers.openrouter.model', 'anthropic/claude-sonnet-4')
+            ->assertJsonPath('providers.gemini.configured', true)
+            ->assertJsonPath('providers.gemini.model', 'gemini-2.5-pro')
+            ->assertDontSee('or-secret')
+            ->assertDontSee('gem-secret');
+
+        config(['ai.providers.eleven.key' => 'eleven-key']);
+        app(InstanceSettings::class)->requireGenerationKeys('openrouter');
+
+        $this->putJson('/v1/settings', [
+            'providers' => ['openrouter' => ['model' => null]],
+        ])->assertOk()->assertJsonPath('providers.openrouter.model', 'openai/gpt-4.1-mini');
+
+        foreach (['../etc', 'a..b', 'bad model'] as $unsafeModel) {
+            $this->putJson('/v1/settings', ['providers' => ['openrouter' => ['model' => $unsafeModel]]])
+                ->assertUnprocessable();
+        }
+        foreach (['elevenlabs', 'claude'] as $provider) {
             $this->putJson('/v1/settings', ['providers' => [$provider => ['model' => 'custom-model']]])
                 ->assertUnprocessable();
         }
+        $this->putJson('/v1/settings', ['providers' => ['anthropic' => ['model' => 'claude-sonnet-4-6']]])
+            ->assertOk()
+            ->assertJsonPath('providers.anthropic.model', 'claude-sonnet-4-6');
     }
 
     public function test_settings_reject_retired_routing_provider_and_return_only_supported_providers(): void
@@ -101,8 +127,71 @@ class InstanceSettingsTest extends TestCase
             ->putJson('/v1/settings', ['providers' => ['typesafe' => ['apiKey' => 'never-save-this-key']]])
             ->assertUnprocessable()->assertDontSee('never-save-this-key');
         $this->assertDatabaseCount('instance_settings', 0);
-        $this->getJson('/v1/settings')->assertOk()->assertJsonCount(5, 'providers')->assertJsonMissingPath('providers.claude.model')
+        $this->getJson('/v1/settings')->assertOk()->assertJsonCount(13, 'providers')->assertJsonMissingPath('providers.claude.model')
+            ->assertJsonPath('transcriptionProvider', 'elevenlabs')
             ->assertJsonMissingPath('providers.typesafe');
+    }
+
+    public function test_custom_openai_compatible_and_whisper_compatible_endpoints_enforce_url_safety_and_loopback_keys(): void
+    {
+        $this->withExtensionInstall('install_settings_test');
+
+        // Reject unsafe or non-loopback HTTP URLs.
+        foreach (['http://example.com/v1', 'https://169.254.169.254/latest', 'https://192.168.1.10/v1', 'ftp://localhost/v1'] as $badUrl) {
+            $this->putJson('/v1/settings', [
+                'providers' => ['openai_compatible' => ['baseUrl' => $badUrl, 'model' => 'llama3']],
+            ])->assertUnprocessable();
+        }
+
+        // Loopback http:// works without an API key (e.g. Ollama / llama-server).
+        $this->putJson('/v1/settings', [
+            'providers' => ['openai_compatible' => [
+                'label' => 'Ollama',
+                'baseUrl' => 'http://127.0.0.1:11434/v1',
+                'model' => 'qwen2.5:7b',
+                'apiKey' => null,
+            ]],
+        ])->assertOk()
+            ->assertJsonPath('providers.openai_compatible.configured', true)
+            ->assertJsonPath('providers.openai_compatible.label', 'Ollama')
+            ->assertJsonPath('providers.openai_compatible.baseUrl', 'http://127.0.0.1:11434/v1')
+            ->assertJsonPath('providers.openai_compatible.model', 'qwen2.5:7b');
+
+        // Public https:// requires an API key to be configured.
+        $this->putJson('/v1/settings', [
+            'providers' => ['openai_compatible' => [
+                'label' => 'Together',
+                'baseUrl' => 'https://api.together.xyz/v1',
+                'model' => 'meta-llama/Llama-3.3-70B',
+                'apiKey' => null,
+            ]],
+        ])->assertOk()->assertJsonPath('providers.openai_compatible.configured', false);
+
+        $this->putJson('/v1/settings', [
+            'providers' => ['openai_compatible' => ['apiKey' => 'tog-secret']],
+        ])->assertOk()->assertJsonPath('providers.openai_compatible.configured', true)->assertDontSee('tog-secret');
+
+        // Whisper-compatible transcription provider and switching transcriptionProvider.
+        $this->putJson('/v1/settings', [
+            'transcriptionProvider' => 'whisper_compatible',
+            'providers' => ['whisper_compatible' => [
+                'label' => 'Groq Whisper',
+                'baseUrl' => 'https://api.groq.com/openai/v1',
+                'model' => 'whisper-large-v3',
+                'apiKey' => 'gsk-secret',
+            ]],
+        ])->assertOk()
+            ->assertJsonPath('transcriptionProvider', 'whisper_compatible')
+            ->assertJsonPath('providers.whisper_compatible.configured', true)
+            ->assertJsonPath('providers.whisper_compatible.label', 'Groq Whisper')
+            ->assertDontSee('gsk-secret');
+
+        app(InstanceSettings::class)->requireGenerationKeys('openai_compatible');
+
+        // Removing custom endpoint clears configured status.
+        $this->putJson('/v1/settings', [
+            'providers' => ['openai_compatible' => ['apiKey' => null, 'baseUrl' => null, 'model' => null]],
+        ])->assertOk()->assertJsonPath('providers.openai_compatible.configured', false);
     }
 
     public function test_claude_settings_save_only_the_token_and_never_return_it(): void

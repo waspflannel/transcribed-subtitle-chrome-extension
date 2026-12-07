@@ -37,6 +37,30 @@ export interface InstanceSettings {
       configured: boolean;
       model: string;
     };
+    gemini: {
+      configured: boolean;
+      model: string;
+    };
+    openrouter: {
+      configured: boolean;
+      model: string;
+    };
+    groq: {
+      configured: boolean;
+      model: string;
+    };
+    deepseek: {
+      configured: boolean;
+      model: string;
+    };
+    mistral: {
+      configured: boolean;
+      model: string;
+    };
+    xai: {
+      configured: boolean;
+      model: string;
+    };
     elevenlabs: {
       configured: boolean;
       model: string;
@@ -47,30 +71,43 @@ export interface InstanceSettings {
     };
     anthropic: {
       configured: boolean;
+      model: string;
+    };
+    openai_compatible: {
+      configured: boolean;
+      model: string;
+      baseUrl: string | null;
+      label: string;
+    };
+    whisper_compatible: {
+      configured: boolean;
+      model: string;
+      baseUrl: string | null;
+      label: string;
     };
   };
+  transcriptionProvider: 'elevenlabs' | 'whisper_compatible';
   retentionDays: number | null;
 }
 
 // Source: schemas/update-instance-settings.schema.json
 export interface UpdateInstanceSettings {
   providers?: {
-    openai?: {
-      apiKey?: string | null;
-    };
-    cerebras?: {
-      apiKey?: string | null;
-    };
-    elevenlabs?: {
-      apiKey?: string | null;
-    };
-    claude?: {
-      apiKey?: string | null;
-    };
-    anthropic?: {
-      apiKey?: string | null;
-    };
+    openai?: CustomModelProvider;
+    cerebras?: CustomModelProvider;
+    gemini?: CustomModelProvider;
+    openrouter?: CustomModelProvider;
+    groq?: CustomModelProvider;
+    deepseek?: CustomModelProvider;
+    mistral?: CustomModelProvider;
+    xai?: CustomModelProvider;
+    elevenlabs?: KeyOnlyProvider;
+    claude?: KeyOnlyProvider;
+    anthropic?: CustomModelProvider;
+    openai_compatible?: CustomEndpointProvider;
+    whisper_compatible?: CustomEndpointProvider;
   };
+  transcriptionProvider?: 'elevenlabs' | 'whisper_compatible';
   retentionDays?: number | null;
 }
 
@@ -300,9 +337,21 @@ export type CreateSubtitleJobRequest = {
   /**
    * The selected analysis provider stays pinned for this generation.
    */
-  aiProvider?: 'openai' | 'cerebras' | 'codex' | 'claude' | 'anthropic';
+  aiProvider?:
+    | 'openai'
+    | 'cerebras'
+    | 'gemini'
+    | 'openrouter'
+    | 'groq'
+    | 'deepseek'
+    | 'mistral'
+    | 'xai'
+    | 'openai_compatible'
+    | 'codex'
+    | 'claude'
+    | 'anthropic';
   /**
-   * Required for Codex (a model from the connected account), Claude subscription and Claude API (models listed below); omitted for other providers.
+   * Required for Codex and Claude subscription; optional custom slug for Claude API; omitted for other providers.
    */
   aiModel?: string;
   /**
@@ -343,9 +392,21 @@ export type LyricsCorrectionRequest = {
   /**
    * Optional provider override for this correction only. Omit all AI fields to inherit the generation’s saved provider, model, and fast mode.
    */
-  aiProvider?: 'openai' | 'cerebras' | 'codex' | 'claude' | 'anthropic';
+  aiProvider?:
+    | 'openai'
+    | 'cerebras'
+    | 'gemini'
+    | 'openrouter'
+    | 'groq'
+    | 'deepseek'
+    | 'mistral'
+    | 'xai'
+    | 'openai_compatible'
+    | 'codex'
+    | 'claude'
+    | 'anthropic';
   /**
-   * Required for Codex (a model from the connected account), Claude subscription and Claude API (models listed below); omitted for other providers.
+   * Required for Codex and Claude subscription; optional custom slug for Claude API; omitted for other providers.
    */
   aiModel?: string;
   /**
@@ -360,7 +421,19 @@ export type LyricsCorrectionRequest = {
  */
 export type LyricsCorrectionStatus =
   | {
-      aiProvider?: 'openai' | 'cerebras' | 'codex' | 'claude' | 'anthropic';
+      aiProvider?:
+        | 'openai'
+        | 'cerebras'
+        | 'gemini'
+        | 'openrouter'
+        | 'groq'
+        | 'deepseek'
+        | 'mistral'
+        | 'xai'
+        | 'openai_compatible'
+        | 'codex'
+        | 'claude'
+        | 'anthropic';
       aiModel?: string;
       aiFastMode?: boolean;
       attemptId: string;
@@ -369,7 +442,19 @@ export type LyricsCorrectionStatus =
       updatedAt: string;
     }
   | {
-      aiProvider?: 'openai' | 'cerebras' | 'codex' | 'claude' | 'anthropic';
+      aiProvider?:
+        | 'openai'
+        | 'cerebras'
+        | 'gemini'
+        | 'openrouter'
+        | 'groq'
+        | 'deepseek'
+        | 'mistral'
+        | 'xai'
+        | 'openai_compatible'
+        | 'codex'
+        | 'claude'
+        | 'anthropic';
       aiModel?: string;
       aiFastMode?: boolean;
       attemptId: string;
@@ -378,7 +463,19 @@ export type LyricsCorrectionStatus =
       updatedAt: string;
     }
   | {
-      aiProvider?: 'openai' | 'cerebras' | 'codex' | 'claude' | 'anthropic';
+      aiProvider?:
+        | 'openai'
+        | 'cerebras'
+        | 'gemini'
+        | 'openrouter'
+        | 'groq'
+        | 'deepseek'
+        | 'mistral'
+        | 'xai'
+        | 'openai_compatible'
+        | 'codex'
+        | 'claude'
+        | 'anthropic';
       aiModel?: string;
       aiFastMode?: boolean;
       attemptId: string;
@@ -388,7 +485,19 @@ export type LyricsCorrectionStatus =
       track: TrackResponse;
     }
   | {
-      aiProvider?: 'openai' | 'cerebras' | 'codex' | 'claude' | 'anthropic';
+      aiProvider?:
+        | 'openai'
+        | 'cerebras'
+        | 'gemini'
+        | 'openrouter'
+        | 'groq'
+        | 'deepseek'
+        | 'mistral'
+        | 'xai'
+        | 'openai_compatible'
+        | 'codex'
+        | 'claude'
+        | 'anthropic';
       aiModel?: string;
       aiFastMode?: boolean;
       attemptId: string;
@@ -399,7 +508,19 @@ export type LyricsCorrectionStatus =
       message: string;
     }
   | {
-      aiProvider?: 'openai' | 'cerebras' | 'codex' | 'claude' | 'anthropic';
+      aiProvider?:
+        | 'openai'
+        | 'cerebras'
+        | 'gemini'
+        | 'openrouter'
+        | 'groq'
+        | 'deepseek'
+        | 'mistral'
+        | 'xai'
+        | 'openai_compatible'
+        | 'codex'
+        | 'claude'
+        | 'anthropic';
       aiModel?: string;
       aiFastMode?: boolean;
       attemptId: string;
@@ -763,7 +884,19 @@ export type JobResponse = {
   /**
    * The selected analysis provider stays pinned for this generation.
    */
-  aiProvider: 'openai' | 'cerebras' | 'codex' | 'claude' | 'anthropic';
+  aiProvider:
+    | 'openai'
+    | 'cerebras'
+    | 'gemini'
+    | 'openrouter'
+    | 'groq'
+    | 'deepseek'
+    | 'mistral'
+    | 'xai'
+    | 'openai_compatible'
+    | 'codex'
+    | 'claude'
+    | 'anthropic';
   /**
    * Exact text model saved on this job.
    */
@@ -1121,7 +1254,19 @@ export type SubtitleJobHistoryItem = {
   /**
    * The selected analysis provider stays pinned for this generation.
    */
-  aiProvider: 'openai' | 'cerebras' | 'codex' | 'claude' | 'anthropic';
+  aiProvider:
+    | 'openai'
+    | 'cerebras'
+    | 'gemini'
+    | 'openrouter'
+    | 'groq'
+    | 'deepseek'
+    | 'mistral'
+    | 'xai'
+    | 'openai_compatible'
+    | 'codex'
+    | 'claude'
+    | 'anthropic';
   /**
    * Exact text model saved on this job.
    */

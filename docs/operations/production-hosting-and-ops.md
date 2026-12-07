@@ -14,7 +14,7 @@ Desktop state lives in `%LOCALAPPDATA%\Transcribe`. `runtime.env` holds the gene
 
 Start copies `runtime.env` to `backups/`, saves a database snapshot as `backups/before-start-<image tag>.dump`, applies migrations, and starts the backend, worker groups and scheduler. Each package version has its own snapshot, refreshed on each start of that version, so the last snapshot from an older version stays after an upgrade. Delete old snapshots by hand when they are no longer needed. If a migration fails, `backups/migration-pending.txt` stays and the next Start keeps the existing snapshot instead of dumping half-migrated data. The marker is removed after a successful migration. Readiness includes Supervisor processes, HTTP and database/Redis connectivity.
 
-New installs run 3 generation workers and 6 batch workers (`SUBTITLE_GENERATION_WORKERS`, `SUBTITLE_BATCH_WORKERS` in `runtime.env`), instead of the server defaults of 9 and 22. Repeated setup adds these lines to older files and never changes values you set. HTTP runs six PHP server workers, so a slow word card request does not block polling or the healthcheck.
+New installs run 32 generation workers and 64 batch workers (`SUBTITLE_GENERATION_WORKERS`, `SUBTITLE_BATCH_WORKERS` in `runtime.env`), matching the server defaults. Repeated setup adds these lines to older files and never changes values you set. HTTP runs six PHP server workers, so a slow word card request does not block polling or the healthcheck.
 
 Stop keeps volumes and Docker Desktop running. When subtitles are being generated, the panel first asks before stopping (`runtime.ps1 -Action Stop -Force` skips the check). Stopping allows 30 seconds for shutdown and then ends remaining work, which is much shorter than generation job timeouts. Generations still running are interrupted and may need to be retried after restart. Closing the panel leaves the backend running.
 
@@ -38,7 +38,9 @@ Copy `.env.example` for a fresh installation, then run `php artisan config:clear
 
 ## Provider configuration
 
-Extension Settings has ElevenLabs, OpenAI and Cerebras key fields in one card. Models are fixed to `scribe_v2`, `gpt-6-luna` and `gpt-oss-120b` respectively. The backend encrypts credentials and returns only configured flags and models. Blank fields preserve keys; Remove key clears them. Environment keys work until overridden; model environment variables and old saved model overrides are ignored. HTTP and workers refresh settings, so changing keys does not require restarting workers.
+Extension Settings has ElevenLabs, OpenAI and Cerebras key fields in one card. Models are fixed to `scribe_v3`, `gpt-6-luna` and `gpt-oss-120b` respectively. The backend encrypts credentials and returns only configured flags and models. Blank fields preserve keys; Remove key clears them. Environment keys work until overridden; model environment variables and old saved model overrides are ignored. HTTP and workers refresh settings, so changing keys does not require restarting workers.
+
+Scribe v3 uses the existing batch `/speech-to-text` endpoint with word timestamps and verbatim output. The model upgrade changes the job processing version; transcript cache keys already include the model ID, so new generation does not reuse v2 jobs or cached transcripts. Existing saved tracks remain readable. After updating an installed backend, rebuild any cached Laravel configuration and restart workers to load the new model default. See the [Scribe v3 announcement](https://elevenlabs.io/blog/scribe-v3).
 
 Generation requires ElevenLabs plus the selected analysis provider. Cards, Quick Fix and full lyrics replacement use the saved generation provider/model and recheck its credentials before actual calls.
 
@@ -103,17 +105,15 @@ The extension address is selected at build time; permissions cover only YouTube 
 | --- | --- |
 | `SUBTITLE_GENERATION_QUEUE` | `subtitle-generation` |
 | `SUBTITLE_BATCH_QUEUE` | `subtitle-batch` |
-| `SUBTITLE_GENERATION_WORKERS` | 9 |
-| `SUBTITLE_BATCH_WORKERS` | 22 |
-| `SUBTITLE_PROVIDER_GLOBAL_CONCURRENCY` | 30 calls per provider |
-| `SUBTITLE_CODEX_CONCURRENCY` | 15 Codex sessions (they share one login) |
-| `SUBTITLE_CLAUDE_CONCURRENCY` | 15 Claude Code processes |
-| `SUBTITLE_AI_GLOBAL_RATE_LIMIT_PER_MINUTE` | 300 attempts per provider |
+| `SUBTITLE_GENERATION_WORKERS` | 32 |
+| `SUBTITLE_BATCH_WORKERS` | 64 |
+| `SUBTITLE_CODEX_CONCURRENCY` | 3 Codex sessions (they share one login) |
+| `SUBTITLE_CLAUDE_CONCURRENCY` | 3 Claude Code processes |
 | `SUBTITLE_BATCH_QUEUE_CONNECTION` | `redis-batch` |
 | `REDIS_QUEUE_RETRY_AFTER` / `SUBTITLE_WORKER_TIMEOUT_SECONDS` | 1380 / 1320 seconds (generation) |
 | `REDIS_BATCH_QUEUE_RETRY_AFTER` / `SUBTITLE_BATCH_WORKER_TIMEOUT_SECONDS` | 360 / 330 seconds (batch) |
 
-Tune processes to memory, CPU and provider quotas. HTTP and workers share Redis permits. Generation work (download, audio preparation, transcription chunks) runs on the `redis` connection. Batch work (analysis, transcript merge, track publication, lyrics correction) runs on `redis-batch` with a short retry window, so a killed worker's job returns before the stalled-job check fails the run. On each connection, retry-after must exceed its workers' timeout; `ops:production-check` verifies both. Eight-chunk transcription bounds, retries, overlap/run locks and stalled-worker detection remain technical safeguards.
+Worker counts remain environment-overridable. API providers have no local concurrency or per-minute admission limits. Only Codex and Claude share Redis concurrency permits to protect local login files. Subtitle API routes are unthrottled; login throttles remain. Generation work (download, audio preparation, transcription chunks) runs on the `redis` connection. Batch work (analysis, transcript merge, track publication, lyrics correction) runs on `redis-batch` with a short retry window, so a killed worker's job returns before the stalled-job check fails the run. On each connection, retry-after must exceed its workers' timeout; `ops:production-check` verifies both. Transcription uses a 15-second opening and a 20-second second chunk, then targets 20 seconds per chunk with two-second overlap and no chunk-count cap. Analysis and lyrics correction batches default to five cues and 250 source characters, with an oversized cue kept intact. The opening analysis batch stays at two cues / ten seconds; later playback batches keep the 30-second span. Transcription, analysis and lyrics correction retries back off for one then three seconds. Overlap/run locks and stalled-worker detection remain unchanged.
 
 `subtitles:runtime-check --json` supplies each worker group's connection, queues, count and timeout to `scripts/ops/render-supervisor-config.ps1` and the other launchers. Restart workers for code/config changes; provider settings refresh automatically.
 
@@ -170,7 +170,7 @@ The migration drops inert users, billing_usage_events, stripe_webhook_events, pe
 
 ## Creator captions and transcript context
 
-`SUBTITLE_CREATOR_CAPTIONS=true` prefers manually uploaded source-language captions. New jobs pin this preference and record `transcript_source` as `scribe` or `creator_captions`. Job processing version v20 distinguishes caption preference in reuse keys. Existing jobs migrate with captions disabled. The transcript cache remains raw Scribe text/timings, so its version v9 stays unchanged; caption selection is applied again for each new generation. Learning-card cache v11 also stays unchanged.
+`SUBTITLE_CREATOR_CAPTIONS=true` prefers manually uploaded source-language captions. New jobs pin this preference and record `transcript_source` as `scribe` or `creator_captions`. Job processing version v21 and transcript cache v10 invalidate output from the previous chunk plan. New jobs default to Scribe-only generation (`SUBTITLE_CREATOR_CAPTIONS=false`), skipping caption metadata/download processes and alignment while keeping progressive drafts enabled, including transcript cache hits. Setting `SUBTITLE_CREATOR_CAPTIONS=true` opts in; caption selection is applied again for each new generation. Learning-card cache v11 also stays unchanged.
 
 The backend fetches only manual subtitles using yt-dlp `--write-subs --no-write-auto-subs`. Caption text is parsed from VTT and aligned through the existing lyrics alignment agent onto Scribe-derived timing slots. The alignment uses the saved generation model and consumes an additional provider call when manual captions exist. Download, language mismatch, oversized files/text and alignment failures fall back to Scribe. Temporary caption files are deleted. Raw caption text and prompts are not logged.
 

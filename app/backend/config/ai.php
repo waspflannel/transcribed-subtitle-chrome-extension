@@ -13,6 +13,7 @@ return [
             'url' => env('ANTHROPIC_URL', 'https://api.anthropic.com/v1'),
             // structured-outputs makes the SDK send output_config.format instead of a forced tool call.
             'anthropic_beta' => 'structured-outputs-2025-11-13,fast-mode-2026-02-01',
+            'models' => ['text' => ['default' => 'claude-sonnet-5-5']],
         ],
 
         'cerebras' => [
@@ -24,15 +25,43 @@ return [
             'models' => ['text' => ['default' => 'gpt-oss-120b']],
         ],
 
+        'deepseek' => [
+            'driver' => 'deepseek',
+            'key' => env('DEEPSEEK_API_KEY'),
+            'url' => env('DEEPSEEK_URL', 'https://api.deepseek.com/v1'),
+            'models' => ['text' => ['default' => 'deepseek-chat']],
+        ],
+
         'eleven' => [
             'driver' => 'eleven',
             'key' => env('ELEVENLABS_API_KEY'),
             'url' => env('ELEVENLABS_URL'),
             'models' => [
                 'transcription' => [
-                    'default' => 'scribe_v2',
+                    'default' => 'scribe_v3',
                 ],
             ],
+        ],
+
+        'gemini' => [
+            'driver' => 'gemini',
+            'key' => env('GEMINI_API_KEY'),
+            'url' => env('GEMINI_URL'),
+            'models' => ['text' => ['default' => 'gemini-2.5-flash']],
+        ],
+
+        'groq' => [
+            'driver' => 'groq',
+            'key' => env('GROQ_API_KEY'),
+            'url' => env('GROQ_URL'),
+            'models' => ['text' => ['default' => 'llama-3.3-70b-versatile']],
+        ],
+
+        'mistral' => [
+            'driver' => 'mistral',
+            'key' => env('MISTRAL_API_KEY'),
+            'url' => env('MISTRAL_URL'),
+            'models' => ['text' => ['default' => 'mistral-small-latest']],
         ],
 
         'openai' => [
@@ -44,6 +73,36 @@ return [
                 ...(env('OPENAI_FAST_MODE_ENABLED', true) ? ['service_tier' => 'fast'] : []),
             ],
             'models' => ['text' => ['default' => 'gpt-6-luna']],
+        ],
+
+        'openai_compatible' => [
+            'driver' => 'openai_compatible',
+            'key' => env('OPENAI_COMPATIBLE_API_KEY'),
+            'url' => env('OPENAI_COMPATIBLE_URL'),
+            'label' => env('OPENAI_COMPATIBLE_LABEL', 'Custom'),
+            'models' => ['text' => ['default' => env('OPENAI_COMPATIBLE_MODEL', '')]],
+        ],
+
+        'openrouter' => [
+            'driver' => 'openrouter',
+            'key' => env('OPENROUTER_API_KEY'),
+            'url' => env('OPENROUTER_URL', 'https://openrouter.ai/api/v1'),
+            'models' => ['text' => ['default' => 'openai/gpt-4.1-mini']],
+        ],
+
+        'whisper_compatible' => [
+            'driver' => 'whisper_compatible',
+            'key' => env('WHISPER_COMPATIBLE_API_KEY'),
+            'url' => env('WHISPER_COMPATIBLE_URL', 'https://api.openai.com/v1'),
+            'label' => env('WHISPER_COMPATIBLE_LABEL', 'OpenAI Whisper'),
+            'models' => ['transcription' => ['default' => env('WHISPER_COMPATIBLE_MODEL', 'whisper-1')]],
+        ],
+
+        'xai' => [
+            'driver' => 'xai',
+            'key' => env('XAI_API_KEY'),
+            'url' => env('XAI_URL'),
+            'models' => ['text' => ['default' => 'grok-3-mini']],
         ],
     ],
 

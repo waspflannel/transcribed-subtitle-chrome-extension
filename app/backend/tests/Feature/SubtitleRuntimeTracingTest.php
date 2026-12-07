@@ -6,6 +6,7 @@ use App\Ai\SubtitleModel;
 use App\Exceptions\SubtitleProcessingException;
 use App\Jobs\AcquireSubtitleAudio;
 use App\Jobs\AnalyzeSubtitleCueBatch;
+use App\Jobs\LyricsCorrectionJob;
 use App\Jobs\MergeSubtitleTranscript;
 use App\Jobs\OptimizeSubtitleAudio;
 use App\Jobs\PrepareSubtitleCuesAfterAnalysisBatches;
@@ -227,6 +228,7 @@ class SubtitleRuntimeTracingTest extends TestCase
         $providerJobs = [
             new TranscribeSubtitleAudioChunk(1, 0, 1, $runId, $stageAudio, 0.0, 0.0, null),
             new AnalyzeSubtitleCueBatch(1, 0, $runId),
+            new LyricsCorrectionJob(1, 1, $runId, 0),
         ];
 
         foreach ([...$serialJobs, ...$providerJobs] as $job) {
@@ -239,7 +241,7 @@ class SubtitleRuntimeTracingTest extends TestCase
 
         foreach ($providerJobs as $job) {
             $this->assertSame(3, $job->maxExceptions, get_class($job));
-            $this->assertSame([15, 60], $job->backoff(), get_class($job));
+            $this->assertSame([1, 3], $job->backoff(), get_class($job));
         }
     }
 

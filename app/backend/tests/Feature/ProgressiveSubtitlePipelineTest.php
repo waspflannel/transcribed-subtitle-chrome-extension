@@ -12,6 +12,7 @@ use App\Models\SubtitleJobArtifact;
 use App\Services\Audio\ScribeAudioChunker;
 use App\Services\Audio\SubtitleAudioWorkspace;
 use App\Services\Audio\TemporaryAudioFile;
+use App\Services\Audio\YouTubeCreatorCaptions;
 use App\Services\Subtitles\SubtitleCueBatchProcessor;
 use App\Services\Subtitles\SubtitleGenerationPipeline;
 use App\Services\Subtitles\SubtitleJobArtifactStore;
@@ -55,7 +56,7 @@ class ProgressiveSubtitlePipelineTest extends TestCase
             'subtitles.queue.connection' => 'database',
             'ai.providers.eleven.key' => 'fake-key',
             'ai.providers.eleven.url' => 'https://api.elevenlabs.test/v1',
-            'ai.providers.eleven.models.transcription.default' => 'scribe_v2',
+            'ai.providers.eleven.models.transcription.default' => 'scribe_v3',
             'subtitles.enrichment.first_batch_seconds' => 10,
             'subtitles.enrichment.batch_seconds' => 30,
             'subtitles.enrichment.balanced_batches' => true,
@@ -100,6 +101,7 @@ class ProgressiveSubtitlePipelineTest extends TestCase
     #[TestWith([20])]
     public function test_opening_cues_are_ready_before_later_audio_is_prepared(int $secondSeconds): void
     {
+        $this->mock(YouTubeCreatorCaptions::class)->shouldNotReceive('fetch');
         config([
             'subtitles.audio_preparation.direct_chunks' => true,
             'subtitles.transcription.chunking.first_seconds' => 15,
@@ -109,6 +111,7 @@ class ProgressiveSubtitlePipelineTest extends TestCase
             'subtitles.enrichment.first_batch_max_cues' => 2,
         ]);
         $job = $this->job();
+        $this->assertFalse($job->fresh()->use_creator_captions);
         $job->update(['stage' => 'optimizing-audio']);
         $directory = SubtitleAudioWorkspace::directory($job->run_id);
         File::ensureDirectoryExists($directory);
@@ -283,7 +286,7 @@ class ProgressiveSubtitlePipelineTest extends TestCase
             return Http::response([], 503);
         }]);
 
-        foreach ([0, 15, 60] as $backoff) {
+        foreach ([0, 1, 3] as $backoff) {
             $this->travel($backoff)->seconds();
             $attemptStart = now()->copy();
             try {
@@ -326,7 +329,7 @@ class ProgressiveSubtitlePipelineTest extends TestCase
         $this->assertSame(2, $job->events()->where('event', 'provider.transcription_chunk_completed')->count());
         $queueJob = new TranscribeSubtitleAudioChunk($job->id, 2, 3, $job->run_id, null, 0, 0, null);
         $this->assertSame(3, $queueJob->maxExceptions);
-        $this->assertSame([15, 60], $queueJob->backoff());
+        $this->assertSame([1, 3], $queueJob->backoff());
         $queueJob->failed(SubtitleProcessingException::providerUnavailable());
         $this->assertSame('failed', $job->fresh()->status);
         $this->assertFalse($store->hasArtifact($job, SubtitleJobArtifactStore::TRANSCRIPT_CHUNK, 0));

@@ -71,7 +71,7 @@ const lyricsCorrectionStatus = ajv.getSchema('lyrics-correction-status.schema.js
 
 const generationRequest = ajv.getSchema('create-subtitle-job-request.schema.json');
 const generationFixture = JSON.parse(fs.readFileSync(path.join(fixturesDir, 'valid-create-subtitle-job-request.json'), 'utf8'));
-for (const aiProvider of ['openai', 'cerebras']) {
+for (const aiProvider of ['openai', 'cerebras', 'gemini', 'openrouter', 'groq', 'deepseek', 'mistral', 'xai', 'openai_compatible']) {
   if (!generationRequest({ ...generationFixture, aiProvider })) throw new Error('Valid AI provider rejected.');
 }
 for (const aiModel of ['opus', 'sonnet', 'haiku']) {
@@ -83,13 +83,14 @@ assertInvalid(generationRequest, { ...generationFixture, aiProvider: 'claude', a
 for (const aiModel of ['claude-fable-5-1', 'claude-opus-5', 'claude-opus-4-8', 'claude-sonnet-5']) {
   if (!generationRequest({ ...generationFixture, aiProvider: 'claude', aiModel })) throw new Error(`Valid Claude model ${aiModel} rejected.`);
 }
-for (const aiModel of ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-fable-5-1']) {
+for (const aiModel of ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-fable-5-1', 'claude-sonnet-4-6']) {
   if (!generationRequest({ ...generationFixture, aiProvider: 'anthropic', aiModel })) throw new Error(`Valid Claude API model ${aiModel} rejected.`);
 }
+if (!generationRequest({ ...generationFixture, aiProvider: 'anthropic' })) throw new Error('Claude API request using saved settings slug rejected.');
 for (const aiModel of ['claude-opus-5-5', 'claude-opus-5', 'claude-opus-4-8']) {
   if (!generationRequest({ ...generationFixture, aiProvider: 'anthropic', aiModel, aiFastMode: true })) throw new Error(`Claude API fast mode on ${aiModel} rejected.`);
 }
-assertInvalid(generationRequest, { ...generationFixture, aiProvider: 'anthropic' }, 'Claude API request without a model');
+assertInvalid(generationRequest, { ...generationFixture, aiProvider: 'anthropic', aiModel: '../etc' }, 'Claude API request with unsafe slug');
 assertInvalid(generationRequest, { ...generationFixture, aiProvider: 'anthropic', aiModel: 'sonnet' }, 'Claude API request with a subscription alias');
 assertInvalid(generationRequest, { ...generationFixture, aiProvider: 'anthropic', aiModel: 'claude-sonnet-5-5', aiFastMode: true }, 'Claude API fast mode on a model without it');
 for (const aiProvider of ['auto', 'hybrid', 'invalid', null, 1]) {
@@ -150,10 +151,10 @@ assertInvalid(
 
 const lyricsCorrectionRequest = ajv.getSchema('lyrics-correction-request.schema.json');
 const correctionPayload = { expectedTrackId: '018f9e2f-0d8c-7500-8f38-9f4c5d1b3041', lyrics: 'First line' };
-for (const selection of [{}, { aiProvider: 'openai' }, { aiProvider: 'cerebras' }, { aiProvider: 'claude', aiModel: 'haiku' }, { aiProvider: 'anthropic', aiModel: 'claude-opus-5-5', aiFastMode: true }, { aiProvider: 'codex', aiModel: 'gpt-codex', aiFastMode: true }]) {
+for (const selection of [{}, { aiProvider: 'openai' }, { aiProvider: 'cerebras' }, { aiProvider: 'gemini' }, { aiProvider: 'openrouter' }, { aiProvider: 'groq' }, { aiProvider: 'deepseek' }, { aiProvider: 'mistral' }, { aiProvider: 'xai' }, { aiProvider: 'openai_compatible' }, { aiProvider: 'claude', aiModel: 'haiku' }, { aiProvider: 'anthropic' }, { aiProvider: 'anthropic', aiModel: 'claude-sonnet-4-6' }, { aiProvider: 'anthropic', aiModel: 'claude-opus-5-5', aiFastMode: true }, { aiProvider: 'codex', aiModel: 'gpt-codex', aiFastMode: true }]) {
   if (!lyricsCorrectionRequest({ ...correctionPayload, ...selection })) throw new Error(`Rejected valid correction selection: ${JSON.stringify(selection)}`);
 }
-for (const selection of [{ aiProvider: 'codex' }, { aiProvider: 'codex', aiModel: '../model' }, { aiProvider: 'codex', aiModel: 'gpt-codex', aiFastMode: 'true' }, { aiProvider: 'openai', aiModel: 'gpt-codex' }, { aiProvider: 'cerebras', aiFastMode: true }, { aiProvider: 'claude' }, { aiProvider: 'claude', aiModel: 'gpt-codex' }, { aiProvider: 'anthropic' }, { aiProvider: 'anthropic', aiModel: 'claude-haiku-5-5', aiFastMode: true }, { aiModel: 'gpt-codex' }]) {
+for (const selection of [{ aiProvider: 'codex' }, { aiProvider: 'codex', aiModel: '../model' }, { aiProvider: 'codex', aiModel: 'gpt-codex', aiFastMode: 'true' }, { aiProvider: 'openai', aiModel: 'gpt-codex' }, { aiProvider: 'cerebras', aiFastMode: true }, { aiProvider: 'claude' }, { aiProvider: 'claude', aiModel: 'gpt-codex' }, { aiProvider: 'anthropic', aiModel: 'sonnet' }, { aiProvider: 'anthropic', aiModel: 'claude-haiku-5-5', aiFastMode: true }, { aiModel: 'gpt-codex' }]) {
   assertInvalid(lyricsCorrectionRequest, { ...correctionPayload, ...selection }, `invalid correction selection ${JSON.stringify(selection)}`);
 }
 const correctionWithAi = { attemptId: correctionPayload.expectedTrackId, status: 'queued', stage: 'queued', updatedAt: '2026-10-07T12:00:00Z', aiProvider: 'codex', aiModel: 'gpt-codex', aiFastMode: true };
@@ -168,10 +169,17 @@ for (const allowPartial of [true, false, 'true', null]) {
 
 const instanceSettings = ajv.getSchema('instance-settings.schema.json');
 const updateSettings = ajv.getSchema('update-instance-settings.schema.json');
-const settings = { providers: { openai: { configured: true, model: 'm' }, cerebras: { configured: false, model: 'm' }, elevenlabs: { configured: true, model: 'm' }, claude: { configured: true, available: true }, anthropic: { configured: false } }, retentionDays: null };
+const settings = { providers: { openai: { configured: true, model: 'm' }, cerebras: { configured: false, model: 'm' }, gemini: { configured: false, model: 'm' }, openrouter: { configured: true, model: 'openai/gpt-4.1-mini' }, groq: { configured: false, model: 'm' }, deepseek: { configured: false, model: 'm' }, mistral: { configured: false, model: 'm' }, xai: { configured: false, model: 'm' }, openai_compatible: { configured: false, model: '', baseUrl: null, label: 'Custom' }, whisper_compatible: { configured: false, model: 'whisper-1', baseUrl: 'https://api.openai.com/v1', label: 'OpenAI Whisper' }, elevenlabs: { configured: true, model: 'm' }, claude: { configured: true, available: true }, anthropic: { configured: false, model: 'claude-sonnet-5-5' } }, transcriptionProvider: 'elevenlabs', retentionDays: null };
 if (!instanceSettings(settings)) throw new Error('Rejected valid instance settings');
 assertInvalid(instanceSettings, { ...settings, providers: { ...settings.providers, claude: { ...settings.providers.claude, apiKey: 'secret' } } }, 'Claude token leak');
 if (!updateSettings({ providers: { claude: { apiKey: 'tok' } } })) throw new Error('Rejected Claude token update');
+if (!updateSettings({ providers: { openrouter: { apiKey: 'or-key', model: 'anthropic/claude-sonnet-4' }, anthropic: { model: 'claude-sonnet-4-6' }, openai: { model: null }, openai_compatible: { label: 'Ollama', baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen2.5:7b', apiKey: null }, whisper_compatible: { label: 'Groq Whisper', baseUrl: 'https://api.groq.com/openai/v1', model: 'whisper-large-v3', apiKey: 'gsk-1' } }, transcriptionProvider: 'whisper_compatible' })) throw new Error('Rejected custom endpoint update');
+for (const unsafeModel of ['../etc', 'a..b', 'bad model', '']) {
+  assertInvalid(updateSettings, { providers: { openrouter: { model: unsafeModel } } }, `unsafe model ${JSON.stringify(unsafeModel)}`);
+}
+for (const forbiddenModel of ['elevenlabs', 'claude']) {
+  assertInvalid(updateSettings, { providers: { [forbiddenModel]: { model: 'custom' } } }, `model override on ${forbiddenModel}`);
+}
 for (const removed of [{ thinking: 'medium' }, { model: 'sonnet' }]) {
   assertInvalid(instanceSettings, { ...settings, providers: { ...settings.providers, claude: { ...settings.providers.claude, ...removed } } }, `Claude settings with removed ${JSON.stringify(removed)}`);
 }

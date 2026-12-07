@@ -5,14 +5,14 @@
   "type": "object",
   "description": "AI selection is pinned per correction. Older backend responses can omit all three AI fields.",
   "dependentRequired": {"aiProvider": ["aiModel", "aiFastMode"], "aiModel": ["aiProvider", "aiFastMode"], "aiFastMode": ["aiProvider", "aiModel"]},
-  "if": {"required": ["aiProvider"], "properties": {"aiProvider": {"enum": ["openai", "cerebras"]}}},
+  "if": {"required": ["aiProvider"], "properties": {"aiProvider": {"enum": ["openai", "cerebras", "gemini", "openrouter", "groq", "deepseek", "mistral", "xai", "openai_compatible"]}}},
   "then": {"properties": {"aiFastMode": {"const": false}}},
   "oneOf": [
     {
       "additionalProperties": false,
       "required": ["attemptId", "status", "stage", "updatedAt"],
       "properties": {
-        "aiProvider": {"enum": ["openai", "cerebras", "codex", "claude", "anthropic"]},
+        "aiProvider": {"enum": ["openai", "cerebras", "gemini", "openrouter", "groq", "deepseek", "mistral", "xai", "openai_compatible", "codex", "claude", "anthropic"]},
         "aiModel": {"type": "string", "minLength": 1},
         "aiFastMode": {"type": "boolean"},
         "attemptId": {"type": "string", "format": "uuid"},
@@ -25,7 +25,7 @@
       "additionalProperties": false,
       "required": ["attemptId", "status", "stage", "updatedAt"],
       "properties": {
-        "aiProvider": {"enum": ["openai", "cerebras", "codex", "claude", "anthropic"]},
+        "aiProvider": {"enum": ["openai", "cerebras", "gemini", "openrouter", "groq", "deepseek", "mistral", "xai", "openai_compatible", "codex", "claude", "anthropic"]},
         "aiModel": {"type": "string", "minLength": 1},
         "aiFastMode": {"type": "boolean"},
         "attemptId": {"type": "string", "format": "uuid"},
@@ -38,7 +38,7 @@
       "additionalProperties": false,
       "required": ["attemptId", "status", "stage", "updatedAt", "track"],
       "properties": {
-        "aiProvider": {"enum": ["openai", "cerebras", "codex", "claude", "anthropic"]},
+        "aiProvider": {"enum": ["openai", "cerebras", "gemini", "openrouter", "groq", "deepseek", "mistral", "xai", "openai_compatible", "codex", "claude", "anthropic"]},
         "aiModel": {"type": "string", "minLength": 1},
         "aiFastMode": {"type": "boolean"},
         "attemptId": {"type": "string", "format": "uuid"},
@@ -52,7 +52,7 @@
       "additionalProperties": false,
       "required": ["attemptId", "status", "stage", "updatedAt", "errorCode", "message"],
       "properties": {
-        "aiProvider": {"enum": ["openai", "cerebras", "codex", "claude", "anthropic"]},
+        "aiProvider": {"enum": ["openai", "cerebras", "gemini", "openrouter", "groq", "deepseek", "mistral", "xai", "openai_compatible", "codex", "claude", "anthropic"]},
         "aiModel": {"type": "string", "minLength": 1},
         "aiFastMode": {"type": "boolean"},
         "attemptId": {"type": "string", "format": "uuid"},
@@ -67,7 +67,7 @@
       "additionalProperties": false,
       "required": ["attemptId", "status", "stage", "updatedAt"],
       "properties": {
-        "aiProvider": {"enum": ["openai", "cerebras", "codex", "claude", "anthropic"]},
+        "aiProvider": {"enum": ["openai", "cerebras", "gemini", "openrouter", "groq", "deepseek", "mistral", "xai", "openai_compatible", "codex", "claude", "anthropic"]},
         "aiModel": {"type": "string", "minLength": 1},
         "aiFastMode": {"type": "boolean"},
         "attemptId": {"type": "string", "format": "uuid"},

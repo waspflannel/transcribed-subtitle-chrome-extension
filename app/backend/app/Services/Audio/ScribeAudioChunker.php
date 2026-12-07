@@ -27,9 +27,8 @@ class ScribeAudioChunker
     public function plan(int $durationSeconds): array
     {
         $minAudioSeconds = (int) config('subtitles.transcription.chunking.min_audio_seconds', 45);
-        $targetSeconds = max(10, (int) config('subtitles.transcription.chunking.target_seconds', 60));
+        $targetSeconds = max(10, (int) config('subtitles.transcription.chunking.target_seconds', 20));
         $overlapSeconds = max(0.0, (float) config('subtitles.transcription.chunking.overlap_seconds', 2.0));
-        $maxChunks = max(1, (int) config('subtitles.transcription.chunking.max_chunks', 8));
 
         if ($minAudioSeconds <= 0 || $durationSeconds < $minAudioSeconds) {
             return [];
@@ -37,13 +36,13 @@ class ScribeAudioChunker
 
         $firstSeconds = max(0, (int) config('subtitles.transcription.chunking.first_seconds', 15));
         $firstSeconds = min($firstSeconds, $targetSeconds, $durationSeconds / 2);
-        $secondSeconds = $firstSeconds > 0 && $maxChunks > 2
+        $secondSeconds = $firstSeconds > 0
             ? min(max(0, (int) config('subtitles.transcription.chunking.second_seconds', 20)), $targetSeconds, ($durationSeconds - $firstSeconds) / 2)
             : 0;
         $openingCount = (int) ($firstSeconds > 0) + (int) ($secondSeconds > 0);
-        $chunkCount = min($maxChunks, $firstSeconds > 0
+        $chunkCount = $firstSeconds > 0
             ? $openingCount + (int) ceil(($durationSeconds - $firstSeconds - $secondSeconds) / $targetSeconds)
-            : (int) ceil($durationSeconds / $targetSeconds));
+            : (int) ceil($durationSeconds / $targetSeconds);
 
         if ($chunkCount < 2) {
             return [];

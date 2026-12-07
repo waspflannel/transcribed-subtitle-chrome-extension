@@ -106,42 +106,23 @@ class ProviderControlsTest extends TestCase
         Http::assertSentCount(2);
     }
 
-    public function test_identical_malformed_retry_uses_a_second_actual_request_permit(): void
+    public function test_identical_malformed_retry_is_not_limited_by_local_admission(): void
     {
-        config(['subtitles.enrichment.global_rate_limit_per_minute' => 1]);
-        Http::fake(['api.openai.com/v1/responses' => Http::response($this->response(['cues' => []]))]);
-        try {
-            app(LaravelAiTranslationAnalysisProvider::class)->analyzeCueBatch(
-                [$this->cue()], [$this->cue()], 'eng', 'eng', false, false, beforeRetry: fn () => true,
-            );
-            $this->fail('Expected the retry to require a new request permit.');
-        } catch (SubtitleProcessingException $exception) {
-            $this->assertSame('provider_admission', $exception->context['reason']);
-        }
-        Http::assertSentCount(1);
+        Http::fake(['api.openai.com/v1/responses' => Http::sequence()
+            ->push($this->response(['cues' => []]))->push($this->response())]);
+        app(LaravelAiTranslationAnalysisProvider::class)->analyzeCueBatch(
+            [$this->cue()], [$this->cue()], 'eng', 'eng', false, false, beforeRetry: fn () => true,
+        );
+        Http::assertSentCount(2);
     }
 
-    public function test_provider_concurrency_releases_permits_even_after_failure(): void
+    public function test_api_provider_calls_can_overlap_without_a_cache_permit(): void
     {
-        config(['subtitles.providers.global_concurrency' => 1]);
+        config(['subtitles.providers.concurrency_cache_store' => 'nonexistent']);
         $job = SubtitleJob::factory()->create();
-        $other = SubtitleJob::factory()->create();
         $gate = app(ProviderAdmission::class);
-        $gate->run('openai', $job, function () use ($gate, $other): void {
-            foreach ([['openai', $other]] as [$provider, $blocked]) {
-                try {
-                    $gate->run($provider, $blocked, fn () => $this->fail('Overlapping provider work was admitted.'));
-                    $this->fail('Expected capacity rejection.');
-                } catch (SubtitleProcessingException $exception) {
-                    $this->assertSame('provider_admission', $exception->context['reason']);
-                }
-            }
-        });
-        try {
-            $gate->run('openai', $job, fn () => throw new \RuntimeException('failure'));
-        } catch (\RuntimeException) {
-        }
-        $this->assertSame('released', $gate->run('openai', $job, fn () => 'released'));
+        $this->assertSame('admitted', $gate->run('openai', $job,
+            fn () => $gate->run('openai', $job, fn () => 'admitted')));
     }
 
     public function test_local_admission_backpressure_releases_queue_work_without_a_failed_attempt(): void
@@ -160,9 +141,9 @@ class ProviderControlsTest extends TestCase
         $this->assertTrue(true);
     }
 
-    public function test_codex_capacity_is_capped_below_the_global_limit(): void
+    public function test_codex_capacity_is_capped(): void
     {
-        config(['subtitles.providers.global_concurrency' => 30, 'subtitles.providers.codex_concurrency' => 1]);
+        config(['subtitles.providers.codex_concurrency' => 1]);
         $this->mock(CodexService::class)->shouldReceive('requireConnected');
         $job = SubtitleJob::factory()->create(['status' => 'completed']);
         $gate = app(ProviderAdmission::class);
@@ -175,12 +156,16 @@ class ProviderControlsTest extends TestCase
             }
             $this->assertSame('admitted', $gate->run('openai', $job, fn () => 'admitted'));
         });
+        try {
+            $gate->run('codex', $job, fn () => throw new \RuntimeException('failure'));
+        } catch (\RuntimeException) {
+        }
+        $this->assertSame('released', $gate->run('codex', $job, fn () => 'released'));
     }
 
-    public function test_claude_capacity_is_capped_below_the_global_limit(): void
+    public function test_claude_capacity_is_capped(): void
     {
         config([
-            'subtitles.providers.global_concurrency' => 30,
             'subtitles.providers.claude_concurrency' => 1,
             'claude-code.token' => 'test-token',
             'claude-code.command' => [PHP_BINARY, base_path('tests/Fixtures/claude-code-cli.php'), 'success'],
@@ -201,7 +186,6 @@ class ProviderControlsTest extends TestCase
 
     public function test_different_providers_have_independent_capacity_without_an_account(): void
     {
-        config(['subtitles.providers.global_concurrency' => 1]);
         $job = SubtitleJob::factory()->create(['status' => 'completed']);
         $gate = app(ProviderAdmission::class);
         $this->assertSame('admitted', $gate->run('openai', $job,

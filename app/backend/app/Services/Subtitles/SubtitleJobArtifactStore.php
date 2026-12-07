@@ -596,12 +596,12 @@ class SubtitleJobArtifactStore
 
     private function batchCharBudget(): int
     {
-        return max(1, (int) config('subtitles.enrichment.cue_batch_char_budget', 1000));
+        return max(1, (int) config('subtitles.enrichment.cue_batch_char_budget', 250));
     }
 
     private function maxCuesPerBatch(): int
     {
-        return max(1, (int) config('subtitles.enrichment.cue_batch_max_cues', 20));
+        return max(1, (int) config('subtitles.enrichment.cue_batch_max_cues', 5));
     }
 
     /**

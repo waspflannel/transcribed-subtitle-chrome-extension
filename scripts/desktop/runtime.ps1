@@ -51,8 +51,8 @@ function Invoke-Compose {
     Invoke-Docker -Arguments (@('compose') + $script:ComposeArguments + $Arguments) -Capture:$Capture
 }
 
-# Desktop-sized worker counts; server defaults (9 + 22 workers) are too heavy for one computer.
-$script:DesktopDefaults = @('SUBTITLE_GENERATION_WORKERS=3', 'SUBTITLE_BATCH_WORKERS=6')
+# Match backend defaults while preserving explicit runtime.env worker counts.
+$script:DesktopDefaults = @('SUBTITLE_GENERATION_WORKERS=32', 'SUBTITLE_BATCH_WORKERS=64')
 
 function New-RuntimeEnvironment([string]$Path) {
     if (Test-Path -LiteralPath $Path) {

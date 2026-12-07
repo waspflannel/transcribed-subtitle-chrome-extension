@@ -94,8 +94,10 @@ export async function generateSubtitlesFromPanel(youtubeVideoId: string, tabId: 
                 throw new Error('The local state changed. Try again.');
             }
             const settings = await getExtensionSettings();
-            const providers = (await runtime.subtitleApi.getInstanceSettings(await getOrCreateInstallId())).providers;
-            if (!providers.elevenlabs.configured) {
+            const instanceSettings = await runtime.subtitleApi.getInstanceSettings(await getOrCreateInstallId());
+            const providers = instanceSettings.providers;
+            const txProvider = instanceSettings.transcriptionProvider ?? 'elevenlabs';
+            if (!providers[txProvider]?.configured) {
                 throw new SubtitleApiError('provider_not_configured', 'Add the required provider keys in Settings before generating subtitles.', 422);
             }
             if (settings.aiProvider === 'codex') {
