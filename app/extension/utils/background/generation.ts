@@ -93,8 +93,12 @@ export async function generateSubtitlesFromPanel(youtubeVideoId: string, tabId: 
             if (!await isCurrentSession(session.sessionId)) {
                 throw new Error('The local state changed. Try again.');
             }
-            const settings = await getExtensionSettings();
-            const providers = (await runtime.subtitleApi.getInstanceSettings(await getOrCreateInstallId())).providers;
+            const [settings, instanceSettings, pageSnapshot] = await Promise.all([
+                getExtensionSettings(),
+                runtime.subtitleApi.getInstanceSettings(await getOrCreateInstallId()),
+                getPageSnapshotFromTab(activeTabId),
+            ]);
+            const providers = instanceSettings.providers;
             if (!providers.elevenlabs.configured) {
                 throw new SubtitleApiError('provider_not_configured', 'Add the required provider keys in Settings before generating subtitles.', 422);
             }
@@ -115,7 +119,6 @@ export async function generateSubtitlesFromPanel(youtubeVideoId: string, tabId: 
             else if (!providers[settings.aiProvider].configured) {
                 throw new SubtitleApiError('provider_not_configured', 'Add the required provider keys in Settings before generating subtitles.', 422);
             }
-            const pageSnapshot = await getPageSnapshotFromTab(activeTabId);
             const now = new Date().toISOString();
             if (!await isCurrentSession(session.sessionId)) {
                 throw new Error('The local state changed. Try again.');
@@ -296,6 +299,7 @@ async function waitForCompletedSubtitleJob(tabId: number, pageStatus: SupportedY
     let job = initialJob;
     let stream = runtime.subtitleApi.streamSubtitleJob(installId, job.jobId);
     let streaming = true;
+    let streamEventsInWindow = 0;
     let failures = 0;
     let publishedVersion: string | undefined;
     let partialTrack = (await getTabOperation(tabId))?.partialTrack;
@@ -361,9 +365,11 @@ async function waitForCompletedSubtitleJob(tabId: number, pageStatus: SupportedY
                     await updateTabOperationIfMatches(tabId, persistedOperation, { ...persistedOperation, partialTrack });
                 }
             }
-            await delay(Math.max(jobPollInterval, minimumActivePollInterval()));
-            if (runtime.tabOperations.get(tabId) !== operation || isGenerationCancellationClaim(tabId, job.jobId, operation))
-                return null;
+            if (!streaming) {
+                await delay(Math.max(jobPollInterval, minimumActivePollInterval()));
+                if (runtime.tabOperations.get(tabId) !== operation || isGenerationCancellationClaim(tabId, job.jobId, operation))
+                    return null;
+            }
             const refreshedSession = await getInstanceContext();
             if (!refreshedSession || refreshedSession.sessionId !== session.sessionId)
                 return null;
@@ -372,15 +378,29 @@ async function waitForCompletedSubtitleJob(tabId: number, pageStatus: SupportedY
                 if (streaming) {
                     try {
                         const next = await stream.next();
-                        if (next.done)
+                        if (runtime.tabOperations.get(tabId) !== operation || isGenerationCancellationClaim(tabId, job.jobId, operation))
+                            return null;
+                        if (next.done) {
+                            if (streamEventsInWindow === 0) {
+                                await delay(Math.max(jobPollInterval, minimumActivePollInterval()));
+                                if (runtime.tabOperations.get(tabId) !== operation || isGenerationCancellationClaim(tabId, job.jobId, operation))
+                                    return null;
+                            }
+                            streamEventsInWindow = 0;
                             stream = runtime.subtitleApi.streamSubtitleJob(installId, job.jobId);
-                        else
+                        }
+                        else {
+                            streamEventsInWindow += 1;
                             pushed = next.value;
+                        }
                     }
                     catch (error) {
                         if (error instanceof SubtitleContractError)
                             throw error;
                         streaming = false;
+                        await delay(Math.max(jobPollInterval, minimumActivePollInterval()));
+                        if (runtime.tabOperations.get(tabId) !== operation || isGenerationCancellationClaim(tabId, job.jobId, operation))
+                            return null;
                     }
                 }
                 const refreshedJob = pushed ?? await runtime.subtitleApi.getSubtitleJob(installId, job.jobId, partialTrack?.revision);

@@ -38,11 +38,16 @@ export interface WebVttVideoTrackOptions<TCue extends WebVttBindableCue> {
   timingOffsetSeconds?: number;
 }
 
+export type WebVttTrackBinding<TCue extends WebVttBindableCue = SubtitleCue> = (() => void) & {
+  appendCues?: (nextTrack: WebVttBindableTrack<TCue>) => boolean;
+};
+
 export function bindWebVttTrackToVideo<TCue extends WebVttBindableCue>(
   options: WebVttVideoTrackOptions<TCue>,
-): () => void {
+): WebVttTrackBinding<TCue> {
   const { video, onCueChange, logger } = options;
-  const track = offsetTrackTiming(options.track, options.timingOffsetSeconds ?? 0);
+  const timingOffsetSeconds = options.timingOffsetSeconds ?? 0;
+  let track = offsetTrackTiming(options.track, timingOffsetSeconds);
   const trackElement = video.ownerDocument.createElement('track');
   // Always build from cues: backend WebVTT carries raw lyric text that can break parsing.
   const objectUrl = URL.createObjectURL(new Blob([buildWebVttFromCues(track.cues)], { type: 'text/vtt' }));
@@ -85,7 +90,7 @@ export function bindWebVttTrackToVideo<TCue extends WebVttBindableCue>(
   video.append(trackElement);
   emitCueChange();
 
-  return () => {
+  const cleanup: WebVttTrackBinding<TCue> = () => {
     disposed = true;
     textTrack.removeEventListener('cuechange', emitCueChange);
     trackElement.removeEventListener('load', handleLoad);
@@ -93,6 +98,27 @@ export function bindWebVttTrackToVideo<TCue extends WebVttBindableCue>(
     trackElement.remove();
     URL.revokeObjectURL(objectUrl);
   };
+
+  cleanup.appendCues = (nextTrack: WebVttBindableTrack<TCue>): boolean => {
+    if (disposed || typeof VTTCue !== 'function' || typeof textTrack.addCue !== 'function') {
+      return false;
+    }
+    const shifted = offsetTrackTiming(nextTrack, timingOffsetSeconds);
+    if (shifted.cues.length <= track.cues.length) {
+      return false;
+    }
+    const added = shifted.cues.slice(track.cues.length);
+    for (const cue of added) {
+      const vttCue = new VTTCue(cue.startMs / 1000, cue.endMs / 1000, webVttCueText(cue.sourceText));
+      vttCue.id = cue.cueId;
+      textTrack.addCue(vttCue);
+    }
+    track = shifted;
+    emitCueChange();
+    return true;
+  };
+
+  return cleanup;
 }
 
 export function offsetTrackTiming<TTrack extends WebVttBindableTrack<WebVttBindableCue>>(

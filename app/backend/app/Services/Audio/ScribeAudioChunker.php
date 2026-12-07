@@ -79,27 +79,52 @@ class ScribeAudioChunker
      */
     public function extractChunk(TemporaryAudioFile $audio, int $index, float $startSeconds, float $endSeconds): TemporaryAudioFile
     {
-        $chunkPath = $audio->directory.DIRECTORY_SEPARATOR.sprintf('transcribe-chunk-%03d.flac', $index);
-        $this->runFfmpeg([
-            $this->ffmpegBinary(),
-            '-hide_banner',
-            '-nostdin',
-            '-y',
-            '-ss',
-            $this->formatSeconds($startSeconds),
-            '-t',
-            $this->formatSeconds($endSeconds - $startSeconds),
-            '-i',
-            $audio->path,
-            '-vn',
-            '-ac',
-            '1',
-            '-ar',
-            '16000',
-            '-c:a',
-            'flac',
-            $chunkPath,
-        ], $index, $endSeconds - $startSeconds, $audio->directory);
+        $streamCopyM4a = $audio->mimeType === 'audio/mp4'
+            && config('subtitles.audio_preparation.stream_copy_m4a_chunks', true);
+        $chunkPath = $audio->directory.DIRECTORY_SEPARATOR.sprintf(
+            $streamCopyM4a ? 'transcribe-chunk-%03d.m4a' : 'transcribe-chunk-%03d.flac',
+            $index,
+        );
+        $command = $streamCopyM4a
+            ? [
+                $this->ffmpegBinary(),
+                '-hide_banner',
+                '-nostdin',
+                '-y',
+                '-ss',
+                $this->formatSeconds($startSeconds),
+                '-t',
+                $this->formatSeconds($endSeconds - $startSeconds),
+                '-i',
+                $audio->path,
+                '-vn',
+                '-c:a',
+                'copy',
+                '-avoid_negative_ts',
+                'make_zero',
+                $chunkPath,
+            ]
+            : [
+                $this->ffmpegBinary(),
+                '-hide_banner',
+                '-nostdin',
+                '-y',
+                '-ss',
+                $this->formatSeconds($startSeconds),
+                '-t',
+                $this->formatSeconds($endSeconds - $startSeconds),
+                '-i',
+                $audio->path,
+                '-vn',
+                '-ac',
+                '1',
+                '-ar',
+                '16000',
+                '-c:a',
+                'flac',
+                $chunkPath,
+            ];
+        $this->runFfmpeg($command, $index, $endSeconds - $startSeconds, $audio->directory);
 
         if (! File::isFile($chunkPath) || File::size($chunkPath) < 1) {
             throw $this->failure('Transcription audio chunk is empty.', [
@@ -113,7 +138,7 @@ class ScribeAudioChunker
             directory: $audio->directory,
             durationSeconds: (int) round($endSeconds - $startSeconds),
             sizeBytes: File::size($chunkPath),
-            mimeType: 'audio/flac',
+            mimeType: $streamCopyM4a ? 'audio/mp4' : 'audio/flac',
         );
     }
 

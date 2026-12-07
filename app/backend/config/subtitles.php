@@ -45,8 +45,14 @@ return [
 
     'audio_preparation' => [
         'direct_chunks' => (bool) env('SUBTITLE_AUDIO_DIRECT_CHUNKS', true),
+        'inline_direct_optimization' => (bool) env('SUBTITLE_AUDIO_INLINE_DIRECT_OPTIMIZATION', true),
+        'stream_copy_m4a_chunks' => (bool) env('SUBTITLE_AUDIO_STREAM_COPY_M4A_CHUNKS', true),
         'ffmpeg_binary' => env('FFMPEG_BINARY', 'ffmpeg'),
         'ffmpeg_timeout_seconds' => (int) env('SUBTITLE_AUDIO_PREP_FFMPEG_TIMEOUT_SECONDS', 600),
+    ],
+
+    'streaming' => [
+        'sse_redis_pubsub' => (bool) env('SUBTITLE_SSE_REDIS_PUBSUB', true),
     ],
 
     // Transcripts are cached per video and shared across users: they derive

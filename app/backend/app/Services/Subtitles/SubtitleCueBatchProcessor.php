@@ -66,6 +66,7 @@ class SubtitleCueBatchProcessor
                     $this->telemetry->recordFirstAnnotatedCueAvailable($job, $result->cues[array_key_last($result->cues)]['endMs']);
                 }
                 $this->telemetry->recordStageCompleted($job, 'tokenizing', $startedAtMs, $batchIndex);
+                DB::afterCommit(fn () => app(SubtitleJobEventBus::class)->publish($job->public_id));
             }, attempts: 5);
         } catch (Throwable $exception) {
             if ($this->loadRunningJob($subtitleJobId, $runId) === null) {

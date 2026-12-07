@@ -16,6 +16,7 @@ use App\Http\Resources\SubtitleTrackResource;
 use App\Models\SubtitleJob;
 use App\Models\SubtitleTrackLyricsCorrection;
 use App\Services\Subtitles\LyricsCorrectionService;
+use App\Services\Subtitles\SubtitleJobEventBus;
 use App\Services\Subtitles\SubtitleJobService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -100,25 +101,16 @@ class SubtitleJobController extends Controller
         return response()->json(SubtitleJobResource::make($job)->resolve());
     }
 
-    public function events(Request $request, string $jobId): StreamedResponse
+    public function events(Request $request, string $jobId, SubtitleJobEventBus $eventBus): StreamedResponse
     {
         // Validate before sending headers so missing jobs retain their normal HTTP error.
         $this->show($request, $jobId);
 
-        return response()->eventStream(function () use ($request, $jobId): \Generator {
-            $previous = null;
-            for ($tick = 0; $tick < 20 && ! connection_aborted(); $tick++) {
-                $payload = $this->show($request, $jobId)->getData(true);
-                $encoded = json_encode($payload, JSON_THROW_ON_ERROR);
-                if ($encoded !== $previous) {
-                    yield $encoded;
-                    $previous = $encoded;
-                }
-                if (! in_array($payload['status'], ['queued', 'running'], true)) {
-                    break;
-                }
-                sleep(1);
-            }
+        return response()->eventStream(function () use ($request, $jobId, $eventBus): \Generator {
+            yield from $eventBus->streamUpdates(
+                $jobId,
+                fn (): array => $this->show($request, $jobId)->getData(true),
+            );
         });
     }
 

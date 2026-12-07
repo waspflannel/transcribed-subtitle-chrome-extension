@@ -229,7 +229,10 @@ class SubtitleJobService
 
             $runId = $current->run_id;
             $current->delete();
-            DB::afterCommit(fn () => SubtitleAudioWorkspace::delete($runId));
+            DB::afterCommit(function () use ($runId, $current): void {
+                SubtitleAudioWorkspace::delete($runId);
+                app(SubtitleJobEventBus::class)->publish($current->public_id);
+            });
 
             return true;
         }, attempts: 5);
@@ -267,7 +270,10 @@ class SubtitleJobService
                 'status' => 'cancelled',
                 'reason' => 'generation_cancelled',
             ]);
-            DB::afterCommit(fn () => SubtitleAudioWorkspace::delete($runId));
+            DB::afterCommit(function () use ($runId, $current): void {
+                SubtitleAudioWorkspace::delete($runId);
+                app(SubtitleJobEventBus::class)->publish($current->public_id);
+            });
 
             return $current->refresh()->load('track');
         }, attempts: 5);

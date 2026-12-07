@@ -219,8 +219,44 @@ class ScribeAudioChunkerTest extends TestCase
         return new ScribeAudioChunker;
     }
 
+    public function test_raw_m4a_source_chunks_use_stream_copy_by_default(): void
+    {
+        $directory = storage_path('framework/testing/scribe-audio-chunker/'.(string) Str::uuid());
+        File::ensureDirectoryExists($directory);
+        $path = $directory.DIRECTORY_SEPARATOR.'source.m4a';
+        File::put($path, 'raw-source');
+        $audio = new TemporaryAudioFile($path, $directory, 300, File::size($path), 'audio/mp4');
+        Process::preventStrayProcesses();
+        Process::fake(function (PendingProcess $process) use ($path) {
+            $command = $process->command;
+            $this->assertSame($path, $command[array_search('-i', $command, true) + 1]);
+            $this->assertLessThan(array_search('-i', $command, true), array_search('-ss', $command, true));
+            $this->assertSame('copy', $command[array_search('-c:a', $command, true) + 1]);
+            $this->assertSame('make_zero', $command[array_search('-avoid_negative_ts', $command, true) + 1]);
+            File::put($command[array_key_last($command)], 'chunk-m4a');
+
+            return Process::result();
+        });
+
+        try {
+            $chunks = [];
+            foreach ($this->chunker()->plan(300) as $index => $bounds) {
+                $chunks[] = $this->chunker()->extractChunk($audio, $index, $bounds['audioStart'], $bounds['audioEnd']);
+            }
+
+            $this->assertCount(3, $chunks);
+            $this->assertSame([102, 104, 102], array_column($chunks, 'durationSeconds'));
+            $this->assertSame('audio/mp4', $chunks[0]->mimeType);
+            $this->assertFileDoesNotExist($directory.DIRECTORY_SEPARATOR.'scribe-ready.flac');
+            Process::assertRanTimes(fn (): bool => true, 3);
+        } finally {
+            File::deleteDirectory($directory);
+        }
+    }
+
     public function test_raw_source_chunks_are_normalized_directly_to_mono_16khz_flac(): void
     {
+        config(['subtitles.audio_preparation.stream_copy_m4a_chunks' => false]);
         $directory = storage_path('framework/testing/scribe-audio-chunker/'.(string) Str::uuid());
         File::ensureDirectoryExists($directory);
         $path = $directory.DIRECTORY_SEPARATOR.'source.m4a';

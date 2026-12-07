@@ -234,12 +234,16 @@ class SubtitlePipelineTelemetry
 
         // The monotonic guard doubles as a write throttle: only batch
         // completions that move the integer percent forward touch the row.
-        SubtitleJob::query()
+        $updated = SubtitleJob::query()
             ->whereKey($subtitleJobId)
             ->where('run_id', $runId)
             ->where('status', 'running')
             ->where('progress_percent', '<', $percent)
             ->update(['progress_percent' => $percent]);
+
+        if ($updated > 0 && ($publicId = SubtitleJob::query()->whereKey($subtitleJobId)->value('public_id')) !== null) {
+            app(SubtitleJobEventBus::class)->publish((string) $publicId);
+        }
     }
 
     public function recordBatchCompleted(int $subtitleJobId, string $runId, string $batchName, Batch $batch): void

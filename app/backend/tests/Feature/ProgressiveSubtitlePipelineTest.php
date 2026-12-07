@@ -33,6 +33,7 @@ use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Process;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use PHPUnit\Framework\Attributes\TestWith;
 use RuntimeException;
@@ -189,6 +190,34 @@ class ProgressiveSubtitlePipelineTest extends TestCase
         $this->assertSame('running', $job->fresh()->status);
     }
 
+    public function test_inline_direct_optimization_skips_optimize_job_for_chunked_m4a(): void
+    {
+        Queue::fake();
+        config([
+            'subtitles.audio_preparation.inline_direct_optimization' => true,
+            'subtitles.audio_preparation.direct_chunks' => true,
+            'subtitles.transcription.chunking.min_audio_seconds' => 45,
+        ]);
+        $job = $this->job();
+        $job->update(['stage' => 'preparing', 'progress_percent' => 5]);
+        $directory = SubtitleAudioWorkspace::directory($job->run_id);
+        $this->workspaces[] = $directory;
+        File::ensureDirectoryExists($directory);
+        $source = $directory.'/direct-audio.m4a';
+        File::put($source, 'fake-m4a');
+
+        $audioSource = $this->mock(\App\Services\Audio\YouTubeAudioSource::class);
+        $audioSource->shouldReceive('acquire')->once()->andReturn(
+            new TemporaryAudioFile($source, $directory, 90, 10, 'audio/mp4'),
+        );
+
+        app(SubtitleGenerationPipeline::class)->acquireAudioAndContinue($job->id, $job->run_id);
+
+        Queue::assertNothingPushed();
+        Bus::assertBatched(fn ($batch): bool => $batch->jobs->first() instanceof TranscribeSubtitleAudioChunk);
+        $this->assertSame('transcribing', $job->fresh()->stage);
+    }
+
     public function test_optimizer_replays_saved_continuation_without_repreparing_audio(): void
     {
         $job = $this->job();
@@ -239,6 +268,7 @@ class ProgressiveSubtitlePipelineTest extends TestCase
     public function test_failure_during_chunk_preparation_prevents_upload_and_cleans_the_workspace(): void
     {
         $job = $this->job();
+        $job->update(['stage' => 'preparing', 'progress_percent' => 5]);
         $directory = SubtitleAudioWorkspace::directory($job->run_id);
         File::ensureDirectoryExists($directory);
         $source = $directory.'/source.m4a';

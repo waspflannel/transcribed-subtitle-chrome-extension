@@ -130,7 +130,7 @@ describe('content study pause ownership', () => {
     // A real rebuilt track reports no active cue until its cues load.
     vi.mocked(bindWebVttTrackToVideo).mockImplementationOnce((options: any) => {
       options.onCueChange({ activeCue: null });
-      return vi.fn();
+      return vi.fn<() => void>();
     });
     publish(state([cue, { ...cue, cueId: 'cue-2', index: 1, startMs: 2000, endMs: 3000, sourceText: 'adios' }], 2));
     expect(shadow().querySelector('.rail--generating')).toBeNull();

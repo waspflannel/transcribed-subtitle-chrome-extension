@@ -18,7 +18,7 @@ import { cueForNavigation, cueForPlaybackTime, cueStartPlaybackSeconds } from '.
 import { CueHoldController } from '../utils/cue-hold';
 import { shortcutActionFromKeyboardEvent, type KeyboardShortcutAction } from '../utils/keyboard-shortcuts';
 import { hasLearningMetadata, tokenKey, trackWithLearningToken } from '../utils/track-tokens';
-import { bindWebVttTrackToVideo } from '../utils/webvtt-track';
+import { bindWebVttTrackToVideo, type WebVttTrackBinding } from '../utils/webvtt-track';
 import { webVttTrackLogger } from '../utils/webvtt-track-logger';
 import type { LearningToken, PartialSubtitleCue, SubtitleCue, TrackResponse } from '../utils/contracts';
 import { parseYoutubePage } from '../utils/youtube';
@@ -42,7 +42,7 @@ export default defineContentScript({
     let boundPartialTrackKey: string | null = null;
     let boundReadyTrackId: string | null = null;
     let activeVideo: HTMLVideoElement | null = null;
-    let stopWebVttTrack: (() => void) | null = null;
+    let stopWebVttTrack: WebVttTrackBinding<any> | null = null;
     let stopVideoStateListeners: (() => void) | null = null;
     let bindingError: string | null = null;
     let routeHydrateTimer: number | undefined;
@@ -477,7 +477,7 @@ export default defineContentScript({
         && subtitleState.type === 'loading' && subtitleState.partialTrack
         && nextSubtitleState.type === 'loading' && nextSubtitleState.partialTrack
         && subtitleState.partialTrack.jobId === nextSubtitleState.partialTrack.jobId
-        && subtitleState.partialTrack.cues.length === nextSubtitleState.partialTrack.cues.length
+        && subtitleState.partialTrack.cues.length <= nextSubtitleState.partialTrack.cues.length
         && subtitleState.partialTrack.cues.every((cue, index) => {
           const next = nextSubtitleState.partialTrack!.cues[index];
           return next !== undefined && cue.cueId === next.cueId && cue.startMs === next.startMs && cue.endMs === next.endMs
@@ -486,12 +486,22 @@ export default defineContentScript({
         && activeVideo?.isConnected && activeVideo === findActiveYoutubeVideo(document)
         && subtitleStateMatchesCurrentPage(nextSubtitleState)
       ) {
-        subtitleState = nextSubtitleState;
-        boundPartialTrackKey = nextPartialKey;
-        activePartialCue = nextSubtitleState.partialTrack!.cues.find((cue) => cue.cueId === activePartialCue?.cueId) ?? null;
-        updateOverlay();
+        if (subtitleState.partialTrack.cues.length === nextSubtitleState.partialTrack.cues.length) {
+          subtitleState = nextSubtitleState;
+          boundPartialTrackKey = nextPartialKey;
+          activePartialCue = nextSubtitleState.partialTrack!.cues.find((cue) => cue.cueId === activePartialCue?.cueId) ?? null;
+          updateOverlay();
 
-        return;
+          return;
+        }
+        if (stopWebVttTrack?.appendCues?.(nextSubtitleState.partialTrack)) {
+          subtitleState = nextSubtitleState;
+          boundPartialTrackKey = nextPartialKey;
+          activePartialCue = nextSubtitleState.partialTrack!.cues.find((cue) => cue.cueId === activePartialCue?.cueId) ?? activePartialCue;
+          updateOverlay();
+
+          return;
+        }
       }
 
       // Metadata-only updates do not need a native timing-track replacement.

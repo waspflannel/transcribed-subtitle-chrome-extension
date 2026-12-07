@@ -73,7 +73,10 @@ class SubtitleJobFailureHandler
                 'expires_at' => now()->addDays(30),
             ]);
             $this->artifacts->deleteForJob($current);
-            DB::afterCommit(fn () => SubtitleAudioWorkspace::delete($runId));
+            DB::afterCommit(function () use ($runId, $current): void {
+                SubtitleAudioWorkspace::delete($runId);
+                app(SubtitleJobEventBus::class)->publish($current->public_id);
+            });
 
             return $current;
         }, attempts: 5);

@@ -223,6 +223,39 @@ describe('bindWebVttTrackToVideo', () => {
 
     cleanup();
   });
+
+  it('appends new cues incrementally via TextTrack.addCue without recreating the Blob URL', () => {
+    const createObjectURL = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:test-track');
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+    const originalVttCue = (globalThis as { VTTCue?: unknown }).VTTCue;
+    (globalThis as { VTTCue?: unknown }).VTTCue = FakeTextCue;
+    try {
+      const video = new FakeVideoElement();
+      const firstCue = { cueId: 'cue-0001', index: 0, startMs: 500, endMs: 2100, sourceText: 'hola' };
+      const secondCue = { cueId: 'cue-0002', index: 1, startMs: 2400, endMs: 4000, sourceText: 'adios', translatedText: 'bye' };
+      const changes: { cueId: string | null }[] = [];
+
+      const binding = bindWebVttTrackToVideo({
+        video: video as unknown as HTMLVideoElement,
+        track: { youtubeVideoId: 'dQw4w9WgXcQ', sourceLanguage: 'spa', cues: [firstCue] },
+        onCueChange: (change) => changes.push({ cueId: change.activeCue?.cueId ?? null }),
+      });
+
+      expect(createObjectURL).toHaveBeenCalledTimes(1);
+      expect(binding.appendCues?.({ youtubeVideoId: 'dQw4w9WgXcQ', sourceLanguage: 'spa', cues: [firstCue, secondCue] })).toBe(true);
+      expect(createObjectURL).toHaveBeenCalledTimes(1);
+      expect(video.appendedTrack!.track.addedCues).toHaveLength(1);
+      expect(video.appendedTrack!.track.addedCues[0]?.id).toBe('cue-0002');
+
+      video.appendedTrack!.track.activeCues = new FakeCueList([new FakeTextCue(2.4, 4.0, 'adios', 'cue-0002')]);
+      video.appendedTrack!.track.dispatchEvent(new Event('cuechange'));
+      expect(changes).toContainEqual({ cueId: 'cue-0002' });
+
+      binding();
+    } finally {
+      (globalThis as { VTTCue?: unknown }).VTTCue = originalVttCue;
+    }
+  });
 });
 
 function trackResponse(): TrackResponse {
@@ -353,15 +386,25 @@ class FakeTextTrack extends EventTarget {
   public activeCues: FakeCueList | null = null;
 
   public cues: FakeCueList | null = null;
+
+  public addedCues: FakeTextCue[] = [];
+
+  public addCue(cue: FakeTextCue): void {
+    this.addedCues.push(cue);
+  }
 }
 
 class FakeTextCue {
+  public id: string;
+
   public constructor(
     public readonly startTime: number,
     public readonly endTime: number,
     public readonly text: string,
-    public readonly id: string = '',
-  ) {}
+    id: string = '',
+  ) {
+    this.id = id;
+  }
 }
 
 class FakeCueList {

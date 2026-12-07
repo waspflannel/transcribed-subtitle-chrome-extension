@@ -124,7 +124,16 @@ class SubtitleGenerationPipeline
                 videoId: $job->youtube_video_id,
             );
 
-            $continued = DB::transaction(function () use ($subtitleJobId, $runId, $audio, $audioStartedAtMs): bool {
+            $chunkPlan = [];
+            $inlineDirect = config('subtitles.audio_preparation.inline_direct_optimization', true)
+                && config('subtitles.audio_preparation.direct_chunks', false)
+                && $audio->mimeType === 'audio/mp4'
+                && ($chunkPlan = $this->chunker->plan($audio->durationSeconds)) !== [];
+            if ($inlineDirect) {
+                $this->transcriptionService->assertAudioCanBePrepared($audio);
+            }
+
+            $continued = DB::transaction(function () use ($subtitleJobId, $runId, $audio, $audioStartedAtMs, $inlineDirect, $chunkPlan): bool {
                 $currentJob = $this->lockRunningJob($subtitleJobId, $runId);
 
                 if (! $currentJob instanceof SubtitleJob) {
@@ -134,9 +143,29 @@ class SubtitleGenerationPipeline
                 $currentJob->update(['video_duration_seconds' => $audio->durationSeconds]);
                 $this->logger->audioAcquisitionCompleted($currentJob, $audio);
                 $this->telemetry->recordStageCompleted($currentJob, 'acquiring-audio', $audioStartedAtMs);
+
+                if ($inlineDirect) {
+                    $chunkJobs = $this->buildChunkJobs($subtitleJobId, $runId, $audio, $chunkPlan);
+                    $this->persistTranscriptionPlanAndMarkTranscribing(
+                        $currentJob,
+                        $audio,
+                        $chunkPlan,
+                        $chunkJobs,
+                    );
+                    DB::afterCommit(function () use ($currentJob): void {
+                        $this->dispatchPlannedTranscription($currentJob);
+                        app(SubtitleJobEventBus::class)->publish($currentJob->public_id);
+                    });
+
+                    return true;
+                }
+
                 $this->markJobRunning($currentJob, 'optimizing-audio', 35);
                 $this->artifacts->putAcquiredAudio($currentJob, $audio);
-                DB::afterCommit(fn () => $this->dispatchAcquiredAudio($currentJob));
+                DB::afterCommit(function () use ($currentJob): void {
+                    $this->dispatchAcquiredAudio($currentJob);
+                    app(SubtitleJobEventBus::class)->publish($currentJob->public_id);
+                });
 
                 return true;
             }, attempts: 5);
@@ -245,31 +274,13 @@ class SubtitleGenerationPipeline
             $chunks = $chunkPlan === []
                 ? [['audioStart' => 0.0, 'nominalStart' => 0.0, 'nominalEnd' => null, 'audioEnd' => null]]
                 : $chunkPlan;
-
-            $chunkCount = count($chunks);
-            $chunkJobs = [];
-
-            foreach ($chunks as $chunkIndex => $chunk) {
-                $chunkJobs[] = new TranscribeSubtitleAudioChunk(
-                    subtitleJobId: $subtitleJobId,
-                    chunkIndex: $chunkIndex,
-                    chunkCount: $chunkCount,
-                    runId: $runId,
-                    chunkAudio: $preparedAudio,
-                    audioStartSeconds: $chunk['audioStart'],
-                    nominalStartSeconds: $chunk['nominalStart'],
-                    nominalEndSeconds: $chunkIndex === $chunkCount - 1 ? null : $chunk['nominalEnd'],
-                    nextAudioStartSeconds: $chunkPlan[$chunkIndex + 1]['audioStart'] ?? null,
-                    audioEndSeconds: $chunk['audioEnd'],
-                );
-            }
+            $chunkJobs = $this->buildChunkJobs($subtitleJobId, $runId, $preparedAudio, $chunks);
 
             $continued = DB::transaction(function () use (
                 $subtitleJobId,
                 $runId,
                 $preparedAudio,
                 $chunkPlan,
-                $chunks,
                 $chunkJobs,
                 $audioOptimizationStartedAtMs,
             ): bool {
@@ -280,32 +291,16 @@ class SubtitleGenerationPipeline
                 }
 
                 $this->telemetry->recordStageCompleted($currentJob, 'optimizing-audio', $audioOptimizationStartedAtMs);
-
-                if ($chunkPlan !== []) {
-                    Log::info('backend.transcription_chunked', [
-                        'job_id' => $currentJob->public_id,
-                        'audio_duration_seconds' => $preparedAudio->durationSeconds,
-                        'chunk_count' => count($chunks),
-                    ]);
-                }
-
-                $this->markJobRunning($currentJob, 'transcribing', 50);
-                $this->logger->transcriptionStarted($currentJob);
-                $this->telemetry->recordStageStarted($currentJob, 'transcribing');
-                $transcribingStartedAtMs = $this->telemetry->currentTimeMs();
-                $this->artifacts->putTranscriptionPlan($currentJob, [
-                    'audio' => get_object_vars($preparedAudio),
-                    'chunks' => array_map(fn (TranscribeSubtitleAudioChunk $chunk): array => [
-                        'audioStartSeconds' => $chunk->audioStartSeconds,
-                        'nominalStartSeconds' => $chunk->nominalStartSeconds,
-                        'nominalEndSeconds' => $chunk->nominalEndSeconds,
-                        'nextAudioStartSeconds' => $chunk->nextAudioStartSeconds,
-                        'audioEndSeconds' => $chunk->audioEndSeconds,
-                    ], $chunkJobs),
-                    'startedAtMs' => $transcribingStartedAtMs,
-                    'dispatched' => false,
-                ]);
-                DB::afterCommit(fn () => $this->dispatchPlannedTranscription($currentJob));
+                $this->persistTranscriptionPlanAndMarkTranscribing(
+                    $currentJob,
+                    $preparedAudio,
+                    $chunkPlan,
+                    $chunkJobs,
+                );
+                DB::afterCommit(function () use ($currentJob): void {
+                    $this->dispatchPlannedTranscription($currentJob);
+                    app(SubtitleJobEventBus::class)->publish($currentJob->public_id);
+                });
 
                 return true;
             }, attempts: 5);
@@ -466,6 +461,7 @@ class SubtitleGenerationPipeline
                 $this->telemetry->recordFirstCueAvailable($job);
             }
             $this->dispatchAnalysisIndexes($job, $indexes);
+            DB::afterCommit(fn () => app(SubtitleJobEventBus::class)->publish($job->public_id));
         }, attempts: 5);
     }
 
@@ -537,6 +533,7 @@ class SubtitleGenerationPipeline
                     $this->telemetry->recordFirstCueAvailable($job);
                 }
                 $this->dispatchAnalysisBatches($job);
+                DB::afterCommit(fn () => app(SubtitleJobEventBus::class)->publish($job->public_id));
 
                 return true;
             }, attempts: 5);
@@ -674,6 +671,70 @@ class SubtitleGenerationPipeline
         $this->telemetry->recordStageCompleted($job, 'finalizing', $startedAtMs);
         $this->logger->completedTrackTiming($job, (int) abs(now()->diffInMilliseconds($job->created_at)));
         $this->telemetry->recordJobCompleted($job);
+        app(SubtitleJobEventBus::class)->publish($job->public_id);
+    }
+
+    /**
+     * @param  array<int, array{audioStart: float, nominalStart: float, nominalEnd: ?float, audioEnd: ?float}>  $chunks
+     * @return list<TranscribeSubtitleAudioChunk>
+     */
+    private function buildChunkJobs(int $subtitleJobId, string $runId, TemporaryAudioFile $preparedAudio, array $chunks): array
+    {
+        $chunkCount = count($chunks);
+        $chunkJobs = [];
+
+        foreach ($chunks as $chunkIndex => $chunk) {
+            $chunkJobs[] = new TranscribeSubtitleAudioChunk(
+                subtitleJobId: $subtitleJobId,
+                chunkIndex: $chunkIndex,
+                chunkCount: $chunkCount,
+                runId: $runId,
+                chunkAudio: $preparedAudio,
+                audioStartSeconds: $chunk['audioStart'],
+                nominalStartSeconds: $chunk['nominalStart'],
+                nominalEndSeconds: $chunkIndex === $chunkCount - 1 ? null : $chunk['nominalEnd'],
+                nextAudioStartSeconds: $chunks[$chunkIndex + 1]['audioStart'] ?? null,
+                audioEndSeconds: $chunk['audioEnd'],
+            );
+        }
+
+        return $chunkJobs;
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>>  $chunkPlan
+     * @param  list<TranscribeSubtitleAudioChunk>  $chunkJobs
+     */
+    private function persistTranscriptionPlanAndMarkTranscribing(
+        SubtitleJob $currentJob,
+        TemporaryAudioFile $preparedAudio,
+        array $chunkPlan,
+        array $chunkJobs,
+    ): void {
+        if ($chunkPlan !== []) {
+            Log::info('backend.transcription_chunked', [
+                'job_id' => $currentJob->public_id,
+                'audio_duration_seconds' => $preparedAudio->durationSeconds,
+                'chunk_count' => count($chunkJobs),
+            ]);
+        }
+
+        $this->markJobRunning($currentJob, 'transcribing', 50);
+        $this->logger->transcriptionStarted($currentJob);
+        $this->telemetry->recordStageStarted($currentJob, 'transcribing');
+        $transcribingStartedAtMs = $this->telemetry->currentTimeMs();
+        $this->artifacts->putTranscriptionPlan($currentJob, [
+            'audio' => get_object_vars($preparedAudio),
+            'chunks' => array_map(fn (TranscribeSubtitleAudioChunk $chunk): array => [
+                'audioStartSeconds' => $chunk->audioStartSeconds,
+                'nominalStartSeconds' => $chunk->nominalStartSeconds,
+                'nominalEndSeconds' => $chunk->nominalEndSeconds,
+                'nextAudioStartSeconds' => $chunk->nextAudioStartSeconds,
+                'audioEndSeconds' => $chunk->audioEndSeconds,
+            ], $chunkJobs),
+            'startedAtMs' => $transcribingStartedAtMs,
+            'dispatched' => false,
+        ]);
     }
 
     private function dispatchAnalysisBatches(SubtitleJob $job): void
