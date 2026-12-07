@@ -133,7 +133,6 @@ const {
   screenTitle,
   languageSummary,
   aiSummary,
-  aiSummarySettings,
   trackButton,
   trackPair,
   trackModel,
@@ -1363,7 +1362,6 @@ function renderAiOptions(state: PanelState): void {
   generationAi.render(state, currentGenerationSelection(state), settingsControlsDisabled);
   const summary = generationAiLabel(state);
   aiSummary.textContent = summary;
-  aiSummarySettings.textContent = summary;
   const txProvider = state.instanceSettings?.transcriptionProvider ?? 'elevenlabs';
   aiBilling.textContent = txProvider !== 'elevenlabs'
     ? t('Text analysis and audio transcription use your configured providers.')

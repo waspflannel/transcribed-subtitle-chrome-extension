@@ -74,7 +74,6 @@ export interface PanelDom {
   screenTitle: HTMLElement;
   languageSummary: HTMLElement;
   aiSummary: HTMLElement;
-  aiSummarySettings: HTMLElement;
   trackButton: HTMLButtonElement;
   trackPair: HTMLElement;
   trackModel: HTMLElement;
@@ -187,7 +186,6 @@ export function getPanelDom(root: ParentNode = document): PanelDom {
     screenTitle: query(root, '[data-screen-title]', HTMLElement),
     languageSummary: query(root, '[data-language-summary]', HTMLElement),
     aiSummary: query(root, '[data-ai-summary]', HTMLElement),
-    aiSummarySettings: query(root, '[data-ai-summary-settings]', HTMLElement),
     trackButton: query(root, '[data-action="track-menu"]', HTMLButtonElement),
     trackPair: query(root, '[data-track-pair]', HTMLElement),
     trackModel: query(root, '[data-track-model]', HTMLElement),
