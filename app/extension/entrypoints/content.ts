@@ -117,6 +117,12 @@ export default defineContentScript({
     window.addEventListener('resize', schedulePlayerRecovery);
     window.addEventListener('scroll', schedulePlayerRecovery, true);
     const playerRecoveryTimer = window.setInterval(recoverPlayerBinding, 1000);
+    let refinementRefreshPending = false;
+    const refinementRefreshTimer = window.setInterval(() => {
+      if (refinementRefreshPending || subtitleState.type !== 'ready' || subtitleState.track.refinementStatus !== 'refining') return;
+      refinementRefreshPending = true;
+      void hydrateContentState().finally(() => { refinementRefreshPending = false; });
+    }, 3000);
     browser.runtime.onMessage.addListener(handleRuntimeMessage);
     // Settings changed in the panel or another tab reach every YouTube tab.
     const stopSettingsWatch = watchExtensionSettings(applySettings);
@@ -138,6 +144,7 @@ export default defineContentScript({
       browser.runtime.onMessage.removeListener(handleRuntimeMessage);
       stopSettingsWatch();
       window.clearInterval(playerRecoveryTimer);
+      window.clearInterval(refinementRefreshTimer);
       if (playerPositionFrame !== undefined) window.cancelAnimationFrame(playerPositionFrame);
       window.removeEventListener('fullscreenchange', schedulePlayerRecovery);
       window.removeEventListener('resize', schedulePlayerRecovery);

@@ -236,7 +236,7 @@ async function revalidateSavedTrack(tabId: number, page: SupportedYoutubePageInf
             return getSubtitleStateForPage(tabId, page, session.sessionId);
         const savedJob = savedJobs?.find(job => job.jobId === state.track.jobId);
         // Track IDs change on corrections. An unchanged identity retains locally fetched word cards.
-        if (savedJob?.trackId === state.track.trackId)
+        if (savedJob?.trackId === state.track.trackId && state.track.refinementStatus !== 'refining')
             return state;
         if (!savedJobs || savedJob) {
             const job = await runtime.subtitleApi.getSubtitleJob(installId, state.track.jobId);
@@ -248,6 +248,9 @@ async function revalidateSavedTrack(tabId: number, page: SupportedYoutubePageInf
     }
     catch (error) {
         if (!(error instanceof SubtitleApiError && error.code === 'not_found')) {
+            if (state.track.refinementStatus === 'refining' && await stillCurrent()) {
+                return state;
+            }
             // A network failure cannot confirm saved lyrics still exist. Keep the cache for a later retry.
             if (await stillCurrent()) {
                 const failed: SubtitleState = { type: 'error', youtubeVideoId: page.videoId,
@@ -261,9 +264,12 @@ async function revalidateSavedTrack(tabId: number, page: SupportedYoutubePageInf
     if (!await stillCurrent())
         return getSubtitleStateForPage(tabId, page, session.sessionId);
     if (validatedTrack) {
-        if (validatedTrack.trackId === state.track.trackId)
-            return state;
-        tombstoneLyricsCorrectionState(tabId);
+        if (validatedTrack.trackId === state.track.trackId) {
+            if (validatedTrack.refinementStatus === state.track.refinementStatus)
+                return state;
+        } else {
+            tombstoneLyricsCorrectionState(tabId);
+        }
         const refreshed: SubtitleState = { type: 'ready', track: validatedTrack };
         runtime.tabSubtitleStates.set(tabId, refreshed);
         await rememberActiveTrack(validatedTrack);

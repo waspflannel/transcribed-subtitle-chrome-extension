@@ -111,6 +111,12 @@
           white-space: nowrap;
         }
 
+        .refining-badge {
+          color: #bcbcbc;
+          flex-basis: 100%;
+          font-size: 12px;
+        }
+
         .cue-time {
           color: var(--accent-bright);
           font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Consolas, monospace;
