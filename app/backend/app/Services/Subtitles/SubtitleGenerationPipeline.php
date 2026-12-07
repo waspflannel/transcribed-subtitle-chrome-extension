@@ -96,8 +96,25 @@ class SubtitleGenerationPipeline
         $stage = 'acquiring-audio';
 
         try {
-            if ($job->transcript_source === 'browser_captions'
-                && $this->artifacts->hasArtifact($job, SubtitleJobArtifactStore::TRANSCRIPT)) {
+            $hasBrowserCaptions = $job->transcript_source === 'browser_captions'
+                && $this->artifacts->hasArtifact($job, SubtitleJobArtifactStore::TRANSCRIPT);
+
+            $cached = $hasBrowserCaptions ? null : $this->transcriptCache->find(
+                $job->youtube_video_id,
+                $job->source_language,
+                $job->transcription_ingestion_mode,
+                $job->transcription_provider ?: 'elevenlabs',
+                $job->transcription_model,
+            );
+
+            $hotPath = app(StreamingHotPathOrchestrator::class);
+            if ($hotPath->isEligible($job, $hasBrowserCaptions, $cached !== null)) {
+                $hotPath->execute($job, $runId, $cached, $hasBrowserCaptions);
+
+                return;
+            }
+
+            if ($hasBrowserCaptions) {
                 $stage = 'transcribing';
                 $this->continueWithBrowserCaptions($job);
 
@@ -109,13 +126,6 @@ class SubtitleGenerationPipeline
             }
             // A cached transcript for this video makes acquire, optimize, and
             // transcribe unnecessary -- roughly 45% of a job's wall time.
-            $cached = $this->transcriptCache->find(
-                $job->youtube_video_id,
-                $job->source_language,
-                $job->transcription_ingestion_mode,
-                $job->transcription_provider ?: 'elevenlabs',
-                $job->transcription_model,
-            );
 
             if ($cached !== null) {
                 $stage = 'transcribing';

@@ -73,6 +73,11 @@ return [
         'sidecar_nlp_enabled' => (bool) env('SUBTITLE_SIDECAR_NLP_ENABLED', true),
     ],
 
+    'hot_path' => [
+        'enabled' => (bool) env('SUBTITLE_HOT_PATH_STREAMING', true),
+        'max_duration_seconds' => (int) env('SUBTITLE_HOT_PATH_MAX_DURATION_SECONDS', 1800),
+    ],
+
     // Transcripts are cached per video and shared across users: they derive
     // only from public YouTube audio plus the requested source language, and
     // the cache row carries no user data. The key includes the transcription
