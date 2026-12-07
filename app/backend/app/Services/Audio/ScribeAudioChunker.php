@@ -24,26 +24,28 @@ class ScribeAudioChunker
      *
      * @return array<int, array{nominalStart: float, nominalEnd: float, audioStart: float, audioEnd: float}>
      */
-    public function plan(int $durationSeconds): array
+    public function plan(int $durationSeconds, ?string $provider = null): array
     {
-        $minAudioSeconds = (int) config('subtitles.transcription.chunking.min_audio_seconds', 45);
-        $targetSeconds = max(10, (int) config('subtitles.transcription.chunking.target_seconds', 60));
-        $overlapSeconds = max(0.0, (float) config('subtitles.transcription.chunking.overlap_seconds', 2.0));
-        $maxChunks = max(1, (int) config('subtitles.transcription.chunking.max_chunks', 8));
+        $prefix = $provider === 'cohere_local' ? 'subtitles.cohere.chunking' : 'subtitles.transcription.chunking';
+        $minAudioSeconds = (int) config($prefix.'.min_audio_seconds', 45);
+        $targetSeconds = max(6, (int) config($prefix.'.target_seconds', 60));
+        $overlapSeconds = max(0.0, (float) config($prefix.'.overlap_seconds', 2.0));
+        $maxChunks = (int) config($prefix.'.max_chunks', $provider === 'cohere_local' ? 0 : 8);
 
         if ($minAudioSeconds <= 0 || $durationSeconds < $minAudioSeconds) {
             return [];
         }
 
-        $firstSeconds = max(0, (int) config('subtitles.transcription.chunking.first_seconds', 15));
+        $firstSeconds = max(0, (int) config($prefix.'.first_seconds', 15));
         $firstSeconds = min($firstSeconds, $targetSeconds, $durationSeconds / 2);
-        $secondSeconds = $firstSeconds > 0 && $maxChunks > 2
-            ? min(max(0, (int) config('subtitles.transcription.chunking.second_seconds', 20)), $targetSeconds, ($durationSeconds - $firstSeconds) / 2)
+        $secondSeconds = $firstSeconds > 0 && ($maxChunks === 0 || $maxChunks > 2)
+            ? min(max(0, (int) config($prefix.'.second_seconds', 20)), $targetSeconds, ($durationSeconds - $firstSeconds) / 2)
             : 0;
         $openingCount = (int) ($firstSeconds > 0) + (int) ($secondSeconds > 0);
-        $chunkCount = min($maxChunks, $firstSeconds > 0
+        $rawChunkCount = $firstSeconds > 0
             ? $openingCount + (int) ceil(($durationSeconds - $firstSeconds - $secondSeconds) / $targetSeconds)
-            : (int) ceil($durationSeconds / $targetSeconds));
+            : (int) ceil($durationSeconds / $targetSeconds);
+        $chunkCount = $maxChunks > 0 ? min($maxChunks, $rawChunkCount) : $rawChunkCount;
 
         if ($chunkCount < 2) {
             return [];

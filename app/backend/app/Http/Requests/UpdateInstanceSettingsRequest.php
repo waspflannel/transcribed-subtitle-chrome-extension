@@ -2,8 +2,10 @@
 
 namespace App\Http\Requests;
 
+use App\Services\Transcription\CohereLanguageSupport;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
 
 class UpdateInstanceSettingsRequest extends FormRequest
 {
@@ -24,6 +26,8 @@ class UpdateInstanceSettingsRequest extends FormRequest
     {
         $rules = [
             'providers' => ['sometimes', 'array:openai,cerebras,elevenlabs,claude,anthropic'],
+            'transcriptionProvider' => ['sometimes', 'string', Rule::in(['elevenlabs', 'cohere_local'])],
+            'cohereModel' => ['sometimes', 'string', Rule::in(CohereLanguageSupport::MODELS)],
             'retentionDays' => ['sometimes', 'nullable', 'integer', 'min:1', 'max:36500'],
         ];
         foreach (['openai', 'cerebras', 'elevenlabs', 'claude', 'anthropic'] as $provider) {

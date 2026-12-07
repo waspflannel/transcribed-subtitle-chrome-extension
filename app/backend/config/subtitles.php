@@ -65,6 +65,7 @@ return [
     ],
 
     'transcription' => [
+        'provider' => env('SUBTITLE_TRANSCRIPTION_PROVIDER', 'elevenlabs'),
         // Compare with upload on representative audio before changing the default.
         'ingestion_mode' => env('SUBTITLE_TRANSCRIPTION_INGESTION_MODE', 'upload'),
         'timeout_seconds' => (int) env('ELEVENLABS_TRANSCRIPTION_TIMEOUT_SECONDS', 600),
@@ -82,6 +83,23 @@ return [
             'target_seconds' => (int) env('SUBTITLE_TRANSCRIPTION_CHUNK_TARGET_SECONDS', 60),
             'overlap_seconds' => (float) env('SUBTITLE_TRANSCRIPTION_CHUNK_OVERLAP_SECONDS', 2.0),
             'max_chunks' => (int) env('SUBTITLE_TRANSCRIPTION_CHUNK_MAX_CHUNKS', 8),
+        ],
+    ],
+
+    'cohere' => [
+        'url' => env('COHERE_ASR_URL', 'http://127.0.0.1:8787'),
+        'token' => env('COHERE_ASR_TOKEN'),
+        'model' => env('SUBTITLE_COHERE_MODEL', 'cohere-transcribe-2.0-nano'),
+        'backend' => env('SUBTITLE_COHERE_BACKEND', 'auto'),
+        'fallback_to_elevenlabs' => (bool) env('SUBTITLE_COHERE_FALLBACK_ELEVENLABS', true),
+        'timeout_seconds' => (int) env('COHERE_ASR_TIMEOUT_SECONDS', 120),
+        'chunking' => [
+            'first_seconds' => (int) env('SUBTITLE_COHERE_FIRST_SECONDS', 6),
+            'second_seconds' => (int) env('SUBTITLE_COHERE_SECOND_SECONDS', 15),
+            'min_audio_seconds' => (int) env('SUBTITLE_COHERE_MIN_AUDIO_SECONDS', 12),
+            'target_seconds' => (int) env('SUBTITLE_COHERE_TARGET_SECONDS', 25),
+            'overlap_seconds' => (float) env('SUBTITLE_COHERE_OVERLAP_SECONDS', 1.5),
+            'max_chunks' => (int) env('SUBTITLE_COHERE_MAX_CHUNKS', 0),
         ],
     ],
 

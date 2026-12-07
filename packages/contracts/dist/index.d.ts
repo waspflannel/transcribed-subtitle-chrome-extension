@@ -49,6 +49,15 @@ export interface InstanceSettings {
       configured: boolean;
     };
   };
+  transcriptionProvider?: 'elevenlabs' | 'cohere_local';
+  cohereLocal?: {
+    available: boolean;
+    configured: boolean;
+    model: string;
+    backend?: string;
+    device?: string;
+    languages: string[];
+  };
   retentionDays: number | null;
 }
 
@@ -71,6 +80,8 @@ export interface UpdateInstanceSettings {
       apiKey?: string | null;
     };
   };
+  transcriptionProvider?: 'elevenlabs' | 'cohere_local';
+  cohereModel?: 'cohere-transcribe-2.0' | 'cohere-transcribe-2.0-nano';
   retentionDays?: number | null;
 }
 
@@ -309,6 +320,14 @@ export type CreateSubtitleJobRequest = {
    * Codex fast service tier, or Claude API fast mode on Opus 5.5, Opus 5 and Opus 4.8. Omitted for other providers.
    */
   aiFastMode?: boolean;
+  /**
+   * Preferred speech-to-text provider for this job.
+   */
+  transcriptionProvider?: 'elevenlabs' | 'cohere_local';
+  /**
+   * Optional transcription model pinned at job creation.
+   */
+  transcriptionModel?: 'scribe_v3' | 'cohere-transcribe-2.0' | 'cohere-transcribe-2.0-nano';
 };
 
 // Source: schemas/learning-token-request.schema.json
@@ -749,6 +768,7 @@ export type JobResponse = {
     | 'generation_cancelled'
     | 'generation_not_cancellable'
     | 'transcription_failed'
+    | 'transcription_language_unsupported'
     | 'enrichment_failed'
     | 'rate_limited'
     | 'not_found'
@@ -773,6 +793,14 @@ export type JobResponse = {
    * Pinned Codex fast mode. Absent on older jobs means false.
    */
   aiFastMode?: boolean;
+  /**
+   * Resolved speech-to-text provider pinned for this job.
+   */
+  transcriptionProvider?: 'elevenlabs' | 'cohere_local';
+  /**
+   * Resolved speech-to-text model pinned for this job.
+   */
+  transcriptionModel?: string;
 };
 
 // Source: schemas/subtitle-job-history-response.schema.json
@@ -916,6 +944,7 @@ export type SubtitleJobHistoryItem = {
     | 'generation_cancelled'
     | 'generation_not_cancellable'
     | 'transcription_failed'
+    | 'transcription_language_unsupported'
     | 'enrichment_failed'
     | 'rate_limited'
     | 'not_found'
@@ -1130,6 +1159,8 @@ export type SubtitleJobHistoryItem = {
    * Pinned Codex fast mode. Absent on older jobs means false.
    */
   aiFastMode?: boolean;
+  transcriptionProvider?: 'elevenlabs' | 'cohere_local';
+  transcriptionModel?: string;
 };
 
 export interface SubtitleJobHistoryResponse {
@@ -1519,6 +1550,7 @@ export interface ErrorObject {
     | 'generation_cancelled'
     | 'generation_not_cancellable'
     | 'transcription_failed'
+    | 'transcription_language_unsupported'
     | 'enrichment_failed'
     | 'rate_limited'
     | 'not_found'

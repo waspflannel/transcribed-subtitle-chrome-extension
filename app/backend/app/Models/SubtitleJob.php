@@ -27,6 +27,9 @@ class SubtitleJob extends Model
         'ai_provider',
         'ai_model',
         'ai_fast_mode',
+        'transcription_provider',
+        'transcription_model',
+        'playhead_seconds',
         'include_romanization',
         'include_translation',
         'transcription_ingestion_mode',
@@ -76,6 +79,7 @@ class SubtitleJob extends Model
             'use_creator_captions' => 'boolean',
             'progress_percent' => 'integer',
             'video_duration_seconds' => 'integer',
+            'playhead_seconds' => 'integer',
         ];
     }
 }

@@ -12,6 +12,7 @@ export interface LanguageOption {
   label: string;
   tier: LanguageTier;
   sourceOnly?: boolean;
+  cohereSupported?: boolean;
   aliases?: readonly string[];
 }
 
@@ -30,6 +31,13 @@ export const DEFAULT_TARGET_LANGUAGE: TargetLanguage = 'eng';
 
 const sourceLanguageCodes = new Set(SOURCE_LANGUAGE_OPTIONS.map((language) => language.code));
 const targetLanguageCodes = new Set(TARGET_LANGUAGE_OPTIONS.map((language) => language.code));
+const cohereLanguageCodes = new Set(
+  languages.filter((language) => language.cohereSupported === true).map((language) => language.code),
+);
+
+export function isCohereSupportedLanguage(code: string | null | undefined): boolean {
+  return code === 'auto' || (typeof code === 'string' && cohereLanguageCodes.has(code));
+}
 export function isSourceLanguage(value: unknown): value is SourceLanguage {
   return typeof value === 'string' && sourceLanguageCodes.has(value);
 }

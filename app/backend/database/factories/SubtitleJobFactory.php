@@ -32,6 +32,8 @@ class SubtitleJobFactory extends Factory
             'processing_version' => SubtitleJobService::processingVersionFor(true, false),
             'ai_provider' => SubtitleModel::provider(),
             'ai_model' => SubtitleModel::model(),
+            'transcription_provider' => 'elevenlabs',
+            'transcription_model' => (string) config('ai.providers.eleven.models.transcription.default', 'scribe_v3'),
             'include_romanization' => true,
             'include_translation' => false,
             'status' => 'running',

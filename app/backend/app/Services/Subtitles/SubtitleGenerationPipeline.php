@@ -20,6 +20,8 @@ use App\Services\Languages\LanguageCatalog;
 use App\Services\Text\SubtitleText;
 use App\Services\Transcription\ElevenLabsScribeTranscriptionService;
 use App\Services\Transcription\TimestampedTranscript;
+use App\Services\Transcription\TranscriptionProvider;
+use App\Services\Transcription\TranscriptionProviderResolver;
 use App\Services\Transcription\VideoTranscriptCache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -99,8 +101,13 @@ class SubtitleGenerationPipeline
             }
             // A cached transcript for this video makes acquire, optimize, and
             // transcribe unnecessary -- roughly 45% of a job's wall time.
-            $cached = $this->transcriptCache->find($job->youtube_video_id, $job->source_language,
-                $job->transcription_ingestion_mode);
+            $cached = $this->transcriptCache->find(
+                $job->youtube_video_id,
+                $job->source_language,
+                $job->transcription_ingestion_mode,
+                $job->transcription_provider ?: 'elevenlabs',
+                $job->transcription_model,
+            );
 
             if ($cached !== null) {
                 $stage = 'transcribing';
@@ -124,13 +131,19 @@ class SubtitleGenerationPipeline
                 videoId: $job->youtube_video_id,
             );
 
+            $provider = $this->transcriptionProviderForJob($job);
             $chunkPlan = [];
-            $inlineDirect = config('subtitles.audio_preparation.inline_direct_optimization', true)
-                && config('subtitles.audio_preparation.direct_chunks', false)
-                && $audio->mimeType === 'audio/mp4'
-                && ($chunkPlan = $this->chunker->plan($audio->durationSeconds)) !== [];
+            $usesCohereSlices = $provider->providerId() === 'cohere_local' && $provider->supportsDirectAudioSlices();
+            $inlineDirect = $usesCohereSlices
+                || (config('subtitles.audio_preparation.inline_direct_optimization', true)
+                    && config('subtitles.audio_preparation.direct_chunks', false)
+                    && $audio->mimeType === 'audio/mp4'
+                    && ($chunkPlan = $this->chunker->plan($audio->durationSeconds, $provider->providerId())) !== []);
             if ($inlineDirect) {
-                $this->transcriptionService->assertAudioCanBePrepared($audio);
+                $provider->assertAudioCanBePrepared($audio);
+                if ($chunkPlan === []) {
+                    $chunkPlan = $this->chunker->plan($audio->durationSeconds, $provider->providerId());
+                }
             }
 
             $continued = DB::transaction(function () use ($subtitleJobId, $runId, $audio, $audioStartedAtMs, $inlineDirect, $chunkPlan): bool {
@@ -145,7 +158,10 @@ class SubtitleGenerationPipeline
                 $this->telemetry->recordStageCompleted($currentJob, 'acquiring-audio', $audioStartedAtMs);
 
                 if ($inlineDirect) {
-                    $chunkJobs = $this->buildChunkJobs($subtitleJobId, $runId, $audio, $chunkPlan);
+                    $chunks = $chunkPlan === []
+                        ? [['audioStart' => 0.0, 'nominalStart' => 0.0, 'nominalEnd' => null, 'audioEnd' => null]]
+                        : $chunkPlan;
+                    $chunkJobs = $this->buildChunkJobs($subtitleJobId, $runId, $audio, $chunks);
                     $this->persistTranscriptionPlanAndMarkTranscribing(
                         $currentJob,
                         $audio,
@@ -262,15 +278,19 @@ class SubtitleGenerationPipeline
             $audioOptimizationStartedAtMs = $this->telemetry->currentTimeMs();
             // Direct seeking shifts WebM/Opus audio by its codec delay. Keep
             // that source on the whole-file normalization path.
-            $directChunks = config('subtitles.audio_preparation.direct_chunks', false)
-                && $audio->mimeType === 'audio/mp4'
-                && $this->chunker->plan($audio->durationSeconds) !== [];
+            $provider = $this->transcriptionProviderForJob($job);
+            $usesCohereSlices = ($job->transcription_provider ?: 'elevenlabs') === 'cohere_local'
+                && $provider->supportsDirectAudioSlices();
+            $directChunks = $usesCohereSlices
+                || (config('subtitles.audio_preparation.direct_chunks', false)
+                    && $audio->mimeType === 'audio/mp4'
+                    && $this->chunker->plan($audio->durationSeconds, $job->transcription_provider) !== []);
             if ($directChunks) {
-                $this->transcriptionService->assertAudioCanBePrepared($audio);
+                $provider->assertAudioCanBePrepared($audio);
             }
-            $preparedAudio = $directChunks ? $audio : $this->transcriptionService->prepareAudio($audio);
+            $preparedAudio = $directChunks ? $audio : $provider->prepareAudio($audio);
             $stage = 'transcribing';
-            $chunkPlan = $this->chunker->plan($preparedAudio->durationSeconds);
+            $chunkPlan = $this->chunker->plan($preparedAudio->durationSeconds, $job->transcription_provider);
             $chunks = $chunkPlan === []
                 ? [['audioStart' => 0.0, 'nominalStart' => 0.0, 'nominalEnd' => null, 'audioEnd' => null]]
                 : $chunkPlan;
@@ -389,7 +409,11 @@ class SubtitleGenerationPipeline
 
         $this->telemetry->recordQueueWait($job, 'transcribing', null, $queuedAtMs);
 
-        if ($chunkAudio !== null && $audioEndSeconds !== null) {
+        $provider = $this->transcriptionProviderForJob($job);
+        $directSlices = ($job->transcription_provider ?: 'elevenlabs') === 'cohere_local'
+            && $provider->supportsDirectAudioSlices();
+
+        if ($chunkAudio !== null && $audioEndSeconds !== null && ! $directSlices) {
             $preparationStartedAtMs = $this->telemetry->currentTimeMs();
             $chunkAudio = $this->chunker->extractChunk($chunkAudio, $chunkIndex, $audioStartSeconds, $audioEndSeconds);
             $job = $this->loadRunningJob($subtitleJobId, $runId);
@@ -407,7 +431,13 @@ class SubtitleGenerationPipeline
             }
             $payload = $this->transcriptionService->transcribeYouTube($job->youtube_video_id, $job->source_language, job: $job);
         } else {
-            $payload = $this->transcriptionService->transcribeChunk($chunkAudio, $job->source_language, job: $job);
+            $payload = $provider->transcribeChunk(
+                $chunkAudio,
+                $job->source_language,
+                job: $job,
+                startSeconds: $audioStartSeconds,
+                endSeconds: $audioEndSeconds,
+            );
         }
 
         $this->telemetry->recordTranscriptionChunkCompleted($job, $chunkIndex, $requestStartedAtMs, $chunkAudio?->sizeBytes);
@@ -801,6 +831,8 @@ class SubtitleGenerationPipeline
                 transcript: $transcript,
                 audioDurationSeconds: $durationSeconds,
                 ingestionMode: $job->transcription_ingestion_mode,
+                transcriptionProvider: $job->transcription_provider ?: 'elevenlabs',
+                transcriptionModel: $job->transcription_model,
             );
         } catch (Throwable $exception) {
             Log::warning('backend.transcript_cache_write_failed', [
@@ -937,5 +969,10 @@ class SubtitleGenerationPipeline
             'error_code' => null,
             'error_message' => null,
         ]);
+    }
+
+    private function transcriptionProviderForJob(SubtitleJob $job): TranscriptionProvider
+    {
+        return app(TranscriptionProviderResolver::class)->forProvider($job->transcription_provider ?: 'elevenlabs');
     }
 }

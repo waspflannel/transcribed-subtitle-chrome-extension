@@ -15,13 +15,34 @@ use Illuminate\Support\Facades\Log;
 use Laravel\Ai\Enums\Lab;
 use Throwable;
 
-class ElevenLabsScribeTranscriptionService
+class ElevenLabsScribeTranscriptionService implements TranscriptionProvider
 {
     public function __construct(
         private readonly ScribeTranscriptNormalizer $normalizer,
         private readonly ElevenLabsScribeAudioPreparer $audioPreparer,
         private readonly ScribeChunkPayloadMerger $chunkMerger,
+        private readonly ?WordPayloadNormalizer $payloadNormalizer = null,
     ) {}
+
+    public function providerId(): string
+    {
+        return 'elevenlabs';
+    }
+
+    public function defaultModel(): string
+    {
+        return (string) config('ai.providers.eleven.models.transcription.default', 'scribe_v3');
+    }
+
+    public function supportsLanguage(string $sourceLanguage): bool
+    {
+        return true;
+    }
+
+    public function supportsDirectAudioSlices(): bool
+    {
+        return false;
+    }
 
     public function prepareAudio(TemporaryAudioFile $audio): TemporaryAudioFile
     {
@@ -44,8 +65,13 @@ class ElevenLabsScribeTranscriptionService
      *
      * @return array<string, mixed>
      */
-    public function transcribeChunk(TemporaryAudioFile $audio, string $sourceLanguage, ?SubtitleJob $job = null): array
-    {
+    public function transcribeChunk(
+        TemporaryAudioFile $audio,
+        string $sourceLanguage,
+        ?SubtitleJob $job = null,
+        ?float $startSeconds = null,
+        ?float $endSeconds = null,
+    ): array {
         $this->assertSupportedAudioMime($audio);
 
         return $this->transcribeSource($audio, $sourceLanguage, $job);
@@ -243,87 +269,9 @@ class ElevenLabsScribeTranscriptionService
         string $model,
         array $context,
     ): array {
-        $words = $payload['words'] ?? null;
+        $normalizer = $this->payloadNormalizer ?? new WordPayloadNormalizer;
 
-        if (! is_array($words) || ! array_is_list($words)) {
-            $this->failInvalidProviderPayload($provider, $model, 'missing_words', $context);
-        }
-
-        $normalizedWords = [];
-
-        foreach ($words as $index => $word) {
-            if (! is_array($word) || ! is_string($word['text'] ?? null) || ! is_string($word['type'] ?? null)) {
-                $this->failInvalidProviderPayload($provider, $model, 'invalid_word', $context, $index);
-            }
-
-            $normalized = [
-                'text' => $word['text'],
-                'type' => $word['type'],
-            ];
-            $logprob = $word['logprob'] ?? null;
-            if (is_numeric($logprob) && is_finite((float) $logprob) && (float) $logprob <= 0) {
-                $normalized['logprob'] = (float) $logprob;
-            }
-
-            // Scribe permits paired null timings for untimed words/events.
-            if (($word['start'] ?? null) === null && ($word['end'] ?? null) === null) {
-                unset($word['start'], $word['end']);
-            }
-            $hasStart = array_key_exists('start', $word);
-            $hasEnd = array_key_exists('end', $word);
-
-            if ($hasStart !== $hasEnd || ($hasStart && (! is_numeric($word['start']) || ! is_numeric($word['end'])))) {
-                $this->failInvalidProviderPayload($provider, $model, 'invalid_word_timing', $context, $index);
-            }
-
-            if ($hasStart) {
-                $start = (float) $word['start'];
-                $end = (float) $word['end'];
-
-                if (! is_finite($start) || ! is_finite($end) || $start < 0 || $end < $start) {
-                    $this->failInvalidProviderPayload($provider, $model, 'invalid_word_timing', $context, $index);
-                }
-
-                $normalized['start'] = $start;
-                $normalized['end'] = $end;
-            }
-
-            $normalizedWords[] = $normalized;
-        }
-
-        $normalizedPayload = ['words' => $normalizedWords];
-        $language = $payload['language_code'] ?? null;
-
-        if (is_string($language) && trim($language) !== '') {
-            $normalizedPayload['language_code'] = trim($language);
-        }
-
-        $probability = $payload['language_probability'] ?? null;
-        if (is_numeric($probability) && is_finite((float) $probability) && $probability >= 0 && $probability <= 1) {
-            $normalizedPayload['language_probability'] = (float) $probability;
-        }
-
-        return $normalizedPayload;
-    }
-
-    /**
-     * @param  array<string, mixed>  $context
-     */
-    private function failInvalidProviderPayload(
-        Lab $provider,
-        string $model,
-        string $reason,
-        array $context,
-        ?int $wordIndex = null,
-    ): never {
-        throw SubtitleProcessingException::transcriptionFailed('Transcription provider returned an invalid response.', [
-            'provider' => $provider->value,
-            'adapter' => 'elevenlabs-http',
-            'model' => $model,
-            'reason' => $reason,
-            ...($wordIndex === null ? [] : ['word_index' => $wordIndex]),
-            ...$context,
-        ]);
+        return $normalizer->normalize($payload, $provider->value, 'elevenlabs-http', $model, $context);
     }
 
     /**

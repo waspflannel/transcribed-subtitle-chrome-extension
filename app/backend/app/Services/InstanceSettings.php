@@ -9,6 +9,8 @@ use App\Models\SubtitleTrack;
 use App\Services\ClaudeCode\ClaudeAccountService;
 use App\Services\ClaudeCode\ClaudeCodeService;
 use App\Services\Codex\CodexService;
+use App\Services\Transcription\CohereLanguageSupport;
+use App\Services\Transcription\CohereLocalTranscriptionService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Laravel\Ai\AiManager;
@@ -40,6 +42,23 @@ class InstanceSettings
                 app(AiManager::class)->forgetInstance($provider === 'elevenlabs' ? 'eleven' : $provider);
             }
         }
+
+        $cohereModel = $values['cohereModel'] ?? null;
+        if (is_string($cohereModel) && in_array($cohereModel, CohereLanguageSupport::MODELS, true)) {
+            config(['subtitles.cohere.model' => $cohereModel]);
+        }
+    }
+
+    public function transcriptionProvider(): string
+    {
+        $stored = $this->stored()['transcriptionProvider'] ?? null;
+        if (is_string($stored) && in_array($stored, ['elevenlabs', 'cohere_local'], true)) {
+            return $stored;
+        }
+
+        $configured = (string) config('subtitles.transcription.provider', 'elevenlabs');
+
+        return in_array($configured, ['elevenlabs', 'cohere_local'], true) ? $configured : 'elevenlabs';
     }
 
     public function summary(): array
@@ -56,7 +75,12 @@ class InstanceSettings
         // A Claude sign-in counts the same as a pasted setup-token.
         $providers['claude']['configured'] = $providers['claude']['configured'] || app(ClaudeAccountService::class)->connected();
 
-        return ['providers' => $providers, 'retentionDays' => $this->retentionDays()];
+        return [
+            'providers' => $providers,
+            'transcriptionProvider' => $this->transcriptionProvider(),
+            'cohereLocal' => app(CohereLocalTranscriptionService::class)->healthSummary(),
+            'retentionDays' => $this->retentionDays(),
+        ];
     }
 
     public function update(array $patch): array
@@ -71,6 +95,12 @@ class InstanceSettings
                     }
                     $values['providers'][$provider][$field] = $value;
                 }
+            }
+            if (isset($patch['transcriptionProvider']) && in_array($patch['transcriptionProvider'], ['elevenlabs', 'cohere_local'], true)) {
+                $values['transcriptionProvider'] = $patch['transcriptionProvider'];
+            }
+            if (isset($patch['cohereModel']) && in_array($patch['cohereModel'], CohereLanguageSupport::MODELS, true)) {
+                $values['cohereModel'] = $patch['cohereModel'];
             }
             if (array_key_exists('retentionDays', $patch)) {
                 $values['retentionDays'] = $patch['retentionDays'];
@@ -88,11 +118,26 @@ class InstanceSettings
         return $this->summary();
     }
 
-    public function requireGenerationKeys(string $selection): void
+    public function requireGenerationKeys(string $selection, ?string $transcriptionProvider = null, ?string $sourceLanguage = null): void
     {
-        foreach (['elevenlabs', $selection] as $provider) {
-            $this->requireProviderKey($provider);
+        $effectiveTranscription = $transcriptionProvider ?? $this->transcriptionProvider();
+        if ($effectiveTranscription === 'cohere_local') {
+            if ($sourceLanguage !== null && ! CohereLanguageSupport::supports($sourceLanguage)) {
+                if (! config('subtitles.cohere.fallback_to_elevenlabs', true)) {
+                    throw new SubtitleProcessingException('transcription_language_unsupported', 'Cohere Transcribe 2 does not support this language.', 422);
+                }
+                $this->requireProviderKey('elevenlabs');
+            } else {
+                $health = app(CohereLocalTranscriptionService::class)->healthSummary();
+                if (! $health['configured'] && (! config('subtitles.cohere.fallback_to_elevenlabs', true) || blank(config('ai.providers.eleven.key')))) {
+                    throw new SubtitleProcessingException('provider_unavailable', 'Local Cohere ASR sidecar is not ready. Start the sidecar or configure ElevenLabs.', 503);
+                }
+            }
+        } else {
+            $this->requireProviderKey('elevenlabs');
         }
+
+        $this->requireProviderKey($selection);
     }
 
     public function requireProviderKey(string $provider): void

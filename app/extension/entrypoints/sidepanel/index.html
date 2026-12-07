@@ -181,6 +181,25 @@
               <p class="pad status-line" role="status" aria-live="polite" data-instance-settings-status></p>
             </form>
             <div class="rows">
+              <details class="prow" data-transcription-engine>
+                <summary class="row">
+                  <span class="row-key"><b data-i18n="Transcription engine">Transcription engine</b><small data-transcription-summary>ElevenLabs Scribe</small></span>
+                  <span class="spacer"></span>
+                  <span class="row-status" data-transcription-badge></span>
+                  <span class="chev" data-icon="chevron" aria-hidden="true"></span>
+                </summary>
+                <div class="prow-body stack">
+                  <div class="seg" role="group" aria-label="Transcription engine" data-transcription-provider-group>
+                    <button type="button" data-transcription-choice="elevenlabs" aria-pressed="true">ElevenLabs</button>
+                    <button type="button" data-transcription-choice="cohere_local" aria-pressed="false">Cohere 2 (Local)</button>
+                  </div>
+                  <div class="seg" role="group" aria-label="Cohere model" data-cohere-model-group hidden>
+                    <button type="button" data-cohere-model="cohere-transcribe-2.0-nano" aria-pressed="true">2.0 Nano (Fast)</button>
+                    <button type="button" data-cohere-model="cohere-transcribe-2.0" aria-pressed="false">2.0 (2B)</button>
+                  </div>
+                  <p class="microcopy" data-cohere-status></p>
+                </div>
+              </details>
               <details class="prow" data-codex-account>
                 <summary class="row">
                   <span class="row-key"><b data-i18n="Codex">Codex</b><small data-i18n="ChatGPT sign-in">ChatGPT sign-in</small></span>

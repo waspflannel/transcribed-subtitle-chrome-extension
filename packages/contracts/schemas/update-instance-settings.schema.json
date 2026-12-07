@@ -82,6 +82,20 @@
       },
       "required": []
     },
+    "transcriptionProvider": {
+      "type": "string",
+      "enum": [
+        "elevenlabs",
+        "cohere_local"
+      ]
+    },
+    "cohereModel": {
+      "type": "string",
+      "enum": [
+        "cohere-transcribe-2.0",
+        "cohere-transcribe-2.0-nano"
+      ]
+    },
     "retentionDays": {
       "type": [
         "integer",

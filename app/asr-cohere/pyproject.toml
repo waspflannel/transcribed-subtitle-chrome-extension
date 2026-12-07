@@ -1,0 +1,49 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cohere-asr-sidecar"
+version = "0.1.0"
+description = "Persistent local Cohere Transcribe 2 ASR and NLP sidecar for near-instant subtitle generation"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115,<1.0",
+    "pydantic>=2.9,<3.0",
+    "python-multipart>=0.0.12",
+    "uvicorn[standard]>=0.32,<1.0",
+]
+
+[project.optional-dependencies]
+torch = [
+    "numpy>=1.26",
+    "soundfile>=0.12",
+    "torch>=2.5",
+    "torchaudio>=2.5",
+    "transformers>=4.49",
+]
+onnx = [
+    "numpy>=1.26",
+    "onnxruntime>=1.20",
+    "soundfile>=0.12",
+    "transformers>=4.49",
+]
+nlp = [
+    "cutlet>=0.4",
+    "fugashi>=1.3",
+    "jieba>=0.42",
+    "pypinyin>=0.53",
+    "pythainlp>=5.0",
+    "unidic-lite>=1.0",
+]
+dev = [
+    "httpx>=0.27",
+    "pytest>=8.3",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["cohere_asr*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -30,6 +30,21 @@ services:
     volumes:
       - redis-data:/data
 
+  asr-cohere:
+    profiles: ["local-asr"]
+    build:
+      context: ./app/asr-cohere
+    ports:
+      - "127.0.0.1:8787:8787"
+    environment:
+      COHERE_ASR_PRELOAD: "true"
+      SUBTITLE_COHERE_MODEL: "${SUBTITLE_COHERE_MODEL:-cohere-transcribe-2.0-nano}"
+      SUBTITLE_COHERE_BACKEND: "${SUBTITLE_COHERE_BACKEND:-auto}"
+      SUBTITLE_AUDIO_TEMP_DIR: "/shared-audio"
+    volumes:
+      - audio-processing:/shared-audio
+
 volumes:
   postgres-data:
   redis-data:
+  audio-processing:

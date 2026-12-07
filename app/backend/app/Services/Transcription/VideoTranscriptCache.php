@@ -17,8 +17,13 @@ use Laravel\Ai\Enums\Lab;
  */
 class VideoTranscriptCache
 {
-    public function find(string $youtubeVideoId, string $requestedSourceLanguage, string $ingestionMode = 'upload'): ?CachedVideoTranscript
-    {
+    public function find(
+        string $youtubeVideoId,
+        string $requestedSourceLanguage,
+        string $ingestionMode = 'upload',
+        string $transcriptionProvider = 'elevenlabs',
+        ?string $transcriptionModel = null,
+    ): ?CachedVideoTranscript {
         if ($this->ttlDays() <= 0) {
             return null;
         }
@@ -26,7 +31,7 @@ class VideoTranscriptCache
         $entry = CachedVideoTranscript::query()
             ->where('youtube_video_id', $youtubeVideoId)
             ->where('requested_source_language', $requestedSourceLanguage)
-            ->where('transcription_model', $this->transcriptionModel($ingestionMode))
+            ->where('transcription_model', $this->transcriptionModel($ingestionMode, $transcriptionProvider, $transcriptionModel))
             ->where('expires_at', '>', now())
             ->first();
 
@@ -39,6 +44,8 @@ class VideoTranscriptCache
         TimestampedTranscript $transcript,
         int $audioDurationSeconds,
         string $ingestionMode = 'upload',
+        string $transcriptionProvider = 'elevenlabs',
+        ?string $transcriptionModel = null,
     ): void {
         if ($this->ttlDays() <= 0) {
             return;
@@ -50,7 +57,7 @@ class VideoTranscriptCache
             [
                 'youtube_video_id' => $youtubeVideoId,
                 'requested_source_language' => $requestedSourceLanguage,
-                'transcription_model' => $this->transcriptionModel($ingestionMode),
+                'transcription_model' => $this->transcriptionModel($ingestionMode, $transcriptionProvider, $transcriptionModel),
                 'audio_duration_seconds' => $audioDurationSeconds,
                 'payload' => json_encode([
                     'language' => $transcript->language,
@@ -101,11 +108,17 @@ class VideoTranscriptCache
         );
     }
 
-    private function transcriptionModel(string $ingestionMode): string
-    {
-        $model = SubtitleProcessingVersion::transcriptCacheModel(
-            trim((string) config('ai.providers.'.Lab::ElevenLabs->value.'.models.transcription.default')),
-        );
+    private function transcriptionModel(
+        string $ingestionMode,
+        string $transcriptionProvider = 'elevenlabs',
+        ?string $transcriptionModel = null,
+    ): string {
+        $resolvedModel = trim((string) ($transcriptionModel ?: match ($transcriptionProvider) {
+            'cohere_local' => config('subtitles.cohere.model', 'cohere-transcribe-2.0-nano'),
+            default => config('ai.providers.'.Lab::ElevenLabs->value.'.models.transcription.default'),
+        }));
+
+        $model = SubtitleProcessingVersion::transcriptCacheModel($resolvedModel, $transcriptionProvider);
 
         return $ingestionMode === 'upload' ? $model : $model.':'.$ingestionMode;
     }

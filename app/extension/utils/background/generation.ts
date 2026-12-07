@@ -7,6 +7,7 @@ import { getInstanceContext,type InstanceContext } from '../instance-context';
 import { DEFAULT_SUBTITLE_STATE,type BackgroundRequest,type PageSnapshot,type PanelState,type PartialSubtitleTrack,type SubtitleState } from '../messages';
 import { getExtensionSettings,getOrCreateInstallId,setSubtitleRecoveryBlocked,waitForExtensionSettingsWrites } from '../settings';
 import { CLAUDE_FAST_MODELS,type ExtensionSettings } from '../settings-model';
+import { isCohereSupportedLanguage } from '../languages';
 import { parseYoutubePage } from '../youtube';
 import { activeReadyTrackMatches,tombstoneLyricsCorrectionState } from './corrections';
 import { getPanelState } from './panel';
@@ -99,7 +100,18 @@ export async function generateSubtitlesFromPanel(youtubeVideoId: string, tabId: 
                 getPageSnapshotFromTab(activeTabId),
             ]);
             const providers = instanceSettings.providers;
-            if (!providers.elevenlabs.configured) {
+            const transcriptionProvider = instanceSettings.transcriptionProvider ?? 'elevenlabs';
+            const cohereReady = Boolean(instanceSettings.cohereLocal?.configured);
+            const cohereCoversLanguage = isCohereSupportedLanguage(settings.sourceLanguage);
+            if (transcriptionProvider === 'cohere_local') {
+                if (!cohereReady && !providers.elevenlabs.configured) {
+                    throw new SubtitleApiError('provider_unavailable', 'Start the local Cohere ASR sidecar or add an ElevenLabs API key in Settings.', 503);
+                }
+                if (!cohereCoversLanguage && !providers.elevenlabs.configured) {
+                    throw new SubtitleApiError('transcription_failed', 'Cohere Transcribe 2 does not support this language. Add an ElevenLabs key in Settings for fallback.', 422);
+                }
+            }
+            else if (!providers.elevenlabs.configured) {
                 throw new SubtitleApiError('provider_not_configured', 'Add the required provider keys in Settings before generating subtitles.', 422);
             }
             if (settings.aiProvider === 'codex') {

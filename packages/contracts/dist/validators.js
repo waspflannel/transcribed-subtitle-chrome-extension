@@ -1,7 +1,7 @@
 "use strict";
 export const apiError = validate20;
 const schema31 = {"$schema":"https://json-schema.org/draft/2020-12/schema","$id":"https://transcribed-subtitle-extension.local/schemas/api-error.schema.json","title":"ApiError","type":"object","additionalProperties":false,"required":["error"],"properties":{"error":{"$ref":"error-object.schema.json"},"requestId":{"type":"string","minLength":1,"description":"Backend log correlation ID when available."}}};
-const schema32 = {"$schema":"https://json-schema.org/draft/2020-12/schema","$id":"https://transcribed-subtitle-extension.local/schemas/error-object.schema.json","title":"ErrorObject","type":"object","additionalProperties":false,"required":["code","message"],"properties":{"code":{"type":"string","enum":["validation_failed","unauthorized","unsupported_video","audio_unavailable","audio_acquisition_failed","queue_publication_failed","generation_cancelled","generation_not_cancellable","transcription_failed","enrichment_failed","rate_limited","not_found","expired","lyrics_correction_in_progress","lyrics_incomplete","lyrics_do_not_match","lyrics_correction_failed","internal_error","provider_not_configured","provider_unavailable"]},"message":{"type":"string","minLength":1},"details":{"type":"object","additionalProperties":true,"properties":{"reason":{"type":"string","enum":["stale_track"]}}}}};
+const schema32 = {"$schema":"https://json-schema.org/draft/2020-12/schema","$id":"https://transcribed-subtitle-extension.local/schemas/error-object.schema.json","title":"ErrorObject","type":"object","additionalProperties":false,"required":["code","message"],"properties":{"code":{"type":"string","enum":["validation_failed","unauthorized","unsupported_video","audio_unavailable","audio_acquisition_failed","queue_publication_failed","generation_cancelled","generation_not_cancellable","transcription_failed","transcription_language_unsupported","enrichment_failed","rate_limited","not_found","expired","lyrics_correction_in_progress","lyrics_incomplete","lyrics_do_not_match","lyrics_correction_failed","internal_error","provider_not_configured","provider_unavailable"]},"message":{"type":"string","minLength":1},"details":{"type":"object","additionalProperties":true,"properties":{"reason":{"type":"string","enum":["stale_track"]}}}}};
 const func1 = (function ucs2length(str) {
     const len = str.length;
     let length = 0;
@@ -76,7 +76,7 @@ if(typeof data1 !== "string"){
 validate20.errors = [{instancePath:instancePath+"/error/code",schemaPath:"error-object.schema.json/properties/code/type",keyword:"type",params:{type: "string"},message:"must be string"}];
 return false;
 }
-if(!((((((((((((((((((((data1 === "validation_failed") || (data1 === "unauthorized")) || (data1 === "unsupported_video")) || (data1 === "audio_unavailable")) || (data1 === "audio_acquisition_failed")) || (data1 === "queue_publication_failed")) || (data1 === "generation_cancelled")) || (data1 === "generation_not_cancellable")) || (data1 === "transcription_failed")) || (data1 === "enrichment_failed")) || (data1 === "rate_limited")) || (data1 === "not_found")) || (data1 === "expired")) || (data1 === "lyrics_correction_in_progress")) || (data1 === "lyrics_incomplete")) || (data1 === "lyrics_do_not_match")) || (data1 === "lyrics_correction_failed")) || (data1 === "internal_error")) || (data1 === "provider_not_configured")) || (data1 === "provider_unavailable"))){
+if(!(((((((((((((((((((((data1 === "validation_failed") || (data1 === "unauthorized")) || (data1 === "unsupported_video")) || (data1 === "audio_unavailable")) || (data1 === "audio_acquisition_failed")) || (data1 === "queue_publication_failed")) || (data1 === "generation_cancelled")) || (data1 === "generation_not_cancellable")) || (data1 === "transcription_failed")) || (data1 === "transcription_language_unsupported")) || (data1 === "enrichment_failed")) || (data1 === "rate_limited")) || (data1 === "not_found")) || (data1 === "expired")) || (data1 === "lyrics_correction_in_progress")) || (data1 === "lyrics_incomplete")) || (data1 === "lyrics_do_not_match")) || (data1 === "lyrics_correction_failed")) || (data1 === "internal_error")) || (data1 === "provider_not_configured")) || (data1 === "provider_unavailable"))){
 validate20.errors = [{instancePath:instancePath+"/error/code",schemaPath:"error-object.schema.json/properties/code/enum",keyword:"enum",params:{allowedValues: schema32.properties.code.enum},message:"must be equal to one of the allowed values"}];
 return false;
 }
@@ -893,7 +893,7 @@ return errors === 0;
 validate22.evaluated = {"props":true,"dynamicProps":false,"dynamicItems":false};
 
 export const createSubtitleJobRequest = validate23;
-const schema35 = {"$schema":"https://json-schema.org/draft/2020-12/schema","$id":"https://transcribed-subtitle-extension.local/schemas/create-subtitle-job-request.schema.json","title":"CreateSubtitleJobRequest","type":"object","additionalProperties":false,"required":["youtubeVideoId","youtubeUrl","sourceLanguage","targetLanguage","includeRomanization","includeTranslation"],"properties":{"youtubeVideoId":{"type":"string","description":"Canonical 11-character YouTube video ID.","pattern":"^[A-Za-z0-9_-]{11}$"},"youtubeUrl":{"type":"string","format":"uri","description":"YouTube watch or Shorts URL captured by the extension for diagnostics and validation."},"videoDurationSeconds":{"type":"integer","minimum":1,"description":"Video duration in seconds."},"sourceLanguage":{"type":"string","enum":["auto","bel","bos","bul","cat","hrv","ces","dan","nld","eng","est","fin","fra","glg","deu","ell","hun","isl","ind","ita","jpn","kan","lav","mkd","msa","mal","nor","pol","por","ron","rus","slk","spa","swe","tur","ukr","vie","hye","aze","ben","yue","fil","kat","guj","hin","kaz","lit","mlt","cmn","mar","nep","ori","fas","srp","slv","swa","tam","tel","afr","ara","asm","ast","mya","hau","heb","jav","kor","kir","ltz","mri","oci","pan","tgk","tha","uzb","cym","amh","lug","ibo","gle","khm","kur","lao","mon","nso","pus","sna","snd","som","urd","wol","xho","yor","zul"],"description":"Learning/source language requested by the extension. Auto detect is source-only. Language choices are defined by languages.json."},"targetLanguage":{"type":"string","description":"Translation/target language requested by the extension. Auto detect is not allowed for target language.","enum":["bel","bos","bul","cat","hrv","ces","dan","nld","eng","est","fin","fra","glg","deu","ell","hun","isl","ind","ita","jpn","kan","lav","mkd","msa","mal","nor","pol","por","ron","rus","slk","spa","swe","tur","ukr","vie","hye","aze","ben","yue","fil","kat","guj","hin","kaz","lit","mlt","cmn","mar","nep","ori","fas","srp","slv","swa","tam","tel","afr","ara","asm","ast","mya","hau","heb","jav","kor","kir","ltz","mri","oci","pan","tgk","tha","uzb","cym","amh","lug","ibo","gle","khm","kur","lao","mon","nso","pus","sna","snd","som","urd","wol","xho","yor","zul"]},"includeRomanization":{"type":"boolean","description":"When true, backend may add cue and token romanization for non-Latin source text. When false, generation skips romanization."},"includeTranslation":{"type":"boolean","description":"When true, backend translates cue text into the selected target language. When false, translatedText remains the source text."},"forceRegenerate":{"type":"boolean","default":false,"description":"When true, rebuild a compatible completed track from the original transcription with fresh tokens, romanization, and translation. Original transcription may be cached; active jobs are still reused. Regeneration uses normal plan minutes."},"aiProvider":{"type":"string","enum":["openai","cerebras","codex","claude","anthropic"],"description":"The selected analysis provider stays pinned for this generation."},"aiModel":{"type":"string","minLength":1,"maxLength":128,"pattern":"^[A-Za-z0-9][A-Za-z0-9._-]*$","description":"Required for Codex (a model from the connected account), Claude subscription and Claude API (models listed below); omitted for other providers."},"aiFastMode":{"type":"boolean","default":false,"description":"Codex fast service tier, or Claude API fast mode on Opus 5.5, Opus 5 and Opus 4.8. Omitted for other providers."}},"allOf":[{"if":{"required":["aiProvider"],"properties":{"aiProvider":{"enum":["codex","claude","anthropic"]}}},"then":{"required":["aiModel"]},"else":{"not":{"required":["aiModel"]}}},{"if":{"required":["aiProvider"],"properties":{"aiProvider":{"enum":["codex","anthropic"]}}},"else":{"properties":{"aiFastMode":{"const":false}}}},{"if":{"required":["aiProvider"],"properties":{"aiProvider":{"const":"claude"}}},"then":{"properties":{"aiModel":{"enum":["opus","sonnet","haiku","claude-fable-5-1","claude-opus-5","claude-opus-4-8","claude-sonnet-5"]}}}},{"if":{"required":["aiProvider"],"properties":{"aiProvider":{"const":"anthropic"}}},"then":{"properties":{"aiModel":{"enum":["claude-opus-5-5","claude-sonnet-5-5","claude-haiku-5-5","claude-fable-5-1","claude-opus-5","claude-opus-4-8","claude-sonnet-5"]}}}},{"if":{"required":["aiProvider","aiFastMode"],"properties":{"aiProvider":{"const":"anthropic"},"aiFastMode":{"const":true}}},"then":{"properties":{"aiModel":{"enum":["claude-opus-5-5","claude-opus-5","claude-opus-4-8"]}}}}]};
+const schema35 = {"$schema":"https://json-schema.org/draft/2020-12/schema","$id":"https://transcribed-subtitle-extension.local/schemas/create-subtitle-job-request.schema.json","title":"CreateSubtitleJobRequest","type":"object","additionalProperties":false,"required":["youtubeVideoId","youtubeUrl","sourceLanguage","targetLanguage","includeRomanization","includeTranslation"],"properties":{"youtubeVideoId":{"type":"string","description":"Canonical 11-character YouTube video ID.","pattern":"^[A-Za-z0-9_-]{11}$"},"youtubeUrl":{"type":"string","format":"uri","description":"YouTube watch or Shorts URL captured by the extension for diagnostics and validation."},"videoDurationSeconds":{"type":"integer","minimum":1,"description":"Video duration in seconds."},"sourceLanguage":{"type":"string","enum":["auto","bel","bos","bul","cat","hrv","ces","dan","nld","eng","est","fin","fra","glg","deu","ell","hun","isl","ind","ita","jpn","kan","lav","mkd","msa","mal","nor","pol","por","ron","rus","slk","spa","swe","tur","ukr","vie","hye","aze","ben","yue","fil","kat","guj","hin","kaz","lit","mlt","cmn","mar","nep","ori","fas","srp","slv","swa","tam","tel","afr","ara","asm","ast","mya","hau","heb","jav","kor","kir","ltz","mri","oci","pan","tgk","tha","uzb","cym","amh","lug","ibo","gle","khm","kur","lao","mon","nso","pus","sna","snd","som","urd","wol","xho","yor","zul"],"description":"Learning/source language requested by the extension. Auto detect is source-only. Language choices are defined by languages.json."},"targetLanguage":{"type":"string","description":"Translation/target language requested by the extension. Auto detect is not allowed for target language.","enum":["bel","bos","bul","cat","hrv","ces","dan","nld","eng","est","fin","fra","glg","deu","ell","hun","isl","ind","ita","jpn","kan","lav","mkd","msa","mal","nor","pol","por","ron","rus","slk","spa","swe","tur","ukr","vie","hye","aze","ben","yue","fil","kat","guj","hin","kaz","lit","mlt","cmn","mar","nep","ori","fas","srp","slv","swa","tam","tel","afr","ara","asm","ast","mya","hau","heb","jav","kor","kir","ltz","mri","oci","pan","tgk","tha","uzb","cym","amh","lug","ibo","gle","khm","kur","lao","mon","nso","pus","sna","snd","som","urd","wol","xho","yor","zul"]},"includeRomanization":{"type":"boolean","description":"When true, backend may add cue and token romanization for non-Latin source text. When false, generation skips romanization."},"includeTranslation":{"type":"boolean","description":"When true, backend translates cue text into the selected target language. When false, translatedText remains the source text."},"forceRegenerate":{"type":"boolean","default":false,"description":"When true, rebuild a compatible completed track from the original transcription with fresh tokens, romanization, and translation. Original transcription may be cached; active jobs are still reused. Regeneration uses normal plan minutes."},"aiProvider":{"type":"string","enum":["openai","cerebras","codex","claude","anthropic"],"description":"The selected analysis provider stays pinned for this generation."},"aiModel":{"type":"string","minLength":1,"maxLength":128,"pattern":"^[A-Za-z0-9][A-Za-z0-9._-]*$","description":"Required for Codex (a model from the connected account), Claude subscription and Claude API (models listed below); omitted for other providers."},"aiFastMode":{"type":"boolean","default":false,"description":"Codex fast service tier, or Claude API fast mode on Opus 5.5, Opus 5 and Opus 4.8. Omitted for other providers."},"transcriptionProvider":{"type":"string","enum":["elevenlabs","cohere_local"],"description":"Preferred speech-to-text provider for this job."},"transcriptionModel":{"type":"string","enum":["scribe_v3","cohere-transcribe-2.0","cohere-transcribe-2.0-nano"],"description":"Optional transcription model pinned at job creation."}},"allOf":[{"if":{"required":["aiProvider"],"properties":{"aiProvider":{"enum":["codex","claude","anthropic"]}}},"then":{"required":["aiModel"]},"else":{"not":{"required":["aiModel"]}}},{"if":{"required":["aiProvider"],"properties":{"aiProvider":{"enum":["codex","anthropic"]}}},"else":{"properties":{"aiFastMode":{"const":false}}}},{"if":{"required":["aiProvider"],"properties":{"aiProvider":{"const":"claude"}}},"then":{"properties":{"aiModel":{"enum":["opus","sonnet","haiku","claude-fable-5-1","claude-opus-5","claude-opus-4-8","claude-sonnet-5"]}}}},{"if":{"required":["aiProvider"],"properties":{"aiProvider":{"const":"anthropic"}}},"then":{"properties":{"aiModel":{"enum":["claude-opus-5-5","claude-sonnet-5-5","claude-haiku-5-5","claude-fable-5-1","claude-opus-5","claude-opus-4-8","claude-sonnet-5"]}}}},{"if":{"required":["aiProvider","aiFastMode"],"properties":{"aiProvider":{"const":"anthropic"},"aiFastMode":{"const":true}}},"then":{"properties":{"aiModel":{"enum":["claude-opus-5-5","claude-opus-5","claude-opus-4-8"]}}}}]};
 const func14 = Object.prototype.hasOwnProperty;
 const pattern7 = new RegExp("^[A-Za-z0-9_-]{11}$", "u");
 
@@ -1585,6 +1585,42 @@ var valid16 = _errs55 === errors;
 else {
 var valid16 = true;
 }
+if(valid16){
+if(data.transcriptionProvider !== undefined){
+let data21 = data.transcriptionProvider;
+const _errs57 = errors;
+if(typeof data21 !== "string"){
+validate23.errors = [{instancePath:instancePath+"/transcriptionProvider",schemaPath:"#/properties/transcriptionProvider/type",keyword:"type",params:{type: "string"},message:"must be string"}];
+return false;
+}
+if(!((data21 === "elevenlabs") || (data21 === "cohere_local"))){
+validate23.errors = [{instancePath:instancePath+"/transcriptionProvider",schemaPath:"#/properties/transcriptionProvider/enum",keyword:"enum",params:{allowedValues: schema35.properties.transcriptionProvider.enum},message:"must be equal to one of the allowed values"}];
+return false;
+}
+var valid16 = _errs57 === errors;
+}
+else {
+var valid16 = true;
+}
+if(valid16){
+if(data.transcriptionModel !== undefined){
+let data22 = data.transcriptionModel;
+const _errs59 = errors;
+if(typeof data22 !== "string"){
+validate23.errors = [{instancePath:instancePath+"/transcriptionModel",schemaPath:"#/properties/transcriptionModel/type",keyword:"type",params:{type: "string"},message:"must be string"}];
+return false;
+}
+if(!(((data22 === "scribe_v3") || (data22 === "cohere-transcribe-2.0")) || (data22 === "cohere-transcribe-2.0-nano"))){
+validate23.errors = [{instancePath:instancePath+"/transcriptionModel",schemaPath:"#/properties/transcriptionModel/enum",keyword:"enum",params:{allowedValues: schema35.properties.transcriptionModel.enum},message:"must be equal to one of the allowed values"}];
+return false;
+}
+var valid16 = _errs59 === errors;
+}
+else {
+var valid16 = true;
+}
+}
+}
 }
 }
 }
@@ -2111,7 +2147,7 @@ if(typeof data0 !== "string"){
 validate25.errors = [{instancePath:instancePath+"/code",schemaPath:"#/properties/code/type",keyword:"type",params:{type: "string"},message:"must be string"}];
 return false;
 }
-if(!((((((((((((((((((((data0 === "validation_failed") || (data0 === "unauthorized")) || (data0 === "unsupported_video")) || (data0 === "audio_unavailable")) || (data0 === "audio_acquisition_failed")) || (data0 === "queue_publication_failed")) || (data0 === "generation_cancelled")) || (data0 === "generation_not_cancellable")) || (data0 === "transcription_failed")) || (data0 === "enrichment_failed")) || (data0 === "rate_limited")) || (data0 === "not_found")) || (data0 === "expired")) || (data0 === "lyrics_correction_in_progress")) || (data0 === "lyrics_incomplete")) || (data0 === "lyrics_do_not_match")) || (data0 === "lyrics_correction_failed")) || (data0 === "internal_error")) || (data0 === "provider_not_configured")) || (data0 === "provider_unavailable"))){
+if(!(((((((((((((((((((((data0 === "validation_failed") || (data0 === "unauthorized")) || (data0 === "unsupported_video")) || (data0 === "audio_unavailable")) || (data0 === "audio_acquisition_failed")) || (data0 === "queue_publication_failed")) || (data0 === "generation_cancelled")) || (data0 === "generation_not_cancellable")) || (data0 === "transcription_failed")) || (data0 === "transcription_language_unsupported")) || (data0 === "enrichment_failed")) || (data0 === "rate_limited")) || (data0 === "not_found")) || (data0 === "expired")) || (data0 === "lyrics_correction_in_progress")) || (data0 === "lyrics_incomplete")) || (data0 === "lyrics_do_not_match")) || (data0 === "lyrics_correction_failed")) || (data0 === "internal_error")) || (data0 === "provider_not_configured")) || (data0 === "provider_unavailable"))){
 validate25.errors = [{instancePath:instancePath+"/code",schemaPath:"#/properties/code/enum",keyword:"enum",params:{allowedValues: schema32.properties.code.enum},message:"must be equal to one of the allowed values"}];
 return false;
 }
@@ -2185,7 +2221,7 @@ return errors === 0;
 validate25.evaluated = {"props":true,"dynamicProps":false,"dynamicItems":false};
 
 export const instanceSettings = validate26;
-const schema39 = {"$schema":"https://json-schema.org/draft/2020-12/schema","$id":"https://transcribed-subtitle-extension.local/schemas/instance-settings.schema.json","title":"InstanceSettings","type":"object","additionalProperties":false,"properties":{"providers":{"type":"object","additionalProperties":false,"properties":{"openai":{"type":"object","additionalProperties":false,"required":["configured","model"],"properties":{"configured":{"type":"boolean"},"model":{"type":"string","minLength":1}}},"cerebras":{"type":"object","additionalProperties":false,"required":["configured","model"],"properties":{"configured":{"type":"boolean"},"model":{"type":"string","minLength":1}}},"elevenlabs":{"type":"object","additionalProperties":false,"required":["configured","model"],"properties":{"configured":{"type":"boolean"},"model":{"type":"string","minLength":1}}},"claude":{"type":"object","additionalProperties":false,"required":["configured","available"],"properties":{"configured":{"type":"boolean"},"available":{"type":"boolean"}}},"anthropic":{"type":"object","additionalProperties":false,"required":["configured"],"properties":{"configured":{"type":"boolean"}}}},"required":["openai","cerebras","elevenlabs","claude","anthropic"]},"retentionDays":{"type":["integer","null"],"minimum":1,"maximum":36500}},"required":["providers","retentionDays"]};
+const schema39 = {"$schema":"https://json-schema.org/draft/2020-12/schema","$id":"https://transcribed-subtitle-extension.local/schemas/instance-settings.schema.json","title":"InstanceSettings","type":"object","additionalProperties":false,"properties":{"providers":{"type":"object","additionalProperties":false,"properties":{"openai":{"type":"object","additionalProperties":false,"required":["configured","model"],"properties":{"configured":{"type":"boolean"},"model":{"type":"string","minLength":1}}},"cerebras":{"type":"object","additionalProperties":false,"required":["configured","model"],"properties":{"configured":{"type":"boolean"},"model":{"type":"string","minLength":1}}},"elevenlabs":{"type":"object","additionalProperties":false,"required":["configured","model"],"properties":{"configured":{"type":"boolean"},"model":{"type":"string","minLength":1}}},"claude":{"type":"object","additionalProperties":false,"required":["configured","available"],"properties":{"configured":{"type":"boolean"},"available":{"type":"boolean"}}},"anthropic":{"type":"object","additionalProperties":false,"required":["configured"],"properties":{"configured":{"type":"boolean"}}}},"required":["openai","cerebras","elevenlabs","claude","anthropic"]},"transcriptionProvider":{"type":"string","enum":["elevenlabs","cohere_local"]},"cohereLocal":{"type":"object","additionalProperties":false,"required":["available","configured","model","languages"],"properties":{"available":{"type":"boolean"},"configured":{"type":"boolean"},"model":{"type":"string","minLength":1},"backend":{"type":"string"},"device":{"type":"string"},"languages":{"type":"array","items":{"type":"string"}}}},"retentionDays":{"type":["integer","null"],"minimum":1,"maximum":36500}},"required":["providers","retentionDays"]};
 
 function validate26(data, {instancePath="", parentData, parentDataProperty, rootData=data, dynamicAnchors={}}={}){
 /*# sourceURL="https://transcribed-subtitle-extension.local/schemas/instance-settings.schema.json" */;
@@ -2208,7 +2244,7 @@ return false;
 else {
 const _errs1 = errors;
 for(const key0 in data){
-if(!((key0 === "providers") || (key0 === "retentionDays"))){
+if(!((((key0 === "providers") || (key0 === "transcriptionProvider")) || (key0 === "cohereLocal")) || (key0 === "retentionDays"))){
 validate26.errors = [{instancePath,schemaPath:"#/additionalProperties",keyword:"additionalProperties",params:{additionalProperty: key0},message:"must NOT have additional properties"}];
 return false;
 break;
@@ -2551,31 +2587,187 @@ else {
 var valid0 = true;
 }
 if(valid0){
-if(data.retentionDays !== undefined){
-let data15 = data.retentionDays;
+if(data.transcriptionProvider !== undefined){
+let data15 = data.transcriptionProvider;
 const _errs38 = errors;
-if((!(((typeof data15 == "number") && (!(data15 % 1) && !isNaN(data15))) && (isFinite(data15)))) && (data15 !== null)){
+if(typeof data15 !== "string"){
+validate26.errors = [{instancePath:instancePath+"/transcriptionProvider",schemaPath:"#/properties/transcriptionProvider/type",keyword:"type",params:{type: "string"},message:"must be string"}];
+return false;
+}
+if(!((data15 === "elevenlabs") || (data15 === "cohere_local"))){
+validate26.errors = [{instancePath:instancePath+"/transcriptionProvider",schemaPath:"#/properties/transcriptionProvider/enum",keyword:"enum",params:{allowedValues: schema39.properties.transcriptionProvider.enum},message:"must be equal to one of the allowed values"}];
+return false;
+}
+var valid0 = _errs38 === errors;
+}
+else {
+var valid0 = true;
+}
+if(valid0){
+if(data.cohereLocal !== undefined){
+let data16 = data.cohereLocal;
+const _errs40 = errors;
+if(errors === _errs40){
+if(data16 && typeof data16 == "object" && !Array.isArray(data16)){
+let missing7;
+if(((((data16.available === undefined) && (missing7 = "available")) || ((data16.configured === undefined) && (missing7 = "configured"))) || ((data16.model === undefined) && (missing7 = "model"))) || ((data16.languages === undefined) && (missing7 = "languages"))){
+validate26.errors = [{instancePath:instancePath+"/cohereLocal",schemaPath:"#/properties/cohereLocal/required",keyword:"required",params:{missingProperty: missing7},message:"must have required property '"+missing7+"'"}];
+return false;
+}
+else {
+const _errs42 = errors;
+for(const key7 in data16){
+if(!((((((key7 === "available") || (key7 === "configured")) || (key7 === "model")) || (key7 === "backend")) || (key7 === "device")) || (key7 === "languages"))){
+validate26.errors = [{instancePath:instancePath+"/cohereLocal",schemaPath:"#/properties/cohereLocal/additionalProperties",keyword:"additionalProperties",params:{additionalProperty: key7},message:"must NOT have additional properties"}];
+return false;
+break;
+}
+}
+if(_errs42 === errors){
+if(data16.available !== undefined){
+const _errs43 = errors;
+if(typeof data16.available !== "boolean"){
+validate26.errors = [{instancePath:instancePath+"/cohereLocal/available",schemaPath:"#/properties/cohereLocal/properties/available/type",keyword:"type",params:{type: "boolean"},message:"must be boolean"}];
+return false;
+}
+var valid7 = _errs43 === errors;
+}
+else {
+var valid7 = true;
+}
+if(valid7){
+if(data16.configured !== undefined){
+const _errs45 = errors;
+if(typeof data16.configured !== "boolean"){
+validate26.errors = [{instancePath:instancePath+"/cohereLocal/configured",schemaPath:"#/properties/cohereLocal/properties/configured/type",keyword:"type",params:{type: "boolean"},message:"must be boolean"}];
+return false;
+}
+var valid7 = _errs45 === errors;
+}
+else {
+var valid7 = true;
+}
+if(valid7){
+if(data16.model !== undefined){
+let data19 = data16.model;
+const _errs47 = errors;
+if(errors === _errs47){
+if(typeof data19 === "string"){
+if(func1(data19) < 1){
+validate26.errors = [{instancePath:instancePath+"/cohereLocal/model",schemaPath:"#/properties/cohereLocal/properties/model/minLength",keyword:"minLength",params:{limit: 1},message:"must NOT have fewer than 1 characters"}];
+return false;
+}
+}
+else {
+validate26.errors = [{instancePath:instancePath+"/cohereLocal/model",schemaPath:"#/properties/cohereLocal/properties/model/type",keyword:"type",params:{type: "string"},message:"must be string"}];
+return false;
+}
+}
+var valid7 = _errs47 === errors;
+}
+else {
+var valid7 = true;
+}
+if(valid7){
+if(data16.backend !== undefined){
+const _errs49 = errors;
+if(typeof data16.backend !== "string"){
+validate26.errors = [{instancePath:instancePath+"/cohereLocal/backend",schemaPath:"#/properties/cohereLocal/properties/backend/type",keyword:"type",params:{type: "string"},message:"must be string"}];
+return false;
+}
+var valid7 = _errs49 === errors;
+}
+else {
+var valid7 = true;
+}
+if(valid7){
+if(data16.device !== undefined){
+const _errs51 = errors;
+if(typeof data16.device !== "string"){
+validate26.errors = [{instancePath:instancePath+"/cohereLocal/device",schemaPath:"#/properties/cohereLocal/properties/device/type",keyword:"type",params:{type: "string"},message:"must be string"}];
+return false;
+}
+var valid7 = _errs51 === errors;
+}
+else {
+var valid7 = true;
+}
+if(valid7){
+if(data16.languages !== undefined){
+let data22 = data16.languages;
+const _errs53 = errors;
+if(errors === _errs53){
+if(Array.isArray(data22)){
+var valid8 = true;
+const len0 = data22.length;
+for(let i0=0; i0<len0; i0++){
+const _errs55 = errors;
+if(typeof data22[i0] !== "string"){
+validate26.errors = [{instancePath:instancePath+"/cohereLocal/languages/" + i0,schemaPath:"#/properties/cohereLocal/properties/languages/items/type",keyword:"type",params:{type: "string"},message:"must be string"}];
+return false;
+}
+var valid8 = _errs55 === errors;
+if(!valid8){
+break;
+}
+}
+}
+else {
+validate26.errors = [{instancePath:instancePath+"/cohereLocal/languages",schemaPath:"#/properties/cohereLocal/properties/languages/type",keyword:"type",params:{type: "array"},message:"must be array"}];
+return false;
+}
+}
+var valid7 = _errs53 === errors;
+}
+else {
+var valid7 = true;
+}
+}
+}
+}
+}
+}
+}
+}
+}
+else {
+validate26.errors = [{instancePath:instancePath+"/cohereLocal",schemaPath:"#/properties/cohereLocal/type",keyword:"type",params:{type: "object"},message:"must be object"}];
+return false;
+}
+}
+var valid0 = _errs40 === errors;
+}
+else {
+var valid0 = true;
+}
+if(valid0){
+if(data.retentionDays !== undefined){
+let data24 = data.retentionDays;
+const _errs57 = errors;
+if((!(((typeof data24 == "number") && (!(data24 % 1) && !isNaN(data24))) && (isFinite(data24)))) && (data24 !== null)){
 validate26.errors = [{instancePath:instancePath+"/retentionDays",schemaPath:"#/properties/retentionDays/type",keyword:"type",params:{type: schema39.properties.retentionDays.type},message:"must be integer,null"}];
 return false;
 }
-if(errors === _errs38){
-if((typeof data15 == "number") && (isFinite(data15))){
-if(data15 > 36500 || isNaN(data15)){
+if(errors === _errs57){
+if((typeof data24 == "number") && (isFinite(data24))){
+if(data24 > 36500 || isNaN(data24)){
 validate26.errors = [{instancePath:instancePath+"/retentionDays",schemaPath:"#/properties/retentionDays/maximum",keyword:"maximum",params:{comparison: "<=", limit: 36500},message:"must be <= 36500"}];
 return false;
 }
 else {
-if(data15 < 1 || isNaN(data15)){
+if(data24 < 1 || isNaN(data24)){
 validate26.errors = [{instancePath:instancePath+"/retentionDays",schemaPath:"#/properties/retentionDays/minimum",keyword:"minimum",params:{comparison: ">=", limit: 1},message:"must be >= 1"}];
 return false;
 }
 }
 }
 }
-var valid0 = _errs38 === errors;
+var valid0 = _errs57 === errors;
 }
 else {
 var valid0 = true;
+}
+}
 }
 }
 }
@@ -2592,8 +2784,8 @@ return errors === 0;
 validate26.evaluated = {"props":true,"dynamicProps":false,"dynamicItems":false};
 
 export const jobResponse = validate27;
-const schema40 = {"$schema":"https://json-schema.org/draft/2020-12/schema","$id":"https://transcribed-subtitle-extension.local/schemas/job-response.schema.json","title":"JobResponse","type":"object","additionalProperties":false,"required":["jobId","youtubeVideoId","sourceLanguage","targetLanguage","includeRomanization","includeTranslation","status","stage","progressPercent","createdAt","updatedAt","aiProvider","aiModel"],"properties":{"jobId":{"type":"string","format":"uuid"},"youtubeVideoId":{"type":"string","pattern":"^[A-Za-z0-9_-]{11}$"},"videoDurationSeconds":{"type":"integer","minimum":1,"description":"Video duration in seconds."},"sourceLanguage":{"type":"string","enum":["auto","bel","bos","bul","cat","hrv","ces","dan","nld","eng","est","fin","fra","glg","deu","ell","hun","isl","ind","ita","jpn","kan","lav","mkd","msa","mal","nor","pol","por","ron","rus","slk","spa","swe","tur","ukr","vie","hye","aze","ben","yue","fil","kat","guj","hin","kaz","lit","mlt","cmn","mar","nep","ori","fas","srp","slv","swa","tam","tel","afr","ara","asm","ast","mya","hau","heb","jav","kor","kir","ltz","mri","oci","pan","tgk","tha","uzb","cym","amh","lug","ibo","gle","khm","kur","lao","mon","nso","pus","sna","snd","som","urd","wol","xho","yor","zul"]},"targetLanguage":{"type":"string","enum":["bel","bos","bul","cat","hrv","ces","dan","nld","eng","est","fin","fra","glg","deu","ell","hun","isl","ind","ita","jpn","kan","lav","mkd","msa","mal","nor","pol","por","ron","rus","slk","spa","swe","tur","ukr","vie","hye","aze","ben","yue","fil","kat","guj","hin","kaz","lit","mlt","cmn","mar","nep","ori","fas","srp","slv","swa","tam","tel","afr","ara","asm","ast","mya","hau","heb","jav","kor","kir","ltz","mri","oci","pan","tgk","tha","uzb","cym","amh","lug","ibo","gle","khm","kur","lao","mon","nso","pus","sna","snd","som","urd","wol","xho","yor","zul"]},"includeRomanization":{"type":"boolean","description":"Whether the request asked the backend to add romanization where available."},"includeTranslation":{"type":"boolean","description":"Whether the request asked the backend to translate cue text."},"status":{"type":"string","enum":["queued","running","completed","failed","cancelled"]},"stage":{"type":"string","enum":["preparing","acquiring-audio","optimizing-audio","transcribing","tokenizing","romanizing","translating","finalizing"]},"progressPercent":{"type":"integer","minimum":0,"maximum":100},"track":{"$ref":"track-response.schema.json"},"createdAt":{"type":"string","format":"date-time"},"updatedAt":{"type":"string","format":"date-time"},"expiresAt":{"type":["string","null"],"format":"date-time"},"detectedSourceLanguage":{"type":"string","enum":["bel","bos","bul","cat","hrv","ces","dan","nld","eng","est","fin","fra","glg","deu","ell","hun","isl","ind","ita","jpn","kan","lav","mkd","msa","mal","nor","pol","por","ron","rus","slk","spa","swe","tur","ukr","vie","hye","aze","ben","yue","fil","kat","guj","hin","kaz","lit","mlt","cmn","mar","nep","ori","fas","srp","slv","swa","tam","tel","afr","ara","asm","ast","mya","hau","heb","jav","kor","kir","ltz","mri","oci","pan","tgk","tha","uzb","cym","amh","lug","ibo","gle","khm","kur","lao","mon","nso","pus","sna","snd","som","urd","wol","xho","yor","zul"],"description":"Provider-detected source language when sourceLanguage was auto and detection produced a catalog language."},"message":{"type":"string","minLength":1},"errorCode":{"$ref":"error-object.schema.json#/properties/code"},"aiProvider":{"type":"string","enum":["openai","cerebras","codex","claude","anthropic"],"description":"The selected analysis provider stays pinned for this generation."},"aiModel":{"type":"string","minLength":1,"maxLength":128,"description":"Exact text model saved on this job."},"partialTrack":{"$ref":"partial-track-response.schema.json","description":"Growing partial track. Omitted when sinceRevision matches its revision."},"aiFastMode":{"type":"boolean","default":false,"description":"Pinned Codex fast mode. Absent on older jobs means false."}},"allOf":[{"if":{"properties":{"status":{"const":"completed"}}},"then":{"properties":{"track":{},"expiresAt":{}},"required":["track","expiresAt"]}},{"if":{"properties":{"status":{"const":"running"}}},"then":{"not":{"properties":{"track":{}},"required":["track"]}}},{"if":{"properties":{"status":{"const":"queued"}}},"then":{"not":{"properties":{"track":{}},"required":["track"]}}},{"if":{"properties":{"status":{"const":"failed"}}},"then":{"properties":{"errorCode":{},"message":{}},"required":["errorCode","message"],"not":{"properties":{"track":{}},"required":["track"]}}},{"if":{"properties":{"status":{"const":"cancelled"}}},"then":{"properties":{"errorCode":{},"message":{}},"required":["errorCode","message"],"not":{"properties":{"track":{}},"required":["track"]}}},{"if":{"properties":{"partialTrack":{}},"required":["partialTrack"]},"then":{"properties":{"status":{"const":"running"}}}}]};
-const schema42 = {"type":"string","enum":["validation_failed","unauthorized","unsupported_video","audio_unavailable","audio_acquisition_failed","queue_publication_failed","generation_cancelled","generation_not_cancellable","transcription_failed","enrichment_failed","rate_limited","not_found","expired","lyrics_correction_in_progress","lyrics_incomplete","lyrics_do_not_match","lyrics_correction_failed","internal_error","provider_not_configured","provider_unavailable"]};
+const schema40 = {"$schema":"https://json-schema.org/draft/2020-12/schema","$id":"https://transcribed-subtitle-extension.local/schemas/job-response.schema.json","title":"JobResponse","type":"object","additionalProperties":false,"required":["jobId","youtubeVideoId","sourceLanguage","targetLanguage","includeRomanization","includeTranslation","status","stage","progressPercent","createdAt","updatedAt","aiProvider","aiModel"],"properties":{"jobId":{"type":"string","format":"uuid"},"youtubeVideoId":{"type":"string","pattern":"^[A-Za-z0-9_-]{11}$"},"videoDurationSeconds":{"type":"integer","minimum":1,"description":"Video duration in seconds."},"sourceLanguage":{"type":"string","enum":["auto","bel","bos","bul","cat","hrv","ces","dan","nld","eng","est","fin","fra","glg","deu","ell","hun","isl","ind","ita","jpn","kan","lav","mkd","msa","mal","nor","pol","por","ron","rus","slk","spa","swe","tur","ukr","vie","hye","aze","ben","yue","fil","kat","guj","hin","kaz","lit","mlt","cmn","mar","nep","ori","fas","srp","slv","swa","tam","tel","afr","ara","asm","ast","mya","hau","heb","jav","kor","kir","ltz","mri","oci","pan","tgk","tha","uzb","cym","amh","lug","ibo","gle","khm","kur","lao","mon","nso","pus","sna","snd","som","urd","wol","xho","yor","zul"]},"targetLanguage":{"type":"string","enum":["bel","bos","bul","cat","hrv","ces","dan","nld","eng","est","fin","fra","glg","deu","ell","hun","isl","ind","ita","jpn","kan","lav","mkd","msa","mal","nor","pol","por","ron","rus","slk","spa","swe","tur","ukr","vie","hye","aze","ben","yue","fil","kat","guj","hin","kaz","lit","mlt","cmn","mar","nep","ori","fas","srp","slv","swa","tam","tel","afr","ara","asm","ast","mya","hau","heb","jav","kor","kir","ltz","mri","oci","pan","tgk","tha","uzb","cym","amh","lug","ibo","gle","khm","kur","lao","mon","nso","pus","sna","snd","som","urd","wol","xho","yor","zul"]},"includeRomanization":{"type":"boolean","description":"Whether the request asked the backend to add romanization where available."},"includeTranslation":{"type":"boolean","description":"Whether the request asked the backend to translate cue text."},"status":{"type":"string","enum":["queued","running","completed","failed","cancelled"]},"stage":{"type":"string","enum":["preparing","acquiring-audio","optimizing-audio","transcribing","tokenizing","romanizing","translating","finalizing"]},"progressPercent":{"type":"integer","minimum":0,"maximum":100},"track":{"$ref":"track-response.schema.json"},"createdAt":{"type":"string","format":"date-time"},"updatedAt":{"type":"string","format":"date-time"},"expiresAt":{"type":["string","null"],"format":"date-time"},"detectedSourceLanguage":{"type":"string","enum":["bel","bos","bul","cat","hrv","ces","dan","nld","eng","est","fin","fra","glg","deu","ell","hun","isl","ind","ita","jpn","kan","lav","mkd","msa","mal","nor","pol","por","ron","rus","slk","spa","swe","tur","ukr","vie","hye","aze","ben","yue","fil","kat","guj","hin","kaz","lit","mlt","cmn","mar","nep","ori","fas","srp","slv","swa","tam","tel","afr","ara","asm","ast","mya","hau","heb","jav","kor","kir","ltz","mri","oci","pan","tgk","tha","uzb","cym","amh","lug","ibo","gle","khm","kur","lao","mon","nso","pus","sna","snd","som","urd","wol","xho","yor","zul"],"description":"Provider-detected source language when sourceLanguage was auto and detection produced a catalog language."},"message":{"type":"string","minLength":1},"errorCode":{"$ref":"error-object.schema.json#/properties/code"},"aiProvider":{"type":"string","enum":["openai","cerebras","codex","claude","anthropic"],"description":"The selected analysis provider stays pinned for this generation."},"aiModel":{"type":"string","minLength":1,"maxLength":128,"description":"Exact text model saved on this job."},"partialTrack":{"$ref":"partial-track-response.schema.json","description":"Growing partial track. Omitted when sinceRevision matches its revision."},"aiFastMode":{"type":"boolean","default":false,"description":"Pinned Codex fast mode. Absent on older jobs means false."},"transcriptionProvider":{"type":"string","enum":["elevenlabs","cohere_local"],"description":"Resolved speech-to-text provider pinned for this job."},"transcriptionModel":{"type":"string","minLength":1,"maxLength":128,"description":"Resolved speech-to-text model pinned for this job."}},"allOf":[{"if":{"properties":{"status":{"const":"completed"}}},"then":{"properties":{"track":{},"expiresAt":{}},"required":["track","expiresAt"]}},{"if":{"properties":{"status":{"const":"running"}}},"then":{"not":{"properties":{"track":{}},"required":["track"]}}},{"if":{"properties":{"status":{"const":"queued"}}},"then":{"not":{"properties":{"track":{}},"required":["track"]}}},{"if":{"properties":{"status":{"const":"failed"}}},"then":{"properties":{"errorCode":{},"message":{}},"required":["errorCode","message"],"not":{"properties":{"track":{}},"required":["track"]}}},{"if":{"properties":{"status":{"const":"cancelled"}}},"then":{"properties":{"errorCode":{},"message":{}},"required":["errorCode","message"],"not":{"properties":{"track":{}},"required":["track"]}}},{"if":{"properties":{"partialTrack":{}},"required":["partialTrack"]},"then":{"properties":{"status":{"const":"running"}}}}]};
+const schema42 = {"type":"string","enum":["validation_failed","unauthorized","unsupported_video","audio_unavailable","audio_acquisition_failed","queue_publication_failed","generation_cancelled","generation_not_cancellable","transcription_failed","transcription_language_unsupported","enrichment_failed","rate_limited","not_found","expired","lyrics_correction_in_progress","lyrics_incomplete","lyrics_do_not_match","lyrics_correction_failed","internal_error","provider_not_configured","provider_unavailable"]};
 const formats6 = /^(?:urn:uuid:)?[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const formats12 = { validate: /^\d\d\d\d-[0-1]\d-[0-3]\dt(?:[0-2]\d:[0-5]\d:[0-5]\d|23:59:60)(?:\.\d+)?(?:z|[+-]\d\d(?::?\d\d)?)$/i };
 const schema41 = {"$schema":"https://json-schema.org/draft/2020-12/schema","$id":"https://transcribed-subtitle-extension.local/schemas/track-response.schema.json","title":"TrackResponse","type":"object","additionalProperties":false,"required":["trackId","jobId","youtubeVideoId","sourceLanguage","targetLanguage","generatedAt","expiresAt","webVtt","cues"],"properties":{"trackId":{"type":"string","format":"uuid"},"jobId":{"type":"string","format":"uuid"},"youtubeVideoId":{"type":"string","pattern":"^[A-Za-z0-9_-]{11}$"},"sourceLanguage":{"type":"string","enum":["auto","bel","bos","bul","cat","hrv","ces","dan","nld","eng","est","fin","fra","glg","deu","ell","hun","isl","ind","ita","jpn","kan","lav","mkd","msa","mal","nor","pol","por","ron","rus","slk","spa","swe","tur","ukr","vie","hye","aze","ben","yue","fil","kat","guj","hin","kaz","lit","mlt","cmn","mar","nep","ori","fas","srp","slv","swa","tam","tel","afr","ara","asm","ast","mya","hau","heb","jav","kor","kir","ltz","mri","oci","pan","tgk","tha","uzb","cym","amh","lug","ibo","gle","khm","kur","lao","mon","nso","pus","sna","snd","som","urd","wol","xho","yor","zul"]},"targetLanguage":{"type":"string","enum":["bel","bos","bul","cat","hrv","ces","dan","nld","eng","est","fin","fra","glg","deu","ell","hun","isl","ind","ita","jpn","kan","lav","mkd","msa","mal","nor","pol","por","ron","rus","slk","spa","swe","tur","ukr","vie","hye","aze","ben","yue","fil","kat","guj","hin","kaz","lit","mlt","cmn","mar","nep","ori","fas","srp","slv","swa","tam","tel","afr","ara","asm","ast","mya","hau","heb","jav","kor","kir","ltz","mri","oci","pan","tgk","tha","uzb","cym","amh","lug","ibo","gle","khm","kur","lao","mon","nso","pus","sna","snd","som","urd","wol","xho","yor","zul"]},"generatedAt":{"type":"string","format":"date-time"},"expiresAt":{"type":["string","null"],"format":"date-time"},"webVtt":{"type":"string","minLength":1},"cues":{"type":"array","minItems":1,"items":{"$ref":"cue.schema.json"}},"detectedSourceLanguage":{"type":"string","enum":["bel","bos","bul","cat","hrv","ces","dan","nld","eng","est","fin","fra","glg","deu","ell","hun","isl","ind","ita","jpn","kan","lav","mkd","msa","mal","nor","pol","por","ron","rus","slk","spa","swe","tur","ukr","vie","hye","aze","ben","yue","fil","kat","guj","hin","kaz","lit","mlt","cmn","mar","nep","ori","fas","srp","slv","swa","tam","tel","afr","ara","asm","ast","mya","hau","heb","jav","kor","kir","ltz","mri","oci","pan","tgk","tha","uzb","cym","amh","lug","ibo","gle","khm","kur","lao","mon","nso","pus","sna","snd","som","urd","wol","xho","yor","zul"],"description":"Provider-detected source language when sourceLanguage was auto and detection produced a catalog language."}}};
@@ -4053,7 +4245,7 @@ if(typeof data22 !== "string"){
 validate27.errors = [{instancePath:instancePath+"/errorCode",schemaPath:"error-object.schema.json#/properties/code/type",keyword:"type",params:{type: "string"},message:"must be string"}];
 return false;
 }
-if(!((((((((((((((((((((data22 === "validation_failed") || (data22 === "unauthorized")) || (data22 === "unsupported_video")) || (data22 === "audio_unavailable")) || (data22 === "audio_acquisition_failed")) || (data22 === "queue_publication_failed")) || (data22 === "generation_cancelled")) || (data22 === "generation_not_cancellable")) || (data22 === "transcription_failed")) || (data22 === "enrichment_failed")) || (data22 === "rate_limited")) || (data22 === "not_found")) || (data22 === "expired")) || (data22 === "lyrics_correction_in_progress")) || (data22 === "lyrics_incomplete")) || (data22 === "lyrics_do_not_match")) || (data22 === "lyrics_correction_failed")) || (data22 === "internal_error")) || (data22 === "provider_not_configured")) || (data22 === "provider_unavailable"))){
+if(!(((((((((((((((((((((data22 === "validation_failed") || (data22 === "unauthorized")) || (data22 === "unsupported_video")) || (data22 === "audio_unavailable")) || (data22 === "audio_acquisition_failed")) || (data22 === "queue_publication_failed")) || (data22 === "generation_cancelled")) || (data22 === "generation_not_cancellable")) || (data22 === "transcription_failed")) || (data22 === "transcription_language_unsupported")) || (data22 === "enrichment_failed")) || (data22 === "rate_limited")) || (data22 === "not_found")) || (data22 === "expired")) || (data22 === "lyrics_correction_in_progress")) || (data22 === "lyrics_incomplete")) || (data22 === "lyrics_do_not_match")) || (data22 === "lyrics_correction_failed")) || (data22 === "internal_error")) || (data22 === "provider_not_configured")) || (data22 === "provider_unavailable"))){
 validate27.errors = [{instancePath:instancePath+"/errorCode",schemaPath:"error-object.schema.json#/properties/code/enum",keyword:"enum",params:{allowedValues: schema42.enum},message:"must be equal to one of the allowed values"}];
 return false;
 }
@@ -4129,6 +4321,52 @@ var valid17 = _errs79 === errors;
 }
 else {
 var valid17 = true;
+}
+if(valid17){
+if(data.transcriptionProvider !== undefined){
+let data27 = data.transcriptionProvider;
+const _errs81 = errors;
+if(typeof data27 !== "string"){
+validate27.errors = [{instancePath:instancePath+"/transcriptionProvider",schemaPath:"#/properties/transcriptionProvider/type",keyword:"type",params:{type: "string"},message:"must be string"}];
+return false;
+}
+if(!((data27 === "elevenlabs") || (data27 === "cohere_local"))){
+validate27.errors = [{instancePath:instancePath+"/transcriptionProvider",schemaPath:"#/properties/transcriptionProvider/enum",keyword:"enum",params:{allowedValues: schema40.properties.transcriptionProvider.enum},message:"must be equal to one of the allowed values"}];
+return false;
+}
+var valid17 = _errs81 === errors;
+}
+else {
+var valid17 = true;
+}
+if(valid17){
+if(data.transcriptionModel !== undefined){
+let data28 = data.transcriptionModel;
+const _errs83 = errors;
+if(errors === _errs83){
+if(typeof data28 === "string"){
+if(func1(data28) > 128){
+validate27.errors = [{instancePath:instancePath+"/transcriptionModel",schemaPath:"#/properties/transcriptionModel/maxLength",keyword:"maxLength",params:{limit: 128},message:"must NOT have more than 128 characters"}];
+return false;
+}
+else {
+if(func1(data28) < 1){
+validate27.errors = [{instancePath:instancePath+"/transcriptionModel",schemaPath:"#/properties/transcriptionModel/minLength",keyword:"minLength",params:{limit: 1},message:"must NOT have fewer than 1 characters"}];
+return false;
+}
+}
+}
+else {
+validate27.errors = [{instancePath:instancePath+"/transcriptionModel",schemaPath:"#/properties/transcriptionModel/type",keyword:"type",params:{type: "string"},message:"must be string"}];
+return false;
+}
+}
+var valid17 = _errs83 === errors;
+}
+else {
+var valid17 = true;
+}
+}
 }
 }
 }
@@ -6761,8 +6999,8 @@ return errors === 0;
 validate39.evaluated = {"props":true,"dynamicProps":false,"dynamicItems":false};
 
 export const subtitleJobHistoryResponse = validate40;
-const schema52 = {"$schema":"https://json-schema.org/draft/2020-12/schema","$id":"https://transcribed-subtitle-extension.local/schemas/subtitle-job-history-response.schema.json","title":"SubtitleJobHistoryResponse","type":"object","additionalProperties":false,"required":["jobs"],"properties":{"jobs":{"type":"array","items":{"$ref":"#/$defs/SubtitleJobHistoryItem"}}},"$defs":{"SubtitleJobHistoryItem":{"type":"object","additionalProperties":false,"required":["youtubeVideoId","youtubeUrl","status","startedAt","lastUpdatedAt","stage","progressPercent","sourceLanguage","targetLanguage","includeRomanization","includeTranslation","jobId","aiProvider","aiModel"],"properties":{"youtubeVideoId":{"type":"string","pattern":"^[A-Za-z0-9_-]{11}$"},"videoDurationSeconds":{"type":"integer","minimum":1,"description":"Video duration in seconds."},"youtubeUrl":{"type":"string","minLength":1},"status":{"type":"string","enum":["queued","running","completed","failed","cancelled"]},"startedAt":{"type":"string","format":"date-time"},"lastUpdatedAt":{"type":"string","format":"date-time"},"completedAt":{"type":"string","format":"date-time"},"stage":{"type":"string","enum":["preparing","acquiring-audio","optimizing-audio","transcribing","tokenizing","romanizing","translating","finalizing"]},"progressPercent":{"type":"integer","minimum":0,"maximum":100},"sourceLanguage":{"type":"string","enum":["auto","bel","bos","bul","cat","hrv","ces","dan","nld","eng","est","fin","fra","glg","deu","ell","hun","isl","ind","ita","jpn","kan","lav","mkd","msa","mal","nor","pol","por","ron","rus","slk","spa","swe","tur","ukr","vie","hye","aze","ben","yue","fil","kat","guj","hin","kaz","lit","mlt","cmn","mar","nep","ori","fas","srp","slv","swa","tam","tel","afr","ara","asm","ast","mya","hau","heb","jav","kor","kir","ltz","mri","oci","pan","tgk","tha","uzb","cym","amh","lug","ibo","gle","khm","kur","lao","mon","nso","pus","sna","snd","som","urd","wol","xho","yor","zul"]},"includeRomanization":{"type":"boolean","description":"Whether the request asked the backend to add romanization where available."},"includeTranslation":{"type":"boolean","description":"Whether the request asked the backend to translate cue text."},"jobId":{"type":"string","format":"uuid"},"trackId":{"type":"string","format":"uuid"},"expiresAt":{"type":["string","null"],"format":"date-time"},"message":{"type":"string","minLength":1},"errorCode":{"$ref":"error-object.schema.json#/properties/code"},"targetLanguage":{"type":"string","enum":["bel","bos","bul","cat","hrv","ces","dan","nld","eng","est","fin","fra","glg","deu","ell","hun","isl","ind","ita","jpn","kan","lav","mkd","msa","mal","nor","pol","por","ron","rus","slk","spa","swe","tur","ukr","vie","hye","aze","ben","yue","fil","kat","guj","hin","kaz","lit","mlt","cmn","mar","nep","ori","fas","srp","slv","swa","tam","tel","afr","ara","asm","ast","mya","hau","heb","jav","kor","kir","ltz","mri","oci","pan","tgk","tha","uzb","cym","amh","lug","ibo","gle","khm","kur","lao","mon","nso","pus","sna","snd","som","urd","wol","xho","yor","zul"]},"detectedSourceLanguage":{"type":"string","enum":["bel","bos","bul","cat","hrv","ces","dan","nld","eng","est","fin","fra","glg","deu","ell","hun","isl","ind","ita","jpn","kan","lav","mkd","msa","mal","nor","pol","por","ron","rus","slk","spa","swe","tur","ukr","vie","hye","aze","ben","yue","fil","kat","guj","hin","kaz","lit","mlt","cmn","mar","nep","ori","fas","srp","slv","swa","tam","tel","afr","ara","asm","ast","mya","hau","heb","jav","kor","kir","ltz","mri","oci","pan","tgk","tha","uzb","cym","amh","lug","ibo","gle","khm","kur","lao","mon","nso","pus","sna","snd","som","urd","wol","xho","yor","zul"],"description":"Provider-detected source language when sourceLanguage was auto and detection produced a catalog language."},"aiProvider":{"type":"string","enum":["openai","cerebras","codex","claude","anthropic"],"description":"The selected analysis provider stays pinned for this generation."},"aiModel":{"type":"string","minLength":1,"maxLength":128,"description":"Exact text model saved on this job."},"aiFastMode":{"type":"boolean","default":false,"description":"Pinned Codex fast mode. Absent on older jobs means false."}},"allOf":[{"if":{"properties":{"status":{"const":"failed"}}},"then":{"properties":{"errorCode":{},"message":{},"completedAt":{}},"required":["errorCode","message","completedAt"]}},{"if":{"properties":{"status":{"const":"completed"}}},"then":{"properties":{"completedAt":{},"trackId":{},"expiresAt":{}},"required":["completedAt","trackId","expiresAt"]}},{"if":{"properties":{"status":{"const":"cancelled"}}},"then":{"properties":{"completedAt":{},"errorCode":{},"message":{}},"required":["completedAt","errorCode","message"]}}]}}};
-const schema53 = {"type":"object","additionalProperties":false,"required":["youtubeVideoId","youtubeUrl","status","startedAt","lastUpdatedAt","stage","progressPercent","sourceLanguage","targetLanguage","includeRomanization","includeTranslation","jobId","aiProvider","aiModel"],"properties":{"youtubeVideoId":{"type":"string","pattern":"^[A-Za-z0-9_-]{11}$"},"videoDurationSeconds":{"type":"integer","minimum":1,"description":"Video duration in seconds."},"youtubeUrl":{"type":"string","minLength":1},"status":{"type":"string","enum":["queued","running","completed","failed","cancelled"]},"startedAt":{"type":"string","format":"date-time"},"lastUpdatedAt":{"type":"string","format":"date-time"},"completedAt":{"type":"string","format":"date-time"},"stage":{"type":"string","enum":["preparing","acquiring-audio","optimizing-audio","transcribing","tokenizing","romanizing","translating","finalizing"]},"progressPercent":{"type":"integer","minimum":0,"maximum":100},"sourceLanguage":{"type":"string","enum":["auto","bel","bos","bul","cat","hrv","ces","dan","nld","eng","est","fin","fra","glg","deu","ell","hun","isl","ind","ita","jpn","kan","lav","mkd","msa","mal","nor","pol","por","ron","rus","slk","spa","swe","tur","ukr","vie","hye","aze","ben","yue","fil","kat","guj","hin","kaz","lit","mlt","cmn","mar","nep","ori","fas","srp","slv","swa","tam","tel","afr","ara","asm","ast","mya","hau","heb","jav","kor","kir","ltz","mri","oci","pan","tgk","tha","uzb","cym","amh","lug","ibo","gle","khm","kur","lao","mon","nso","pus","sna","snd","som","urd","wol","xho","yor","zul"]},"includeRomanization":{"type":"boolean","description":"Whether the request asked the backend to add romanization where available."},"includeTranslation":{"type":"boolean","description":"Whether the request asked the backend to translate cue text."},"jobId":{"type":"string","format":"uuid"},"trackId":{"type":"string","format":"uuid"},"expiresAt":{"type":["string","null"],"format":"date-time"},"message":{"type":"string","minLength":1},"errorCode":{"$ref":"error-object.schema.json#/properties/code"},"targetLanguage":{"type":"string","enum":["bel","bos","bul","cat","hrv","ces","dan","nld","eng","est","fin","fra","glg","deu","ell","hun","isl","ind","ita","jpn","kan","lav","mkd","msa","mal","nor","pol","por","ron","rus","slk","spa","swe","tur","ukr","vie","hye","aze","ben","yue","fil","kat","guj","hin","kaz","lit","mlt","cmn","mar","nep","ori","fas","srp","slv","swa","tam","tel","afr","ara","asm","ast","mya","hau","heb","jav","kor","kir","ltz","mri","oci","pan","tgk","tha","uzb","cym","amh","lug","ibo","gle","khm","kur","lao","mon","nso","pus","sna","snd","som","urd","wol","xho","yor","zul"]},"detectedSourceLanguage":{"type":"string","enum":["bel","bos","bul","cat","hrv","ces","dan","nld","eng","est","fin","fra","glg","deu","ell","hun","isl","ind","ita","jpn","kan","lav","mkd","msa","mal","nor","pol","por","ron","rus","slk","spa","swe","tur","ukr","vie","hye","aze","ben","yue","fil","kat","guj","hin","kaz","lit","mlt","cmn","mar","nep","ori","fas","srp","slv","swa","tam","tel","afr","ara","asm","ast","mya","hau","heb","jav","kor","kir","ltz","mri","oci","pan","tgk","tha","uzb","cym","amh","lug","ibo","gle","khm","kur","lao","mon","nso","pus","sna","snd","som","urd","wol","xho","yor","zul"],"description":"Provider-detected source language when sourceLanguage was auto and detection produced a catalog language."},"aiProvider":{"type":"string","enum":["openai","cerebras","codex","claude","anthropic"],"description":"The selected analysis provider stays pinned for this generation."},"aiModel":{"type":"string","minLength":1,"maxLength":128,"description":"Exact text model saved on this job."},"aiFastMode":{"type":"boolean","default":false,"description":"Pinned Codex fast mode. Absent on older jobs means false."}},"allOf":[{"if":{"properties":{"status":{"const":"failed"}}},"then":{"properties":{"errorCode":{},"message":{},"completedAt":{}},"required":["errorCode","message","completedAt"]}},{"if":{"properties":{"status":{"const":"completed"}}},"then":{"properties":{"completedAt":{},"trackId":{},"expiresAt":{}},"required":["completedAt","trackId","expiresAt"]}},{"if":{"properties":{"status":{"const":"cancelled"}}},"then":{"properties":{"completedAt":{},"errorCode":{},"message":{}},"required":["completedAt","errorCode","message"]}}]};
+const schema52 = {"$schema":"https://json-schema.org/draft/2020-12/schema","$id":"https://transcribed-subtitle-extension.local/schemas/subtitle-job-history-response.schema.json","title":"SubtitleJobHistoryResponse","type":"object","additionalProperties":false,"required":["jobs"],"properties":{"jobs":{"type":"array","items":{"$ref":"#/$defs/SubtitleJobHistoryItem"}}},"$defs":{"SubtitleJobHistoryItem":{"type":"object","additionalProperties":false,"required":["youtubeVideoId","youtubeUrl","status","startedAt","lastUpdatedAt","stage","progressPercent","sourceLanguage","targetLanguage","includeRomanization","includeTranslation","jobId","aiProvider","aiModel"],"properties":{"youtubeVideoId":{"type":"string","pattern":"^[A-Za-z0-9_-]{11}$"},"videoDurationSeconds":{"type":"integer","minimum":1,"description":"Video duration in seconds."},"youtubeUrl":{"type":"string","minLength":1},"status":{"type":"string","enum":["queued","running","completed","failed","cancelled"]},"startedAt":{"type":"string","format":"date-time"},"lastUpdatedAt":{"type":"string","format":"date-time"},"completedAt":{"type":"string","format":"date-time"},"stage":{"type":"string","enum":["preparing","acquiring-audio","optimizing-audio","transcribing","tokenizing","romanizing","translating","finalizing"]},"progressPercent":{"type":"integer","minimum":0,"maximum":100},"sourceLanguage":{"type":"string","enum":["auto","bel","bos","bul","cat","hrv","ces","dan","nld","eng","est","fin","fra","glg","deu","ell","hun","isl","ind","ita","jpn","kan","lav","mkd","msa","mal","nor","pol","por","ron","rus","slk","spa","swe","tur","ukr","vie","hye","aze","ben","yue","fil","kat","guj","hin","kaz","lit","mlt","cmn","mar","nep","ori","fas","srp","slv","swa","tam","tel","afr","ara","asm","ast","mya","hau","heb","jav","kor","kir","ltz","mri","oci","pan","tgk","tha","uzb","cym","amh","lug","ibo","gle","khm","kur","lao","mon","nso","pus","sna","snd","som","urd","wol","xho","yor","zul"]},"includeRomanization":{"type":"boolean","description":"Whether the request asked the backend to add romanization where available."},"includeTranslation":{"type":"boolean","description":"Whether the request asked the backend to translate cue text."},"jobId":{"type":"string","format":"uuid"},"trackId":{"type":"string","format":"uuid"},"expiresAt":{"type":["string","null"],"format":"date-time"},"message":{"type":"string","minLength":1},"errorCode":{"$ref":"error-object.schema.json#/properties/code"},"targetLanguage":{"type":"string","enum":["bel","bos","bul","cat","hrv","ces","dan","nld","eng","est","fin","fra","glg","deu","ell","hun","isl","ind","ita","jpn","kan","lav","mkd","msa","mal","nor","pol","por","ron","rus","slk","spa","swe","tur","ukr","vie","hye","aze","ben","yue","fil","kat","guj","hin","kaz","lit","mlt","cmn","mar","nep","ori","fas","srp","slv","swa","tam","tel","afr","ara","asm","ast","mya","hau","heb","jav","kor","kir","ltz","mri","oci","pan","tgk","tha","uzb","cym","amh","lug","ibo","gle","khm","kur","lao","mon","nso","pus","sna","snd","som","urd","wol","xho","yor","zul"]},"detectedSourceLanguage":{"type":"string","enum":["bel","bos","bul","cat","hrv","ces","dan","nld","eng","est","fin","fra","glg","deu","ell","hun","isl","ind","ita","jpn","kan","lav","mkd","msa","mal","nor","pol","por","ron","rus","slk","spa","swe","tur","ukr","vie","hye","aze","ben","yue","fil","kat","guj","hin","kaz","lit","mlt","cmn","mar","nep","ori","fas","srp","slv","swa","tam","tel","afr","ara","asm","ast","mya","hau","heb","jav","kor","kir","ltz","mri","oci","pan","tgk","tha","uzb","cym","amh","lug","ibo","gle","khm","kur","lao","mon","nso","pus","sna","snd","som","urd","wol","xho","yor","zul"],"description":"Provider-detected source language when sourceLanguage was auto and detection produced a catalog language."},"aiProvider":{"type":"string","enum":["openai","cerebras","codex","claude","anthropic"],"description":"The selected analysis provider stays pinned for this generation."},"aiModel":{"type":"string","minLength":1,"maxLength":128,"description":"Exact text model saved on this job."},"aiFastMode":{"type":"boolean","default":false,"description":"Pinned Codex fast mode. Absent on older jobs means false."},"transcriptionProvider":{"type":"string","enum":["elevenlabs","cohere_local"]},"transcriptionModel":{"type":"string","minLength":1,"maxLength":128}},"allOf":[{"if":{"properties":{"status":{"const":"failed"}}},"then":{"properties":{"errorCode":{},"message":{},"completedAt":{}},"required":["errorCode","message","completedAt"]}},{"if":{"properties":{"status":{"const":"completed"}}},"then":{"properties":{"completedAt":{},"trackId":{},"expiresAt":{}},"required":["completedAt","trackId","expiresAt"]}},{"if":{"properties":{"status":{"const":"cancelled"}}},"then":{"properties":{"completedAt":{},"errorCode":{},"message":{}},"required":["completedAt","errorCode","message"]}}]}}};
+const schema53 = {"type":"object","additionalProperties":false,"required":["youtubeVideoId","youtubeUrl","status","startedAt","lastUpdatedAt","stage","progressPercent","sourceLanguage","targetLanguage","includeRomanization","includeTranslation","jobId","aiProvider","aiModel"],"properties":{"youtubeVideoId":{"type":"string","pattern":"^[A-Za-z0-9_-]{11}$"},"videoDurationSeconds":{"type":"integer","minimum":1,"description":"Video duration in seconds."},"youtubeUrl":{"type":"string","minLength":1},"status":{"type":"string","enum":["queued","running","completed","failed","cancelled"]},"startedAt":{"type":"string","format":"date-time"},"lastUpdatedAt":{"type":"string","format":"date-time"},"completedAt":{"type":"string","format":"date-time"},"stage":{"type":"string","enum":["preparing","acquiring-audio","optimizing-audio","transcribing","tokenizing","romanizing","translating","finalizing"]},"progressPercent":{"type":"integer","minimum":0,"maximum":100},"sourceLanguage":{"type":"string","enum":["auto","bel","bos","bul","cat","hrv","ces","dan","nld","eng","est","fin","fra","glg","deu","ell","hun","isl","ind","ita","jpn","kan","lav","mkd","msa","mal","nor","pol","por","ron","rus","slk","spa","swe","tur","ukr","vie","hye","aze","ben","yue","fil","kat","guj","hin","kaz","lit","mlt","cmn","mar","nep","ori","fas","srp","slv","swa","tam","tel","afr","ara","asm","ast","mya","hau","heb","jav","kor","kir","ltz","mri","oci","pan","tgk","tha","uzb","cym","amh","lug","ibo","gle","khm","kur","lao","mon","nso","pus","sna","snd","som","urd","wol","xho","yor","zul"]},"includeRomanization":{"type":"boolean","description":"Whether the request asked the backend to add romanization where available."},"includeTranslation":{"type":"boolean","description":"Whether the request asked the backend to translate cue text."},"jobId":{"type":"string","format":"uuid"},"trackId":{"type":"string","format":"uuid"},"expiresAt":{"type":["string","null"],"format":"date-time"},"message":{"type":"string","minLength":1},"errorCode":{"$ref":"error-object.schema.json#/properties/code"},"targetLanguage":{"type":"string","enum":["bel","bos","bul","cat","hrv","ces","dan","nld","eng","est","fin","fra","glg","deu","ell","hun","isl","ind","ita","jpn","kan","lav","mkd","msa","mal","nor","pol","por","ron","rus","slk","spa","swe","tur","ukr","vie","hye","aze","ben","yue","fil","kat","guj","hin","kaz","lit","mlt","cmn","mar","nep","ori","fas","srp","slv","swa","tam","tel","afr","ara","asm","ast","mya","hau","heb","jav","kor","kir","ltz","mri","oci","pan","tgk","tha","uzb","cym","amh","lug","ibo","gle","khm","kur","lao","mon","nso","pus","sna","snd","som","urd","wol","xho","yor","zul"]},"detectedSourceLanguage":{"type":"string","enum":["bel","bos","bul","cat","hrv","ces","dan","nld","eng","est","fin","fra","glg","deu","ell","hun","isl","ind","ita","jpn","kan","lav","mkd","msa","mal","nor","pol","por","ron","rus","slk","spa","swe","tur","ukr","vie","hye","aze","ben","yue","fil","kat","guj","hin","kaz","lit","mlt","cmn","mar","nep","ori","fas","srp","slv","swa","tam","tel","afr","ara","asm","ast","mya","hau","heb","jav","kor","kir","ltz","mri","oci","pan","tgk","tha","uzb","cym","amh","lug","ibo","gle","khm","kur","lao","mon","nso","pus","sna","snd","som","urd","wol","xho","yor","zul"],"description":"Provider-detected source language when sourceLanguage was auto and detection produced a catalog language."},"aiProvider":{"type":"string","enum":["openai","cerebras","codex","claude","anthropic"],"description":"The selected analysis provider stays pinned for this generation."},"aiModel":{"type":"string","minLength":1,"maxLength":128,"description":"Exact text model saved on this job."},"aiFastMode":{"type":"boolean","default":false,"description":"Pinned Codex fast mode. Absent on older jobs means false."},"transcriptionProvider":{"type":"string","enum":["elevenlabs","cohere_local"]},"transcriptionModel":{"type":"string","minLength":1,"maxLength":128}},"allOf":[{"if":{"properties":{"status":{"const":"failed"}}},"then":{"properties":{"errorCode":{},"message":{},"completedAt":{}},"required":["errorCode","message","completedAt"]}},{"if":{"properties":{"status":{"const":"completed"}}},"then":{"properties":{"completedAt":{},"trackId":{},"expiresAt":{}},"required":["completedAt","trackId","expiresAt"]}},{"if":{"properties":{"status":{"const":"cancelled"}}},"then":{"properties":{"completedAt":{},"errorCode":{},"message":{}},"required":["completedAt","errorCode","message"]}}]};
 
 function validate41(data, {instancePath="", parentData, parentDataProperty, rootData=data, dynamicAnchors={}}={}){
 let vErrors = null;
@@ -7326,7 +7564,7 @@ if(typeof data19 !== "string"){
 validate41.errors = [{instancePath:instancePath+"/errorCode",schemaPath:"error-object.schema.json#/properties/code/type",keyword:"type",params:{type: "string"},message:"must be string"}];
 return false;
 }
-if(!((((((((((((((((((((data19 === "validation_failed") || (data19 === "unauthorized")) || (data19 === "unsupported_video")) || (data19 === "audio_unavailable")) || (data19 === "audio_acquisition_failed")) || (data19 === "queue_publication_failed")) || (data19 === "generation_cancelled")) || (data19 === "generation_not_cancellable")) || (data19 === "transcription_failed")) || (data19 === "enrichment_failed")) || (data19 === "rate_limited")) || (data19 === "not_found")) || (data19 === "expired")) || (data19 === "lyrics_correction_in_progress")) || (data19 === "lyrics_incomplete")) || (data19 === "lyrics_do_not_match")) || (data19 === "lyrics_correction_failed")) || (data19 === "internal_error")) || (data19 === "provider_not_configured")) || (data19 === "provider_unavailable"))){
+if(!(((((((((((((((((((((data19 === "validation_failed") || (data19 === "unauthorized")) || (data19 === "unsupported_video")) || (data19 === "audio_unavailable")) || (data19 === "audio_acquisition_failed")) || (data19 === "queue_publication_failed")) || (data19 === "generation_cancelled")) || (data19 === "generation_not_cancellable")) || (data19 === "transcription_failed")) || (data19 === "transcription_language_unsupported")) || (data19 === "enrichment_failed")) || (data19 === "rate_limited")) || (data19 === "not_found")) || (data19 === "expired")) || (data19 === "lyrics_correction_in_progress")) || (data19 === "lyrics_incomplete")) || (data19 === "lyrics_do_not_match")) || (data19 === "lyrics_correction_failed")) || (data19 === "internal_error")) || (data19 === "provider_not_configured")) || (data19 === "provider_unavailable"))){
 validate41.errors = [{instancePath:instancePath+"/errorCode",schemaPath:"error-object.schema.json#/properties/code/enum",keyword:"enum",params:{allowedValues: schema42.enum},message:"must be equal to one of the allowed values"}];
 return false;
 }
@@ -7424,6 +7662,52 @@ var valid7 = _errs60 === errors;
 }
 else {
 var valid7 = true;
+}
+if(valid7){
+if(data.transcriptionProvider !== undefined){
+let data25 = data.transcriptionProvider;
+const _errs62 = errors;
+if(typeof data25 !== "string"){
+validate41.errors = [{instancePath:instancePath+"/transcriptionProvider",schemaPath:"#/properties/transcriptionProvider/type",keyword:"type",params:{type: "string"},message:"must be string"}];
+return false;
+}
+if(!((data25 === "elevenlabs") || (data25 === "cohere_local"))){
+validate41.errors = [{instancePath:instancePath+"/transcriptionProvider",schemaPath:"#/properties/transcriptionProvider/enum",keyword:"enum",params:{allowedValues: schema53.properties.transcriptionProvider.enum},message:"must be equal to one of the allowed values"}];
+return false;
+}
+var valid7 = _errs62 === errors;
+}
+else {
+var valid7 = true;
+}
+if(valid7){
+if(data.transcriptionModel !== undefined){
+let data26 = data.transcriptionModel;
+const _errs64 = errors;
+if(errors === _errs64){
+if(typeof data26 === "string"){
+if(func1(data26) > 128){
+validate41.errors = [{instancePath:instancePath+"/transcriptionModel",schemaPath:"#/properties/transcriptionModel/maxLength",keyword:"maxLength",params:{limit: 128},message:"must NOT have more than 128 characters"}];
+return false;
+}
+else {
+if(func1(data26) < 1){
+validate41.errors = [{instancePath:instancePath+"/transcriptionModel",schemaPath:"#/properties/transcriptionModel/minLength",keyword:"minLength",params:{limit: 1},message:"must NOT have fewer than 1 characters"}];
+return false;
+}
+}
+}
+else {
+validate41.errors = [{instancePath:instancePath+"/transcriptionModel",schemaPath:"#/properties/transcriptionModel/type",keyword:"type",params:{type: "string"},message:"must be string"}];
+return false;
+}
+}
+var valid7 = _errs64 === errors;
+}
+else {
+var valid7 = true;
+}
+}
 }
 }
 }
@@ -7790,7 +8074,7 @@ validate43.evaluated = {"props":true,"dynamicProps":false,"dynamicItems":false};
 export const trackResponse = validate28;
 
 export const updateInstanceSettings = validate44;
-const schema56 = {"$schema":"https://json-schema.org/draft/2020-12/schema","$id":"https://transcribed-subtitle-extension.local/schemas/update-instance-settings.schema.json","title":"UpdateInstanceSettings","type":"object","additionalProperties":false,"properties":{"providers":{"type":"object","additionalProperties":false,"properties":{"openai":{"type":"object","additionalProperties":false,"properties":{"apiKey":{"type":["string","null"],"maxLength":4096,"pattern":"^[^\\u0000-\\u001F\\u007F]*$"}}},"cerebras":{"type":"object","additionalProperties":false,"properties":{"apiKey":{"type":["string","null"],"maxLength":4096,"pattern":"^[^\\u0000-\\u001F\\u007F]*$"}}},"elevenlabs":{"type":"object","additionalProperties":false,"properties":{"apiKey":{"type":["string","null"],"maxLength":4096,"pattern":"^[^\\u0000-\\u001F\\u007F]*$"}}},"claude":{"type":"object","additionalProperties":false,"properties":{"apiKey":{"type":["string","null"],"maxLength":4096,"pattern":"^[^\\u0000-\\u001F\\u007F]*$"}}},"anthropic":{"type":"object","additionalProperties":false,"properties":{"apiKey":{"type":["string","null"],"maxLength":4096,"pattern":"^[^\\u0000-\\u001F\\u007F]*$"}}}},"required":[]},"retentionDays":{"type":["integer","null"],"minimum":1,"maximum":36500}},"required":[]};
+const schema56 = {"$schema":"https://json-schema.org/draft/2020-12/schema","$id":"https://transcribed-subtitle-extension.local/schemas/update-instance-settings.schema.json","title":"UpdateInstanceSettings","type":"object","additionalProperties":false,"properties":{"providers":{"type":"object","additionalProperties":false,"properties":{"openai":{"type":"object","additionalProperties":false,"properties":{"apiKey":{"type":["string","null"],"maxLength":4096,"pattern":"^[^\\u0000-\\u001F\\u007F]*$"}}},"cerebras":{"type":"object","additionalProperties":false,"properties":{"apiKey":{"type":["string","null"],"maxLength":4096,"pattern":"^[^\\u0000-\\u001F\\u007F]*$"}}},"elevenlabs":{"type":"object","additionalProperties":false,"properties":{"apiKey":{"type":["string","null"],"maxLength":4096,"pattern":"^[^\\u0000-\\u001F\\u007F]*$"}}},"claude":{"type":"object","additionalProperties":false,"properties":{"apiKey":{"type":["string","null"],"maxLength":4096,"pattern":"^[^\\u0000-\\u001F\\u007F]*$"}}},"anthropic":{"type":"object","additionalProperties":false,"properties":{"apiKey":{"type":["string","null"],"maxLength":4096,"pattern":"^[^\\u0000-\\u001F\\u007F]*$"}}}},"required":[]},"transcriptionProvider":{"type":"string","enum":["elevenlabs","cohere_local"]},"cohereModel":{"type":"string","enum":["cohere-transcribe-2.0","cohere-transcribe-2.0-nano"]},"retentionDays":{"type":["integer","null"],"minimum":1,"maximum":36500}},"required":[]};
 const pattern15 = new RegExp("^[^\\u0000-\\u001F\\u007F]*$", "u");
 
 function validate44(data, {instancePath="", parentData, parentDataProperty, rootData=data, dynamicAnchors={}}={}){
@@ -7808,7 +8092,7 @@ if(errors === 0){
 if(data && typeof data == "object" && !Array.isArray(data)){
 const _errs1 = errors;
 for(const key0 in data){
-if(!((key0 === "providers") || (key0 === "retentionDays"))){
+if(!((((key0 === "providers") || (key0 === "transcriptionProvider")) || (key0 === "cohereModel")) || (key0 === "retentionDays"))){
 validate44.errors = [{instancePath,schemaPath:"#/additionalProperties",keyword:"additionalProperties",params:{additionalProperty: key0},message:"must NOT have additional properties"}];
 return false;
 break;
@@ -8090,31 +8374,67 @@ else {
 var valid0 = true;
 }
 if(valid0){
-if(data.retentionDays !== undefined){
-let data11 = data.retentionDays;
+if(data.transcriptionProvider !== undefined){
+let data11 = data.transcriptionProvider;
 const _errs30 = errors;
-if((!(((typeof data11 == "number") && (!(data11 % 1) && !isNaN(data11))) && (isFinite(data11)))) && (data11 !== null)){
+if(typeof data11 !== "string"){
+validate44.errors = [{instancePath:instancePath+"/transcriptionProvider",schemaPath:"#/properties/transcriptionProvider/type",keyword:"type",params:{type: "string"},message:"must be string"}];
+return false;
+}
+if(!((data11 === "elevenlabs") || (data11 === "cohere_local"))){
+validate44.errors = [{instancePath:instancePath+"/transcriptionProvider",schemaPath:"#/properties/transcriptionProvider/enum",keyword:"enum",params:{allowedValues: schema56.properties.transcriptionProvider.enum},message:"must be equal to one of the allowed values"}];
+return false;
+}
+var valid0 = _errs30 === errors;
+}
+else {
+var valid0 = true;
+}
+if(valid0){
+if(data.cohereModel !== undefined){
+let data12 = data.cohereModel;
+const _errs32 = errors;
+if(typeof data12 !== "string"){
+validate44.errors = [{instancePath:instancePath+"/cohereModel",schemaPath:"#/properties/cohereModel/type",keyword:"type",params:{type: "string"},message:"must be string"}];
+return false;
+}
+if(!((data12 === "cohere-transcribe-2.0") || (data12 === "cohere-transcribe-2.0-nano"))){
+validate44.errors = [{instancePath:instancePath+"/cohereModel",schemaPath:"#/properties/cohereModel/enum",keyword:"enum",params:{allowedValues: schema56.properties.cohereModel.enum},message:"must be equal to one of the allowed values"}];
+return false;
+}
+var valid0 = _errs32 === errors;
+}
+else {
+var valid0 = true;
+}
+if(valid0){
+if(data.retentionDays !== undefined){
+let data13 = data.retentionDays;
+const _errs34 = errors;
+if((!(((typeof data13 == "number") && (!(data13 % 1) && !isNaN(data13))) && (isFinite(data13)))) && (data13 !== null)){
 validate44.errors = [{instancePath:instancePath+"/retentionDays",schemaPath:"#/properties/retentionDays/type",keyword:"type",params:{type: schema56.properties.retentionDays.type},message:"must be integer,null"}];
 return false;
 }
-if(errors === _errs30){
-if((typeof data11 == "number") && (isFinite(data11))){
-if(data11 > 36500 || isNaN(data11)){
+if(errors === _errs34){
+if((typeof data13 == "number") && (isFinite(data13))){
+if(data13 > 36500 || isNaN(data13)){
 validate44.errors = [{instancePath:instancePath+"/retentionDays",schemaPath:"#/properties/retentionDays/maximum",keyword:"maximum",params:{comparison: "<=", limit: 36500},message:"must be <= 36500"}];
 return false;
 }
 else {
-if(data11 < 1 || isNaN(data11)){
+if(data13 < 1 || isNaN(data13)){
 validate44.errors = [{instancePath:instancePath+"/retentionDays",schemaPath:"#/properties/retentionDays/minimum",keyword:"minimum",params:{comparison: ">=", limit: 1},message:"must be >= 1"}];
 return false;
 }
 }
 }
 }
-var valid0 = _errs30 === errors;
+var valid0 = _errs34 === errors;
 }
 else {
 var valid0 = true;
+}
+}
 }
 }
 }

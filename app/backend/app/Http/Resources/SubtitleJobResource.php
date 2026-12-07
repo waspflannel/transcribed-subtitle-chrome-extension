@@ -51,6 +51,8 @@ class SubtitleJobResource extends JsonResource
             'aiProvider' => $this->ai_provider,
             'aiModel' => $this->ai_model,
             'aiFastMode' => (bool) $this->ai_fast_mode,
+            'transcriptionProvider' => $this->transcription_provider ?: 'elevenlabs',
+            ...(is_string($this->transcription_model) && $this->transcription_model !== '' ? ['transcriptionModel' => $this->transcription_model] : []),
             'includeRomanization' => $includeRomanization,
             'includeTranslation' => $includeTranslation,
             'status' => $status,

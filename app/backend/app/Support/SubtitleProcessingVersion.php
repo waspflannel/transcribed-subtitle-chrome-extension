@@ -14,9 +14,15 @@ final class SubtitleProcessingVersion
 
     public const LEARNING_TOKEN_CACHE = 'learning-token-v11';
 
-    public static function transcriptCacheModel(string $model): string
+    public static function transcriptCacheModel(string $model, string $provider = 'elevenlabs'): string
     {
-        return $model.':'.self::TRANSCRIPT_CACHE;
+        if ($provider === 'elevenlabs') {
+            return $model.':'.self::TRANSCRIPT_CACHE;
+        }
+
+        $key = $provider.':'.$model.':'.self::TRANSCRIPT_CACHE;
+
+        return strlen($key) <= 64 ? $key : substr(hash('sha256', $key), 0, 48).':v10';
     }
 
     public static function transcriptionOptionsHash(string $mode): string

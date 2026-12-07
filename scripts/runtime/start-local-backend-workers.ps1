@@ -13,6 +13,9 @@ param(
     [switch]$SkipMigrate,
     [switch]$SkipBackend,
     [switch]$SkipWorkers,
+    [switch]$WithLocalAsr,
+    [ValidateRange(1, 65535)][int]$LocalAsrPort = 8787,
+    [string]$LocalAsrModel = "cohere-transcribe-2.0-nano",
     [switch]$DryRun
 )
 
@@ -99,7 +102,7 @@ function Get-ExistingRuntimeProcesses {
         if ([int]$process.ProcessId -eq $PID) { continue }
         $kind = $null
         $record = $records[[int]$process.ProcessId]
-        if ((Test-RecordedProcess $process $record) -and $record.kind -in @('backend', 'worker')) {
+        if ((Test-RecordedProcess $process $record) -and $record.kind -in @('backend', 'worker', 'asr')) {
             $kind = $record.kind
         } elseif ($process.ExecutablePath -eq $script:PhpBinary -and
             "$($process.CommandLine)".Replace('\', '/') -match $pattern) {
@@ -188,6 +191,43 @@ function Start-BackendServer {
     return [pscustomobject]@{
         kind = "backend"
         name = "backend-serve"
+        pid = $process.Id
+        stdout = $stdout
+        stderr = $stderr
+    }
+}
+
+function Start-LocalAsrServer {
+    if (-not $WithLocalAsr) {
+        return $null
+    }
+
+    $asrDir = Join-Path $Root "app\asr-cohere"
+    $pythonExe = Join-Path $asrDir ".venv\Scripts\python.exe"
+    if (-not (Test-Path -LiteralPath $pythonExe)) {
+        throw "Local Cohere ASR venv not found at $pythonExe. Create it with: cd app\asr-cohere; python -m venv .venv; .\.venv\Scripts\pip install -e '.[onnx,nlp]'"
+    }
+
+    New-Item -ItemType Directory -Force -Path $RuntimeLogDir | Out-Null
+    $stdout = Join-Path $RuntimeLogDir "cohere-asr-$Timestamp.log"
+    $stderr = Join-Path $RuntimeLogDir "cohere-asr-$Timestamp.err.log"
+    $env:SUBTITLE_COHERE_MODEL = $LocalAsrModel
+    $env:COHERE_ASR_PRELOAD = "true"
+    $env:SUBTITLE_AUDIO_TEMP_DIR = Join-Path $Backend "storage\app\private\audio-processing"
+    $args = @("-m", "uvicorn", "cohere_asr.server:app", "--host", "127.0.0.1", "--port", "$LocalAsrPort", "--workers", "1")
+
+    $process = Start-Process `
+        -FilePath $pythonExe `
+        -ArgumentList $args `
+        -WorkingDirectory $asrDir `
+        -WindowStyle Hidden `
+        -RedirectStandardOutput $stdout `
+        -RedirectStandardError $stderr `
+        -PassThru
+
+    return [pscustomobject]@{
+        kind = "asr"
+        name = "cohere-asr"
         pid = $process.Id
         stdout = $stdout
         stderr = $stderr
@@ -319,10 +359,10 @@ Write-Host "Queue connection: $queueConnection"
 Write-Host "Planned workers: $plannedWorkerCount"
 
 $existing = @(Get-ExistingRuntimeProcesses | Where-Object {
-    ($_.Kind -eq 'backend' -and -not $SkipBackend) -or ($_.Kind -eq 'worker' -and -not $SkipWorkers)
+    ($_.Kind -eq 'backend' -and -not $SkipBackend) -or ($_.Kind -eq 'worker' -and -not $SkipWorkers) -or ($_.Kind -eq 'asr' -and $WithLocalAsr)
 })
 $preservedRecords = @(Get-RecordedRuntimeProcesses | Where-Object {
-    ($_.kind -eq 'backend' -and $SkipBackend) -or ($_.kind -eq 'worker' -and $SkipWorkers)
+    ($_.kind -eq 'backend' -and $SkipBackend) -or ($_.kind -eq 'worker' -and $SkipWorkers) -or ($_.kind -eq 'asr' -and -not $WithLocalAsr)
 })
 Stop-ExistingProcesses -Processes $existing -RestartQueueWorkersFirst:(!$SkipWorkers)
 
@@ -330,6 +370,10 @@ $startedProcesses = [System.Collections.Generic.List[object]]::new()
 $backendProcess = Start-BackendServer
 if ($backendProcess -ne $null) {
     $startedProcesses.Add($backendProcess) | Out-Null
+}
+$asrProcess = Start-LocalAsrServer
+if ($asrProcess -ne $null) {
+    $startedProcesses.Add($asrProcess) | Out-Null
 }
 
 foreach ($workerProcess in (Start-WorkerProcesses -WorkerGroups $workerGroups)) {

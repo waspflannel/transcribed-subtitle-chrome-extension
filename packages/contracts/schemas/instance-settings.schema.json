@@ -97,6 +97,47 @@
         "anthropic"
       ]
     },
+    "transcriptionProvider": {
+      "type": "string",
+      "enum": [
+        "elevenlabs",
+        "cohere_local"
+      ]
+    },
+    "cohereLocal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "available",
+        "configured",
+        "model",
+        "languages"
+      ],
+      "properties": {
+        "available": {
+          "type": "boolean"
+        },
+        "configured": {
+          "type": "boolean"
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1
+        },
+        "backend": {
+          "type": "string"
+        },
+        "device": {
+          "type": "string"
+        },
+        "languages": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
     "retentionDays": {
       "type": [
         "integer",

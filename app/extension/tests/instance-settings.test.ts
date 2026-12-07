@@ -103,3 +103,33 @@ it('accepts Claude sign-in links only on Claude hosts', () => {
   expect(() => guardClaudeAccount({ ...account, login: { status: 'awaiting_code', authUrl: 'http://claude.ai/oauth' } })).toThrow();
   expect(() => guardClaudeAccount({ ...account, token: 'secret' })).toThrow();
 });
+
+it('switches transcription engine to Local Cohere Transcribe 2 and selects Nano vs 2.0', async () => {
+  document.documentElement.innerHTML = markup;
+  const submissions: UpdateInstanceSettings[] = [];
+  const view = bindInstanceSettings(document, async patch => { submissions.push(structuredClone(patch)); return true; });
+  const cohereSettings: InstanceSettings = {
+    ...settings,
+    transcriptionProvider: 'cohere_local',
+    cohereLocal: {
+      available: true,
+      configured: true,
+      model: 'cohere-transcribe-2.0-nano',
+      backend: 'onnx',
+      device: 'cpu',
+      languages: ['eng', 'jpn'],
+    },
+  };
+  view.render({
+    installId: 'install_test',
+    backendUrl: 'http://127.0.0.1:8001/v1',
+    settings: DEFAULT_EXTENSION_SETTINGS,
+    instanceSettings: cohereSettings,
+    subtitleState: { type: 'no-track' as const },
+    jobHistory: [],
+  });
+  expect(document.querySelector('[data-transcription-summary]')?.textContent).toContain('Cohere 2.0 Nano');
+  document.querySelector<HTMLButtonElement>('[data-cohere-model="cohere-transcribe-2.0"]')?.click();
+  await vi.waitFor(() => expect(submissions).toHaveLength(1));
+  expect(submissions[0]).toEqual({ transcriptionProvider: 'cohere_local', cohereModel: 'cohere-transcribe-2.0' });
+});

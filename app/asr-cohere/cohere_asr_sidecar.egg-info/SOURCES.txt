@@ -1,0 +1,12 @@
+pyproject.toml
+cohere_asr/__init__.py
+cohere_asr/languages.py
+cohere_asr/nlp.py
+cohere_asr/server.py
+cohere_asr/transcriber.py
+cohere_asr_sidecar.egg-info/PKG-INFO
+cohere_asr_sidecar.egg-info/SOURCES.txt
+cohere_asr_sidecar.egg-info/dependency_links.txt
+cohere_asr_sidecar.egg-info/requires.txt
+cohere_asr_sidecar.egg-info/top_level.txt
+tests/test_server.py

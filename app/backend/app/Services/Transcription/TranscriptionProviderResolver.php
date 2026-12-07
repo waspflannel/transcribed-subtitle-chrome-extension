@@ -1,0 +1,78 @@
+<?php
+
+namespace App\Services\Transcription;
+
+use App\Exceptions\SubtitleProcessingException;
+use App\Services\InstanceSettings;
+
+/**
+ * Resolves the active TranscriptionProvider for a job and enforces Cohere's
+ * 14-language boundary with explicit ElevenLabs fallback or 422 rejection.
+ */
+class TranscriptionProviderResolver
+{
+    public function __construct(
+        private readonly ElevenLabsScribeTranscriptionService $elevenlabs,
+        private readonly CohereLocalTranscriptionService $cohere,
+    ) {}
+
+    public function forProvider(string $provider): TranscriptionProvider
+    {
+        return match ($provider) {
+            'cohere_local' => $this->cohere,
+            default => $this->elevenlabs,
+        };
+    }
+
+    /**
+     * @return array{provider: string, model: string, fallbackFrom: ?string}
+     */
+    public function resolveForJob(
+        ?string $requestedProvider,
+        string $sourceLanguage,
+        ?string $requestedModel = null,
+    ): array {
+        $settings = app(InstanceSettings::class);
+        $settings->apply();
+
+        $provider = $requestedProvider ?: $settings->transcriptionProvider();
+        if (! in_array($provider, ['elevenlabs', 'cohere_local'], true)) {
+            $provider = 'elevenlabs';
+        }
+
+        if ($provider === 'cohere_local') {
+            if (CohereLanguageSupport::supports($sourceLanguage)) {
+                $model = $requestedModel && in_array($requestedModel, CohereLanguageSupport::MODELS, true)
+                    ? $requestedModel
+                    : $this->cohere->defaultModel();
+
+                return [
+                    'provider' => 'cohere_local',
+                    'model' => $model,
+                    'fallbackFrom' => null,
+                ];
+            }
+
+            if (config('subtitles.cohere.fallback_to_elevenlabs', true) && filled(config('ai.providers.eleven.key'))) {
+                return [
+                    'provider' => 'elevenlabs',
+                    'model' => $this->elevenlabs->defaultModel(),
+                    'fallbackFrom' => 'cohere_local',
+                ];
+            }
+
+            throw new SubtitleProcessingException(
+                'transcription_language_unsupported',
+                'Cohere Transcribe 2 supports 14 languages natively. Configure ElevenLabs for fallback or choose a supported language.',
+                422,
+                ['source_language' => $sourceLanguage],
+            );
+        }
+
+        return [
+            'provider' => 'elevenlabs',
+            'model' => $this->elevenlabs->defaultModel(),
+            'fallbackFrom' => null,
+        ];
+    }
+}

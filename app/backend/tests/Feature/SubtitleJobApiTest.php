@@ -3078,8 +3078,13 @@ class RecordingTranscriptionService extends ElevenLabsScribeTranscriptionService
         return $audio;
     }
 
-    public function transcribeChunk(TemporaryAudioFile $audio, string $sourceLanguage, ?SubtitleJob $job = null): array
-    {
+    public function transcribeChunk(
+        TemporaryAudioFile $audio,
+        string $sourceLanguage,
+        ?SubtitleJob $job = null,
+        ?float $startSeconds = null,
+        ?float $endSeconds = null,
+    ): array {
         $this->chunkCalls++;
         $this->sourceLanguages[] = $sourceLanguage;
         $this->beforeTranscriptionResult?->__invoke($audio);

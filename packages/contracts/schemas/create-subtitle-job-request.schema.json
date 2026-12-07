@@ -262,6 +262,23 @@
       "type": "boolean",
       "default": false,
       "description": "Codex fast service tier, or Claude API fast mode on Opus 5.5, Opus 5 and Opus 4.8. Omitted for other providers."
+    },
+    "transcriptionProvider": {
+      "type": "string",
+      "enum": [
+        "elevenlabs",
+        "cohere_local"
+      ],
+      "description": "Preferred speech-to-text provider for this job."
+    },
+    "transcriptionModel": {
+      "type": "string",
+      "enum": [
+        "scribe_v3",
+        "cohere-transcribe-2.0",
+        "cohere-transcribe-2.0-nano"
+      ],
+      "description": "Optional transcription model pinned at job creation."
     }
   },
   "allOf": [

@@ -21,6 +21,7 @@
         "generation_cancelled",
         "generation_not_cancellable",
         "transcription_failed",
+        "transcription_language_unsupported",
         "enrichment_failed",
         "rate_limited",
         "not_found",

@@ -3,7 +3,9 @@
 namespace App\Http\Requests;
 
 use App\Ai\SubtitleModel;
+use App\Services\InstanceSettings;
 use App\Services\Languages\LanguageCatalog;
+use App\Services\Transcription\CohereLanguageSupport;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
@@ -33,6 +35,8 @@ class CreateSubtitleJobRequest extends FormRequest
             'includeRomanization' => ['required', 'boolean'],
             'includeTranslation' => ['required', 'boolean'],
             'forceRegenerate' => ['sometimes', 'boolean:strict'],
+            'transcriptionProvider' => ['sometimes', 'string', Rule::in(['elevenlabs', 'cohere_local'])],
+            'transcriptionModel' => ['sometimes', 'string', Rule::in(['scribe_v3', ...CohereLanguageSupport::MODELS])],
         ];
     }
 
@@ -74,6 +78,14 @@ class CreateSubtitleJobRequest extends FormRequest
             $payload['videoDurationSeconds'] = $validated['videoDurationSeconds'];
         }
 
+        if (isset($validated['transcriptionProvider'])) {
+            $payload['transcriptionProvider'] = $validated['transcriptionProvider'];
+        }
+
+        if (isset($validated['transcriptionModel'])) {
+            $payload['transcriptionModel'] = $validated['transcriptionModel'];
+        }
+
         return $payload;
     }
 
@@ -97,8 +109,14 @@ class CreateSubtitleJobRequest extends FormRequest
                     }
                 }
 
-                if (blank(config('ai.providers.eleven.key'))) {
+                $transcriptionProvider = $this->input('transcriptionProvider') ?: app(InstanceSettings::class)->transcriptionProvider();
+                $sourceLanguage = (string) $this->input('sourceLanguage', 'auto');
+                if ($transcriptionProvider === 'elevenlabs' && blank(config('ai.providers.eleven.key'))) {
                     $validator->errors()->add('providers.elevenlabs', 'Add an ElevenLabs API key in Settings before generating.');
+                } elseif ($transcriptionProvider === 'cohere_local' && ! CohereLanguageSupport::supports($sourceLanguage)) {
+                    if (! config('subtitles.cohere.fallback_to_elevenlabs', true) || blank(config('ai.providers.eleven.key'))) {
+                        $validator->errors()->add('sourceLanguage', 'Cohere Transcribe 2 does not support this language. Configure ElevenLabs or choose one of Cohere\'s 14 supported languages.');
+                    }
                 }
 
                 $url = $this->input('youtubeUrl');

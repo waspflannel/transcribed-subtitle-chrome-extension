@@ -13,6 +13,12 @@ export function bindInstanceSettings(root: Document, save: (patch: UpdateInstanc
   const status = root.querySelector<HTMLElement>('[data-instance-settings-status]')!;
   const retention = form.elements.namedItem('retentionDays') as HTMLInputElement;
   const address = root.querySelector<HTMLElement>('[data-backend-url]')!;
+  const transcriptionSummary = root.querySelector<HTMLElement>('[data-transcription-summary]');
+  const transcriptionBadge = root.querySelector<HTMLElement>('[data-transcription-badge]');
+  const cohereModelGroup = root.querySelector<HTMLElement>('[data-cohere-model-group]');
+  const cohereStatus = root.querySelector<HTMLElement>('[data-cohere-status]');
+  const transcriptionButtons = root.querySelectorAll<HTMLButtonElement>('[data-transcription-choice]');
+  const cohereModelButtons = root.querySelectorAll<HTMLButtonElement>('[data-cohere-model]');
   let busy = false;
   let loadError: string | undefined;
   const dirty = new Set<string>();
@@ -46,6 +52,20 @@ export function bindInstanceSettings(root: Document, save: (patch: UpdateInstanc
   cliMissing.textContent = t('Install Claude Code CLI 2.1.280 or newer on the backend.');
   const claudeRow = fields.querySelector('#claudeKey')!.parentElement!;
   claudeRow.append(cliMissing);
+  for (const button of transcriptionButtons) {
+    button.addEventListener('click', () => {
+      const choice = button.dataset.transcriptionChoice as 'elevenlabs' | 'cohere_local' | undefined;
+      if (!choice || busy) return;
+      void save({ transcriptionProvider: choice });
+    });
+  }
+  for (const button of cohereModelButtons) {
+    button.addEventListener('click', () => {
+      const model = button.dataset.cohereModel as 'cohere-transcribe-2.0' | 'cohere-transcribe-2.0-nano' | undefined;
+      if (!model || busy) return;
+      void save({ transcriptionProvider: 'cohere_local', cohereModel: model });
+    });
+  }
   form.addEventListener('input', event => {
     if (event.target instanceof HTMLInputElement) {
       dirty.add(event.target.name);
@@ -98,5 +118,33 @@ export function bindInstanceSettings(root: Document, save: (patch: UpdateInstanc
       indicator.title = configured ? t('Configured') : t('Not configured');
     }
     cliMissing.hidden = settings.providers.claude.available;
+    const activeTranscription = settings.transcriptionProvider ?? 'elevenlabs';
+    const cohere = settings.cohereLocal;
+    for (const button of transcriptionButtons) {
+      button.setAttribute('aria-pressed', String(button.dataset.transcriptionChoice === activeTranscription));
+    }
+    if (cohereModelGroup) {
+      cohereModelGroup.hidden = activeTranscription !== 'cohere_local';
+    }
+    if (cohere) {
+      for (const button of cohereModelButtons) {
+        button.setAttribute('aria-pressed', String(button.dataset.cohereModel === cohere.model));
+      }
+      if (transcriptionSummary) {
+        transcriptionSummary.textContent = activeTranscription === 'cohere_local'
+          ? `Cohere ${cohere.model === 'cohere-transcribe-2.0' ? '2.0' : '2.0 Nano'} (${cohere.device ?? 'local'})`
+          : 'ElevenLabs Scribe';
+      }
+      if (transcriptionBadge) {
+        transcriptionBadge.textContent = activeTranscription === 'cohere_local'
+          ? (cohere.configured ? '✓ Ready' : '✕ Offline')
+          : (settings.providers.elevenlabs.configured ? '✓' : '✕');
+      }
+      if (cohereStatus) {
+        cohereStatus.textContent = cohere.configured
+          ? `Local sidecar ready (${cohere.backend ?? 'auto'}/${cohere.device ?? 'cpu'}) · 14 native languages${settings.providers.elevenlabs.configured ? ' (ElevenLabs fallback active for others)' : ''}.`
+          : 'Start local Cohere ASR sidecar (-WithLocalAsr) or switch to ElevenLabs.';
+      }
+    }
   } };
 }

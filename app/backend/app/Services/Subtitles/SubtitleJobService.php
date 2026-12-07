@@ -8,6 +8,7 @@ use App\Jobs\AcquireSubtitleAudio;
 use App\Models\SubtitleJob;
 use App\Services\Audio\SubtitleAudioWorkspace;
 use App\Services\InstanceSettings;
+use App\Services\Transcription\TranscriptionProviderResolver;
 use App\Support\PostgresErrors;
 use App\Support\SubtitleProcessingVersion;
 use Illuminate\Database\Eloquent\Builder;
@@ -85,6 +86,13 @@ class SubtitleJobService
         $payload['aiProvider'] = $selection->provider;
         $payload['aiModel'] = $selection->model;
         $payload['aiFastMode'] = $selection->fastMode;
+        $transcription = app(TranscriptionProviderResolver::class)->resolveForJob(
+            $payload['transcriptionProvider'] ?? null,
+            $payload['sourceLanguage'],
+            $payload['transcriptionModel'] ?? null,
+        );
+        $payload['transcriptionProvider'] = $transcription['provider'];
+        $payload['transcriptionModel'] = $transcription['model'];
         $payload['transcriptionIngestionMode'] = $mode;
         $payload['transcriptionOptionsHash'] = SubtitleProcessingVersion::transcriptionOptionsHash($mode);
         $includeRomanization = $payload['includeRomanization'];
@@ -93,6 +101,7 @@ class SubtitleJobService
         $payload['reuseKey'] = hash('sha256', json_encode([
             $payload['youtubeVideoId'], $payload['sourceLanguage'], $payload['targetLanguage'],
             $processingVersion, $payload['transcriptionOptionsHash'],
+            $payload['transcriptionProvider'], $payload['transcriptionModel'],
             $payload['aiProvider'], $payload['aiModel'],
             ...(in_array($selection->provider, ['codex', 'anthropic'], true) ? [$selection->fastMode] : []),
         ], JSON_THROW_ON_ERROR));
@@ -132,7 +141,11 @@ class SubtitleJobService
                         throw SubtitleProcessingException::lyricsCorrectionInProgress();
                     }
 
-                    app(InstanceSettings::class)->requireGenerationKeys($payload['aiProvider']);
+                    app(InstanceSettings::class)->requireGenerationKeys(
+                        $payload['aiProvider'],
+                        $payload['transcriptionProvider'],
+                        $payload['sourceLanguage'],
+                    );
                     $this->logger->incompleteJobReused($job);
                     $this->resetJob(
                         job: $job,
@@ -146,7 +159,11 @@ class SubtitleJobService
                     return $job->refresh();
                 }
 
-                app(InstanceSettings::class)->requireGenerationKeys($payload['aiProvider']);
+                app(InstanceSettings::class)->requireGenerationKeys(
+                    $payload['aiProvider'],
+                    $payload['transcriptionProvider'],
+                    $payload['sourceLanguage'],
+                );
                 $job = $this->createJob(
                     payload: $payload,
                     installId: $installId,
@@ -297,6 +314,7 @@ class SubtitleJobService
             ->where('ai_provider', $payload['aiProvider'])
             ->where('ai_model', $payload['aiModel'])
             ->where('ai_fast_mode', $payload['aiFastMode'])
+            ->where('transcription_provider', $payload['transcriptionProvider'])
             ->where('processing_version', $processingVersion)
             ->orderByRaw('case when reuse_key is null then 1 else 0 end')
             ->orderByDesc('has_reusable_track')
@@ -331,6 +349,8 @@ class SubtitleJobService
             'ai_provider' => $payload['aiProvider'],
             'ai_model' => $payload['aiModel'],
             'ai_fast_mode' => $payload['aiFastMode'],
+            'transcription_provider' => $payload['transcriptionProvider'],
+            'transcription_model' => $payload['transcriptionModel'],
             'transcription_ingestion_mode' => $payload['transcriptionIngestionMode'],
             'transcription_options_hash' => $payload['transcriptionOptionsHash'],
             'include_romanization' => $includeRomanization,
@@ -382,6 +402,8 @@ class SubtitleJobService
             'ai_provider' => $payload['aiProvider'],
             'ai_model' => $payload['aiModel'],
             'ai_fast_mode' => $payload['aiFastMode'],
+            'transcription_provider' => $payload['transcriptionProvider'],
+            'transcription_model' => $payload['transcriptionModel'],
             'detected_source_language' => null,
             'use_creator_captions' => (bool) config('subtitles.creator_captions', true),
             'transcript_source' => 'scribe',
