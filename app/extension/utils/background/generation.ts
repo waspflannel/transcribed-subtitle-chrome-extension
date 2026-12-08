@@ -12,7 +12,7 @@ import { parseYoutubePage } from '../youtube';
 import { activeReadyTrackMatches,tombstoneLyricsCorrectionState } from './corrections';
 import { getPanelState } from './panel';
 import { runtime,type SupportedYoutubePageInfo } from './runtime';
-import { getActiveTab,getPageSnapshotFromTab,getSubtitleStateForPage,isCurrentLoadingState,isCurrentSession,isPositiveVideoDurationSeconds,publishSubtitleState,recoverSubtitleStateFromBackend,sendTabMessage } from './state';
+import { clearPendingPrefetch,getActiveTab,getPageSnapshotFromTab,getSubtitleStateForPage,isCurrentLoadingState,isCurrentSession,isPositiveVideoDurationSeconds,publishSubtitleState,recoverSubtitleStateFromBackend,sendTabMessage } from './state';
 
 export // A tab can move to another video while an earlier generation still polls;
 // that generation must not block edits or generation for the new video.
@@ -50,6 +50,7 @@ export async function generateSubtitlesFromPanel(youtubeVideoId: string, tabId: 
     runtime.tabOperations.set(activeTabId, operation);
     runtime.tabGenerationCancellationInFlight.delete(activeTabId);
     runtime.tabGenerationInFlight.set(activeTabId, pageStatus.videoId);
+    clearPendingPrefetch(activeTabId);
     let generationStarted = false;
     try {
         const session = await getInstanceContext();

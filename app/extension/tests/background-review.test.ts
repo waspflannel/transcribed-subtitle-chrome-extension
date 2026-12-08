@@ -1639,3 +1639,46 @@ describe('undoable deletes', () => {
     expect(isRuntimeMessage({ type: 'panel.undoDeleteJobs', jobIds: [''] })).toBe(false);
   });
 });
+
+describe('speculative prefetch debounce', () => {
+  it('debounces watch-page prefetch by 1.5s and cancels superseded or closed tabs', async () => {
+    vi.useFakeTimers();
+    seedBaseState();
+    browserMock.tabs.set(1, { id: 1, windowId: 1, active: true, url: `https://www.youtube.com/watch?v=${VIDEO_A}` });
+    const listener = await loadBackground();
+
+    await dispatch(listener, { type: 'content.getState', revalidateSavedGeneration: false }, sender(1));
+    expect(apiMock.prefetchSubtitleAudio).not.toHaveBeenCalled();
+
+    // Advance 1s (below 1.5s debounce), then rapidly skip to VIDEO_B on the same tab.
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(apiMock.prefetchSubtitleAudio).not.toHaveBeenCalled();
+
+    browserMock.tabs.set(1, { id: 1, windowId: 1, active: true, url: `https://www.youtube.com/watch?v=${VIDEO_B}` });
+    await dispatch(listener, { type: 'content.getState', revalidateSavedGeneration: false }, sender(1));
+
+    // Another 1s passes (2s since VIDEO_A, 1s since VIDEO_B): VIDEO_A was cancelled, VIDEO_B still pending.
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(apiMock.prefetchSubtitleAudio).not.toHaveBeenCalled();
+
+    // Another 500ms passes (1.5s since VIDEO_B): only VIDEO_B is prefetched.
+    await vi.advanceTimersByTimeAsync(500);
+    expect(apiMock.prefetchSubtitleAudio).toHaveBeenCalledTimes(1);
+    expect(apiMock.prefetchSubtitleAudio).toHaveBeenCalledWith(
+      expect.any(String),
+      VIDEO_B,
+      `https://www.youtube.com/watch?v=${VIDEO_B}`,
+    );
+
+    // Closing a tab before the 1.5s debounce cancels its pending prefetch.
+    apiMock.prefetchSubtitleAudio.mockClear();
+    browserMock.tabs.set(2, { id: 2, windowId: 1, active: false, url: `https://www.youtube.com/watch?v=${VIDEO_A}` });
+    await dispatch(listener, { type: 'content.getState', revalidateSavedGeneration: false }, sender(2));
+    browserMock.tabs.delete(2);
+    for (const onRemoved of browserMock.removedListeners) {
+      onRemoved(2);
+    }
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(apiMock.prefetchSubtitleAudio).not.toHaveBeenCalled();
+  });
+});

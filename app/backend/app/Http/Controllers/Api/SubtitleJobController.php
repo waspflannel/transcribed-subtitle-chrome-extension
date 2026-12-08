@@ -21,6 +21,7 @@ use App\Services\Audio\AudioPrefetchService;
 use App\Services\Subtitles\LyricsCorrectionService;
 use App\Services\Subtitles\SubtitleJobEventBus;
 use App\Services\Subtitles\SubtitleJobService;
+use App\Services\Subtitles\SubtitleQueue;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -228,7 +229,7 @@ class SubtitleJobController extends Controller
             ]);
         }
 
-        if (config('queue.default') === 'sync') {
+        if (config('queue.default') === 'sync' || SubtitleQueue::connection() === 'sync') {
             return response()->json($prefetch->prefetch($videoId, $canonicalUrl));
         }
 

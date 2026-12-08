@@ -42,6 +42,9 @@ return [
         'enabled' => (bool) env('SUBTITLE_PREFETCH_ENABLED', true),
         'ttl_seconds' => (int) env('SUBTITLE_PREFETCH_TTL_SECONDS', 600),
         'opening_seconds' => (int) env('SUBTITLE_PREFETCH_OPENING_SECONDS', 6),
+        'local_audio_enabled' => (bool) env('SUBTITLE_PREFETCH_LOCAL_AUDIO', true),
+        'local_chunk0_enabled' => (bool) env('SUBTITLE_PREFETCH_LOCAL_CHUNK0', true),
+        'max_audio_files' => max(1, (int) env('SUBTITLE_PREFETCH_MAX_AUDIO_FILES', 3)),
     ],
 
     'caption_fast_path' => [

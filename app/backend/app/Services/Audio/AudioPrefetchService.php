@@ -2,15 +2,54 @@
 
 namespace App\Services\Audio;
 
+use App\Models\SubtitleJob;
+use App\Services\InstanceSettings;
+use App\Services\Transcription\CohereLanguageSupport;
+use App\Services\Transcription\CohereLocalTranscriptionService;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 use Throwable;
 
 class AudioPrefetchService
 {
+    private const META_FILENAME = '.prefetch.json';
+
     public function isEnabled(): bool
     {
         return (bool) config('subtitles.prefetch.enabled', true);
+    }
+
+    public function isLocalAudioEnabled(): bool
+    {
+        return (bool) config('subtitles.prefetch.local_audio_enabled', true);
+    }
+
+    public function isLocalChunk0Enabled(): bool
+    {
+        return (bool) config('subtitles.prefetch.local_chunk0_enabled', true);
+    }
+
+    public function ttlSeconds(): int
+    {
+        return max(10, (int) config('subtitles.prefetch.ttl_seconds', 600));
+    }
+
+    public function maxAudioFiles(): int
+    {
+        return max(1, (int) config('subtitles.prefetch.max_audio_files', 3));
+    }
+
+    public function prefetchRootDirectory(): string
+    {
+        return rtrim((string) config('subtitles.youtube.temp_directory'), DIRECTORY_SEPARATOR)
+            .DIRECTORY_SEPARATOR.'prefetch';
+    }
+
+    public function prefetchVideoDirectory(string $youtubeVideoId): string
+    {
+        return $this->prefetchRootDirectory().DIRECTORY_SEPARATOR.$youtubeVideoId;
     }
 
     /**
@@ -40,7 +79,7 @@ class AudioPrefetchService
             return;
         }
 
-        $ttlSeconds = max(10, (int) config('subtitles.prefetch.ttl_seconds', 600));
+        $ttlSeconds = $this->ttlSeconds();
 
         try {
             Cache::put($this->cacheKey($youtubeVideoId), $data, now()->addSeconds($ttlSeconds));
@@ -60,16 +99,22 @@ class AudioPrefetchService
         } catch (Throwable) {
             // Best-effort eviction.
         }
+
+        if ($this->isSafeVideoId($youtubeVideoId)) {
+            $this->deleteVideoDirectory($this->prefetchVideoDirectory($youtubeVideoId));
+        }
     }
 
     /**
      * Warm metadata for a YouTube video ahead of clicking Generate.
+     * When local Cohere ASR is the active healthy provider and no job is running,
+     * also speculatively download local audio and pre-transcribe chunk 0 ($0 API cost).
      *
      * @return array{youtubeVideoId: string, cached: bool, available: bool, durationSeconds?: int}
      */
-    public function prefetch(string $youtubeVideoId, string $youtubeUrl): array
+    public function prefetch(string $youtubeVideoId, string $youtubeUrl, string $sourceLanguage = 'auto'): array
     {
-        if (! $this->isEnabled()) {
+        if (! $this->isEnabled() || ! $this->isSafeVideoId($youtubeVideoId)) {
             return [
                 'youtubeVideoId' => $youtubeVideoId,
                 'cached' => false,
@@ -80,6 +125,10 @@ class AudioPrefetchService
         $existing = $this->get($youtubeVideoId);
 
         if ($existing !== null) {
+            if (is_array($existing['audio'] ?? null)) {
+                $this->touchAudioAccess($youtubeVideoId);
+            }
+
             $duration = $existing['durationSeconds'] ?? null;
 
             return [
@@ -91,7 +140,7 @@ class AudioPrefetchService
         }
 
         try {
-            $lock = Cache::lock($this->lockKey($youtubeVideoId), 30);
+            $lock = Cache::lock($this->lockKey($youtubeVideoId), 120);
 
             if (! $lock->get()) {
                 return [
@@ -105,6 +154,10 @@ class AudioPrefetchService
                 $rechecked = $this->get($youtubeVideoId);
 
                 if ($rechecked !== null) {
+                    if (is_array($rechecked['audio'] ?? null)) {
+                        $this->touchAudioAccess($youtubeVideoId);
+                    }
+
                     $duration = $rechecked['durationSeconds'] ?? null;
 
                     return [
@@ -117,17 +170,20 @@ class AudioPrefetchService
 
                 [$metadata, $durationSeconds] = app(YouTubeAudioSource::class)->extractValidatedMetadata($youtubeUrl);
 
-                $this->put($youtubeVideoId, [
+                $entry = [
                     'metadata' => $metadata,
                     'durationSeconds' => $durationSeconds,
                     'fetchedAt' => now()->toISOString(),
-                ]);
+                ];
+                $this->put($youtubeVideoId, $entry);
+
+                $entry = $this->warmLocalCohereArtifacts($youtubeVideoId, $youtubeUrl, $sourceLanguage, $entry);
 
                 return [
                     'youtubeVideoId' => $youtubeVideoId,
                     'cached' => true,
                     'available' => true,
-                    'durationSeconds' => $durationSeconds,
+                    'durationSeconds' => is_int($entry['durationSeconds'] ?? null) ? $entry['durationSeconds'] : $durationSeconds,
                 ];
             } finally {
                 $lock->release();
@@ -144,6 +200,467 @@ class AudioPrefetchService
                 'available' => false,
             ];
         }
+    }
+
+    /**
+     * Copy a valid prefetched local audio file into a run's workspace so
+     * generation avoids re-downloading. Returns null when missing, expired, or invalid.
+     */
+    public function copyPrefetchedAudio(string $youtubeVideoId, string $workDirectory): ?TemporaryAudioFile
+    {
+        if (! $this->isEnabled() || ! $this->isSafeVideoId($youtubeVideoId)) {
+            return null;
+        }
+
+        $cached = $this->get($youtubeVideoId);
+        $audioMeta = is_array($cached['audio'] ?? null) ? $cached['audio'] : null;
+
+        if ($audioMeta === null) {
+            return null;
+        }
+
+        $sourcePath = $audioMeta['path'] ?? null;
+        $durationSeconds = $audioMeta['durationSeconds'] ?? null;
+        $mimeType = $audioMeta['mimeType'] ?? null;
+
+        if (! is_string($sourcePath) || $sourcePath === '' || ! is_int($durationSeconds) || $durationSeconds < 1 || ! is_string($mimeType) || $mimeType === '') {
+            $this->clearLocalAudioFromCache($youtubeVideoId);
+
+            return null;
+        }
+
+        $videoDir = $this->prefetchVideoDirectory($youtubeVideoId);
+        $meta = $this->readDirectoryMeta($videoDir);
+        if ($meta !== null && $this->currentTimestamp() >= $meta['expiresAt']) {
+            $this->deleteVideoDirectory($videoDir);
+            $this->clearLocalAudioFromCache($youtubeVideoId);
+
+            return null;
+        }
+
+        $realRoot = realpath($this->prefetchRootDirectory());
+        $realSource = realpath($sourcePath);
+
+        if (
+            $realRoot === false
+            || $realSource === false
+            || ! File::isFile($realSource)
+            || ! Str::startsWith($realSource, $realRoot.DIRECTORY_SEPARATOR)
+            || File::size($realSource) < 1
+        ) {
+            $this->clearLocalAudioFromCache($youtubeVideoId);
+            Log::info('backend.audio_prefetch_file_missing', [
+                'youtube_video_id' => $youtubeVideoId,
+            ]);
+
+            return null;
+        }
+
+        $this->touchAudioAccess($youtubeVideoId);
+        File::ensureDirectoryExists($workDirectory, 0700);
+        $destinationPath = rtrim($workDirectory, DIRECTORY_SEPARATOR).DIRECTORY_SEPARATOR.basename($realSource);
+
+        try {
+            if (! File::copy($realSource, $destinationPath) || ! File::isFile($destinationPath)) {
+                File::delete($destinationPath);
+
+                return null;
+            }
+
+            $sizeBytes = File::size($destinationPath);
+            if ($sizeBytes < 1) {
+                File::delete($destinationPath);
+
+                return null;
+            }
+
+            return new TemporaryAudioFile(
+                path: $destinationPath,
+                directory: $workDirectory,
+                durationSeconds: $durationSeconds,
+                sizeBytes: $sizeBytes,
+                mimeType: $mimeType,
+            );
+        } catch (Throwable) {
+            File::delete($destinationPath);
+
+            return null;
+        }
+    }
+
+    /**
+     * Return the prefetched chunk-0 payload when provider, model, auto language,
+     * and exact chunk-0 audio bounds match.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function matchingPrefetchedChunk0(
+        string $youtubeVideoId,
+        string $model,
+        float $audioStartSeconds,
+        ?float $audioEndSeconds,
+    ): ?array {
+        if (! $this->isEnabled() || ! $this->isSafeVideoId($youtubeVideoId)) {
+            return null;
+        }
+
+        $cached = $this->get($youtubeVideoId);
+        $chunk0 = is_array($cached['chunk0'] ?? null) ? $cached['chunk0'] : null;
+
+        if ($chunk0 === null) {
+            return null;
+        }
+
+        if (
+            ($chunk0['provider'] ?? null) !== 'cohere_local'
+            || ($chunk0['model'] ?? null) !== $model
+            || ($chunk0['sourceLanguage'] ?? null) !== 'auto'
+            || ! is_array($chunk0['payload'] ?? null)
+        ) {
+            return null;
+        }
+
+        $cachedStart = $chunk0['audioStart'] ?? null;
+        if (! is_numeric($cachedStart) || abs((float) $cachedStart - $audioStartSeconds) > 0.0001) {
+            return null;
+        }
+
+        $cachedEnd = $chunk0['audioEnd'] ?? null;
+        if ($audioEndSeconds === null) {
+            if ($cachedEnd !== null) {
+                return null;
+            }
+        } elseif (! is_numeric($cachedEnd) || abs((float) $cachedEnd - $audioEndSeconds) > 0.0001) {
+            return null;
+        }
+
+        return $chunk0['payload'];
+    }
+
+    /**
+     * Remove expired prefetched audio directories and evict least-recently-used
+     * entries above max_audio_files.
+     */
+    public function pruneAudioCache(?string $preserveVideoId = null): void
+    {
+        $root = $this->prefetchRootDirectory();
+        if (! File::isDirectory($root)) {
+            return;
+        }
+
+        $now = $this->currentTimestamp();
+        $ttlSeconds = $this->ttlSeconds();
+        $active = [];
+
+        foreach (File::directories($root) as $dir) {
+            $videoId = basename($dir);
+            $meta = $this->readDirectoryMeta($dir);
+            $mtime = (float) (@filemtime($dir) ?: $now);
+            $expiresAt = $meta['expiresAt'] ?? ($mtime + $ttlSeconds);
+            $lastAccessedAt = $meta['lastAccessedAt'] ?? $mtime;
+            $order = $meta['order'] ?? 0;
+
+            if ($videoId !== $preserveVideoId && $now >= $expiresAt) {
+                $this->deleteVideoDirectory($dir);
+                if ($this->isSafeVideoId($videoId)) {
+                    $this->clearLocalAudioFromCache($videoId);
+                }
+
+                continue;
+            }
+
+            $active[] = [
+                'videoId' => $videoId,
+                'dir' => $dir,
+                'lastAccessedAt' => $lastAccessedAt,
+                'order' => $order,
+            ];
+        }
+
+        $maxFiles = $this->maxAudioFiles();
+        if (count($active) <= $maxFiles) {
+            return;
+        }
+
+        usort($active, static function (array $a, array $b): int {
+            $timeCompare = $a['lastAccessedAt'] <=> $b['lastAccessedAt'];
+
+            return $timeCompare !== 0 ? $timeCompare : ($a['order'] <=> $b['order']);
+        });
+
+        $toEvict = count($active) - $maxFiles;
+        foreach ($active as $candidate) {
+            if ($toEvict <= 0) {
+                break;
+            }
+            if ($candidate['videoId'] === $preserveVideoId) {
+                continue;
+            }
+
+            $this->deleteVideoDirectory($candidate['dir']);
+            if ($this->isSafeVideoId($candidate['videoId'])) {
+                $this->clearLocalAudioFromCache($candidate['videoId']);
+            }
+            $toEvict--;
+        }
+    }
+
+    /**
+     * @param  array<string, mixed>  $entry
+     * @return array<string, mixed>
+     */
+    private function warmLocalCohereArtifacts(
+        string $youtubeVideoId,
+        string $youtubeUrl,
+        string $sourceLanguage,
+        array $entry,
+    ): array {
+        if (! $this->isLocalAudioEnabled()) {
+            return $entry;
+        }
+
+        if ($this->hasRunningSubtitleJob()) {
+            Log::info('backend.audio_prefetch_local_skipped', [
+                'youtube_video_id' => $youtubeVideoId,
+                'reason' => 'active_job_running',
+            ]);
+
+            return $entry;
+        }
+
+        $cohereConfig = $this->resolveEligibleCohereConfig($sourceLanguage);
+        if ($cohereConfig === null) {
+            return $entry;
+        }
+
+        $videoDir = $this->prefetchVideoDirectory($youtubeVideoId);
+
+        try {
+            $this->pruneAudioCache($youtubeVideoId);
+            $this->deleteVideoDirectory($videoDir);
+            File::ensureDirectoryExists($videoDir, 0700);
+
+            $audio = app(YouTubeAudioSource::class)->acquire(
+                youtubeUrl: $youtubeUrl,
+                workDirectory: $videoDir,
+                videoId: $youtubeVideoId,
+            );
+
+            $this->writeDirectoryMeta($videoDir, $youtubeVideoId, $audio->path);
+            $this->pruneAudioCache($youtubeVideoId);
+
+            $entry['durationSeconds'] = $audio->durationSeconds;
+            $entry['audio'] = [
+                'path' => $audio->path,
+                'directory' => $audio->directory,
+                'durationSeconds' => $audio->durationSeconds,
+                'sizeBytes' => $audio->sizeBytes,
+                'mimeType' => $audio->mimeType,
+            ];
+            $this->put($youtubeVideoId, $entry);
+        } catch (Throwable $exception) {
+            $this->deleteVideoDirectory($videoDir);
+            Log::info('backend.audio_prefetch_local_failed', [
+                'youtube_video_id' => $youtubeVideoId,
+                'stage' => 'audio',
+                'exception' => $exception::class,
+            ]);
+
+            return $entry;
+        }
+
+        if (! $this->isLocalChunk0Enabled()) {
+            return $entry;
+        }
+
+        if ($this->hasRunningSubtitleJob()) {
+            Log::info('backend.audio_prefetch_local_skipped', [
+                'youtube_video_id' => $youtubeVideoId,
+                'reason' => 'active_job_running_before_chunk0',
+            ]);
+
+            return $entry;
+        }
+
+        try {
+            /** @var CohereLocalTranscriptionService $cohere */
+            $cohere = $cohereConfig['provider'];
+            $model = $cohereConfig['model'];
+
+            $chunkPlan = app(ScribeAudioChunker::class)->plan($audio->durationSeconds, 'cohere_local');
+            $chunk0Bounds = $chunkPlan === []
+                ? ['audioStart' => 0.0, 'nominalStart' => 0.0, 'nominalEnd' => null, 'audioEnd' => null]
+                : $chunkPlan[0];
+
+            $payload = $cohere->transcribeChunk(
+                audio: $audio,
+                sourceLanguage: 'auto',
+                job: null,
+                startSeconds: (float) $chunk0Bounds['audioStart'],
+                endSeconds: $chunk0Bounds['audioEnd'] !== null ? (float) $chunk0Bounds['audioEnd'] : null,
+            );
+
+            $entry['chunk0'] = [
+                'provider' => 'cohere_local',
+                'model' => $model,
+                'sourceLanguage' => 'auto',
+                'audioStart' => (float) $chunk0Bounds['audioStart'],
+                'audioEnd' => $chunk0Bounds['audioEnd'] !== null ? (float) $chunk0Bounds['audioEnd'] : null,
+                'nominalStart' => (float) $chunk0Bounds['nominalStart'],
+                'nominalEnd' => $chunk0Bounds['nominalEnd'] !== null ? (float) $chunk0Bounds['nominalEnd'] : null,
+                'payload' => $payload,
+                'transcribedAt' => now()->toISOString(),
+            ];
+            $this->put($youtubeVideoId, $entry);
+        } catch (Throwable $exception) {
+            Log::info('backend.audio_prefetch_local_failed', [
+                'youtube_video_id' => $youtubeVideoId,
+                'stage' => 'chunk0',
+                'exception' => $exception::class,
+            ]);
+        }
+
+        return $entry;
+    }
+
+    /**
+     * Strictly verify local-only Cohere eligibility ($0 API cost).
+     *
+     * @return array{provider: CohereLocalTranscriptionService, model: string}|null
+     */
+    private function resolveEligibleCohereConfig(string $sourceLanguage): ?array
+    {
+        if (! CohereLanguageSupport::supports($sourceLanguage)) {
+            return null;
+        }
+
+        $settings = app(InstanceSettings::class);
+        $settings->apply();
+
+        if ($settings->transcriptionProvider() !== 'cohere_local') {
+            return null;
+        }
+
+        $cohere = app(CohereLocalTranscriptionService::class);
+        $health = $cohere->healthSummary();
+
+        if (($health['configured'] ?? false) !== true) {
+            return null;
+        }
+
+        return [
+            'provider' => $cohere,
+            'model' => $cohere->defaultModel(),
+        ];
+    }
+
+    private function hasRunningSubtitleJob(): bool
+    {
+        return SubtitleJob::query()
+            ->where('status', 'running')
+            ->exists();
+    }
+
+    private function clearLocalAudioFromCache(string $youtubeVideoId): void
+    {
+        $cached = $this->get($youtubeVideoId);
+        if ($cached === null || (! array_key_exists('audio', $cached) && ! array_key_exists('chunk0', $cached))) {
+            return;
+        }
+
+        unset($cached['audio'], $cached['chunk0']);
+        $this->put($youtubeVideoId, $cached);
+    }
+
+    private function writeDirectoryMeta(string $videoDir, string $youtubeVideoId, string $audioPath): void
+    {
+        $now = $this->currentTimestamp();
+        $meta = [
+            'youtubeVideoId' => $youtubeVideoId,
+            'audioPath' => $audioPath,
+            'createdAt' => $now,
+            'lastAccessedAt' => $now,
+            'expiresAt' => $now + $this->ttlSeconds(),
+            'order' => hrtime(true),
+        ];
+
+        try {
+            File::put($videoDir.DIRECTORY_SEPARATOR.self::META_FILENAME, json_encode($meta, JSON_THROW_ON_ERROR));
+        } catch (Throwable) {
+            // Best-effort metadata persistence.
+        }
+    }
+
+    private function touchAudioAccess(string $youtubeVideoId): void
+    {
+        $videoDir = $this->prefetchVideoDirectory($youtubeVideoId);
+        if (! File::isDirectory($videoDir)) {
+            return;
+        }
+
+        $meta = $this->readDirectoryMeta($videoDir);
+        if ($meta === null) {
+            return;
+        }
+
+        $meta['lastAccessedAt'] = $this->currentTimestamp();
+        $meta['order'] = hrtime(true);
+
+        try {
+            File::put($videoDir.DIRECTORY_SEPARATOR.self::META_FILENAME, json_encode($meta, JSON_THROW_ON_ERROR));
+        } catch (Throwable) {
+            // Best-effort access touch.
+        }
+    }
+
+    /**
+     * @return array{youtubeVideoId?: string, audioPath?: string, createdAt: float, lastAccessedAt: float, expiresAt: float, order: int}|null
+     */
+    private function readDirectoryMeta(string $videoDir): ?array
+    {
+        $metaPath = $videoDir.DIRECTORY_SEPARATOR.self::META_FILENAME;
+        if (! File::isFile($metaPath)) {
+            return null;
+        }
+
+        try {
+            $decoded = json_decode((string) File::get($metaPath), associative: true, flags: JSON_THROW_ON_ERROR);
+            if (! is_array($decoded) || ! is_numeric($decoded['expiresAt'] ?? null) || ! is_numeric($decoded['lastAccessedAt'] ?? null)) {
+                return null;
+            }
+
+            return [
+                'youtubeVideoId' => is_string($decoded['youtubeVideoId'] ?? null) ? $decoded['youtubeVideoId'] : basename($videoDir),
+                'audioPath' => is_string($decoded['audioPath'] ?? null) ? $decoded['audioPath'] : '',
+                'createdAt' => is_numeric($decoded['createdAt'] ?? null) ? (float) $decoded['createdAt'] : (float) $decoded['lastAccessedAt'],
+                'lastAccessedAt' => (float) $decoded['lastAccessedAt'],
+                'expiresAt' => (float) $decoded['expiresAt'],
+                'order' => is_int($decoded['order'] ?? null) ? $decoded['order'] : 0,
+            ];
+        } catch (Throwable) {
+            return null;
+        }
+    }
+
+    private function deleteVideoDirectory(string $videoDir): void
+    {
+        try {
+            if (File::isDirectory($videoDir)) {
+                File::deleteDirectory($videoDir);
+            }
+        } catch (Throwable) {
+            // Best-effort cleanup.
+        }
+    }
+
+    private function currentTimestamp(): float
+    {
+        return (float) now()->format('U.u');
+    }
+
+    private function isSafeVideoId(string $youtubeVideoId): bool
+    {
+        return preg_match('/^[A-Za-z0-9_-]{1,64}$/', $youtubeVideoId) === 1;
     }
 
     private function cacheKey(string $youtubeVideoId): string

@@ -2,7 +2,7 @@ import { browser } from 'wxt/browser';
 import { clearTabOperation } from '../utils/active-tracks';
 import { SubtitleApiError } from '../utils/api';
 import { runtime } from '../utils/background/runtime';
-import { handleRuntimeMessage } from '../utils/background/state';
+import { clearPendingPrefetch,handleRuntimeMessage } from '../utils/background/state';
 import { isBackgroundRequest,isRuntimeMessage } from '../utils/messages';
 
 export default defineBackground(() => {
@@ -48,6 +48,7 @@ export default defineBackground(() => {
         runtime.tabGenerationInFlight.delete(tabId);
         runtime.tabGenerationCancellationInFlight.delete(tabId);
         runtime.tabCorrectionMutationInFlight.delete(tabId);
+        clearPendingPrefetch(tabId);
         void clearTabOperation(tabId);
     });
 });
