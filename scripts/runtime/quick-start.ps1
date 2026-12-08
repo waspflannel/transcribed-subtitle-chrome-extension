@@ -171,7 +171,9 @@ if ((-not $skipDocker) -or (-not $skipMigrate) -or (-not $skipBackend) -or (-not
     if ($WithLocalAsr) {
         $launcherArgs.WithLocalAsr = $true
         $launcherArgs.LocalAsrPort = $LocalAsrPort
-        $launcherArgs.LocalAsrModel = $LocalAsrModel
+        if ($PSBoundParameters.ContainsKey('LocalAsrModel')) {
+            $launcherArgs.LocalAsrModel = $LocalAsrModel
+        }
     }
     if (-not $FullWorkers) {
         $launcherArgs.GenerationWorkers = $GenerationWorkers

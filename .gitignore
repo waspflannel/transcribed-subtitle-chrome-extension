@@ -17,6 +17,7 @@ build/
 .output/
 .wxt/
 app/backend/.codex/
+/app/backend/models/
 coverage/
 database/*.sqlite
 .superpowers/

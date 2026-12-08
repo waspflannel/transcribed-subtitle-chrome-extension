@@ -23,6 +23,30 @@ MODEL_IDS: dict[str, str] = {
 MAX_CHUNK_SECONDS: float = 35.0
 
 
+def resolve_model_source(model_variant: str, model_dir: str | None = None) -> str:
+    """Resolve a local downloaded model directory if present, else fall back to Hugging Face repo ID."""
+    if model_variant not in MODEL_IDS:
+        raise ValueError(f"Unknown Cohere model variant: {model_variant}")
+
+    explicit_path = os.environ.get("COHERE_MODEL_PATH", "").strip()
+    if explicit_path:
+        candidate = Path(explicit_path)
+        if (candidate / "config.json").is_file():
+            return str(candidate)
+
+    configured_dir = (model_dir or os.environ.get("SUBTITLE_COHERE_MODEL_DIR", "")).strip()
+    if configured_dir:
+        candidate = Path(configured_dir) / model_variant
+        if (candidate / "config.json").is_file():
+            return str(candidate)
+
+    repo_default = Path(__file__).resolve().parents[2] / "backend" / "models" / model_variant
+    if (repo_default / "config.json").is_file():
+        return str(repo_default)
+
+    return MODEL_IDS[model_variant]
+
+
 @dataclass(frozen=True)
 class SliceSpec:
     """Audio slice relative to a local file."""
@@ -155,18 +179,20 @@ class TransformersCohereBackend:
 
     backend_name = "torch"
 
-    def __init__(self, model_variant: str) -> None:
+    def __init__(self, model_variant: str, model_dir: str | None = None) -> None:
         self.model_variant = model_variant
         self.repo_id = MODEL_IDS[model_variant]
+        self.model_source = resolve_model_source(model_variant, model_dir=model_dir)
         self.device_name = "cpu"
         self.loaded = False
-        self._pipe: Any = None
+        self._processor: Any = None
+        self._model: Any = None
 
     def load(self) -> None:
         if self.loaded:
             return
         import torch
-        from transformers import pipeline
+        from transformers import AutoModelForSpeechSeq2Seq, AutoProcessor
 
         if torch.cuda.is_available():
             self.device_name = "cuda"
@@ -181,12 +207,9 @@ class TransformersCohereBackend:
             dtype = torch.float32
             device = "cpu"
 
-        self._pipe = pipeline(
-            "automatic-speech-recognition",
-            model=self.repo_id,
-            torch_dtype=dtype,
-            device=device,
-        )
+        self._processor = AutoProcessor.from_pretrained(self.model_source)
+        self._model = AutoModelForSpeechSeq2Seq.from_pretrained(self.model_source, dtype=dtype).to(device)
+        self._model.eval()
         self.loaded = True
 
     def transcribe_pcm(
@@ -198,30 +221,49 @@ class TransformersCohereBackend:
     ) -> dict[str, Any]:
         if not self.loaded:
             self.load()
+        import torch
 
-        generate_kwargs: dict[str, Any] = {}
+        audio_array, _decoded_rate = _wav_bytes_to_float32_array(pcm_audio)
+        if getattr(audio_array, "size", len(audio_array)) == 0:
+            return {
+                "language_code": to_catalog_language(language),
+                "language_probability": 0.99,
+                "words": [],
+            }
+
         cohere_lang = to_cohere_language(language)
-        if cohere_lang is not None:
-            generate_kwargs["language"] = cohere_lang
+        transcript_mode = "verbatim" if verbatim else "clean"
+        inputs = self._processor.apply_transcription_request(
+            audio_array,
+            language=cohere_lang,
+            transcript_mode=transcript_mode,
+        )
+        if hasattr(inputs, "to"):
+            inputs = inputs.to(self._model.device, dtype=self._model.dtype)
 
-        audio_array, decoded_rate = _wav_bytes_to_float32_array(pcm_audio)
-        pipe_input = {"array": audio_array, "sampling_rate": decoded_rate or sample_rate}
-        try:
-            result = self._pipe(
-                pipe_input,
-                return_timestamps="word",
-                generate_kwargs=generate_kwargs,
-            )
-        except (TypeError, ValueError) as exc:
-            if "return_timestamps" not in str(exc):
-                raise
-            result = self._pipe(
-                pipe_input,
-                return_timestamps=True,
-                generate_kwargs=generate_kwargs,
-            )
+        with torch.inference_mode():
+            outputs = self._model.generate(**inputs, return_alignment_logits=True)
 
-        return normalize_cohere_output(result, fallback_language=language)
+        sequences = getattr(outputs, "sequences", outputs)
+        transcripts = self._processor.decode(sequences, skip_special_tokens=True)
+        if isinstance(transcripts, str):
+            transcripts = [transcripts]
+        if not any(isinstance(text, str) and text.strip() for text in transcripts):
+            return {
+                "language_code": to_catalog_language(language),
+                "language_probability": 0.99,
+                "words": [],
+            }
+
+        aligned = self._processor.align_word_timestamps(
+            transcripts,
+            outputs.alignment_logits,
+            inputs["attention_mask"],
+            language=cohere_lang,
+            audio_chunk_index=inputs.get("audio_chunk_index"),
+        )
+        aligned_item = aligned[0] if isinstance(aligned, list) else aligned
+        return normalize_cohere_output(aligned_item, fallback_language=language)
 
 
 class OnnxCohereBackend:

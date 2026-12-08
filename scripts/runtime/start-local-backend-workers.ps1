@@ -218,6 +218,25 @@ function Start-BackendServer {
     }
 }
 
+function Resolve-LocalAsrModel {
+    if ($PSBoundParameters.ContainsKey('LocalAsrModel') -and -not [string]::IsNullOrWhiteSpace($LocalAsrModel)) {
+        return $LocalAsrModel.Trim()
+    }
+
+    $envPath = Join-Path $Backend ".env"
+    if (Test-Path -LiteralPath $envPath) {
+        $match = Select-String -Path $envPath -Pattern '^\s*SUBTITLE_COHERE_MODEL\s*=\s*(.+?)\s*$' | Select-Object -First 1
+        if ($match) {
+            $value = $match.Matches[0].Groups[1].Value.Trim().Trim('"', "'")
+            if (-not [string]::IsNullOrWhiteSpace($value)) {
+                return $value
+            }
+        }
+    }
+
+    return $LocalAsrModel
+}
+
 function Start-LocalAsrServer {
     if (-not $WithLocalAsr) {
         return $null
@@ -232,13 +251,16 @@ function Start-LocalAsrServer {
     New-Item -ItemType Directory -Force -Path $RuntimeLogDir | Out-Null
     $stdout = Join-Path $RuntimeLogDir "cohere-asr-$Timestamp.log"
     $stderr = Join-Path $RuntimeLogDir "cohere-asr-$Timestamp.err.log"
+    $resolvedAsrModel = Resolve-LocalAsrModel
     $prevModel = $env:SUBTITLE_COHERE_MODEL
+    $prevModelDir = $env:SUBTITLE_COHERE_MODEL_DIR
     $prevPreload = $env:COHERE_ASR_PRELOAD
     $prevTempDir = $env:SUBTITLE_AUDIO_TEMP_DIR
     $args = @("-m", "uvicorn", "cohere_asr.server:app", "--host", "127.0.0.1", "--port", "$LocalAsrPort", "--workers", "1")
 
     try {
-        $env:SUBTITLE_COHERE_MODEL = $LocalAsrModel
+        $env:SUBTITLE_COHERE_MODEL = $resolvedAsrModel
+        $env:SUBTITLE_COHERE_MODEL_DIR = Join-Path $Backend "models"
         $env:COHERE_ASR_PRELOAD = "true"
         $env:SUBTITLE_AUDIO_TEMP_DIR = Join-Path $Backend "storage\app\private\audio-processing"
         $process = Start-Process `
@@ -251,6 +273,7 @@ function Start-LocalAsrServer {
             -PassThru
     } finally {
         $env:SUBTITLE_COHERE_MODEL = $prevModel
+        $env:SUBTITLE_COHERE_MODEL_DIR = $prevModelDir
         $env:COHERE_ASR_PRELOAD = $prevPreload
         $env:SUBTITLE_AUDIO_TEMP_DIR = $prevTempDir
     }

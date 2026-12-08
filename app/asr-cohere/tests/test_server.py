@@ -192,3 +192,116 @@ def test_upload_endpoint_and_normalize_cohere_output(tmp_path: Path, monkeypatch
         assert False, "Expected RuntimeError when no backend dependencies are installed"
     except RuntimeError as exc:
         assert "OnnxCohereBackend" in str(exc)
+
+
+def test_resolve_model_source_prefers_env_and_local_dir(tmp_path: Path, monkeypatch) -> None:
+    from cohere_asr import transcriber as transcriber_mod
+
+    fake_file = tmp_path / "app" / "asr-cohere" / "cohere_asr" / "transcriber.py"
+    fake_file.parent.mkdir(parents=True)
+    fake_file.write_text("", encoding="utf-8")
+    monkeypatch.setattr(transcriber_mod, "__file__", str(fake_file))
+    monkeypatch.delenv("COHERE_MODEL_PATH", raising=False)
+    monkeypatch.delenv("SUBTITLE_COHERE_MODEL_DIR", raising=False)
+
+    assert transcriber_mod.resolve_model_source("cohere-transcribe-2.0") == "CohereLabs/cohere-transcribe-2.0"
+
+    default_dir = tmp_path / "app" / "backend" / "models" / "cohere-transcribe-2.0"
+    default_dir.mkdir(parents=True)
+    (default_dir / "config.json").write_text("{}", encoding="utf-8")
+    assert transcriber_mod.resolve_model_source("cohere-transcribe-2.0") == str(default_dir)
+
+    custom_dir = tmp_path / "custom-models"
+    (custom_dir / "cohere-transcribe-2.0").mkdir(parents=True)
+    (custom_dir / "cohere-transcribe-2.0" / "config.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setenv("SUBTITLE_COHERE_MODEL_DIR", str(custom_dir))
+    assert transcriber_mod.resolve_model_source("cohere-transcribe-2.0") == str(custom_dir / "cohere-transcribe-2.0")
+
+    explicit_dir = tmp_path / "explicit-model"
+    explicit_dir.mkdir(parents=True)
+    (explicit_dir / "config.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setenv("COHERE_MODEL_PATH", str(explicit_dir))
+    assert transcriber_mod.resolve_model_source("cohere-transcribe-2.0") == str(explicit_dir)
+
+
+def test_transformers_backend_transcribe_pcm_handles_words_and_silence() -> None:
+    import io
+    import types
+    import wave
+    from cohere_asr.transcriber import TransformersCohereBackend
+
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(16000)
+        wf.writeframes(b"\x00\x00" * 1600)
+    wav_bytes = buf.getvalue()
+
+    class _FakeInputs(dict):
+        def to(self, *_args, **_kwargs):
+            return self
+
+    class _FakeModel:
+        device = "cpu"
+        dtype = "float32"
+
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def generate(self, **_kwargs):
+            self.calls += 1
+            return types.SimpleNamespace(sequences=[[1, 2]], alignment_logits="logits")
+
+    class _FakeProcessor:
+        def __init__(self, decoded: list[str]) -> None:
+            self.decoded = decoded
+            self.aligned_called = False
+            self.last_request: dict[str, object] = {}
+
+        def apply_transcription_request(self, _audio, language=None, transcript_mode="verbatim"):
+            self.last_request = {"language": language, "transcript_mode": transcript_mode}
+            return _FakeInputs({"attention_mask": "mask", "audio_chunk_index": [(0, None)]})
+
+        def decode(self, _sequences, skip_special_tokens=True):
+            assert skip_special_tokens is True
+            return self.decoded
+
+        def align_word_timestamps(self, transcripts, alignment_logits, attention_mask, language=None, audio_chunk_index=None):
+            self.aligned_called = True
+            assert transcripts == ["hello world"]
+            assert alignment_logits == "logits"
+            assert attention_mask == "mask"
+            assert language == "en"
+            assert audio_chunk_index == [(0, None)]
+            return [
+                {
+                    "text": "hello world",
+                    "chunks": [
+                        {"text": "hello", "timestamp": (0.12, 0.45)},
+                        {"text": "world", "timestamp": (0.50, 0.90)},
+                    ],
+                }
+            ]
+
+    backend = TransformersCohereBackend("cohere-transcribe-2.0")
+    backend.loaded = True
+    backend._model = _FakeModel()
+    backend._processor = _FakeProcessor(["hello world"])
+
+    result = backend.transcribe_pcm(wav_bytes, 16000, "eng", True)
+    assert backend._processor.last_request == {"language": "en", "transcript_mode": "verbatim"}
+    assert backend._processor.aligned_called is True
+    assert result["language_code"] == "eng"
+    assert result["words"] == [
+        {"text": "hello", "type": "word", "start": 0.12, "end": 0.45},
+        {"text": "world", "type": "word", "start": 0.5, "end": 0.9},
+    ]
+
+    # Empty/silent decode skips alignment and returns empty words.
+    silent_processor = _FakeProcessor(["   "])
+    backend._processor = silent_processor
+    silent_result = backend.transcribe_pcm(wav_bytes, 16000, "jpn", False)
+    assert silent_processor.last_request == {"language": "ja", "transcript_mode": "clean"}
+    assert silent_processor.aligned_called is False
+    assert silent_result == {"language_code": "jpn", "language_probability": 0.99, "words": []}

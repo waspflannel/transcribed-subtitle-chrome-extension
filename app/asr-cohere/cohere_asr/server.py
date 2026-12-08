@@ -85,11 +85,13 @@ def create_app(service: CohereTranscriberService | None = None, auth_token: str 
     @app.get("/health")
     async def health() -> dict[str, Any]:
         unconfigured_reason = getattr(transcriber.backend, "reason", None)
+        model_source = getattr(transcriber.backend, "model_source", None)
         return {
             "ok": unconfigured_reason is None,
             "loaded": transcriber.backend.loaded,
             "model": transcriber.model_variant,
             "repoId": MODEL_IDS.get(transcriber.model_variant),
+            **({"modelSource": model_source} if model_source else {}),
             "backend": transcriber.backend.backend_name,
             "device": transcriber.backend.device_name,
             "languages": list(COHERE_LANGUAGES.keys()),
