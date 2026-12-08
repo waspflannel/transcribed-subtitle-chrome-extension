@@ -50,6 +50,11 @@ class CohereLocalTranscriptionService implements TranscriptionProvider
         return in_array($host, ['127.0.0.1', 'localhost', '::1', '[::1]'], true);
     }
 
+    public function batchSize(): int
+    {
+        return max(1, min(128, (int) config('subtitles.cohere.batch_size', 8)));
+    }
+
     public function assertAudioCanBePrepared(TemporaryAudioFile $audio): void
     {
         if (! is_file($audio->path) && ! app()->runningUnitTests()) {
@@ -190,6 +195,154 @@ class CohereLocalTranscriptionService implements TranscriptionProvider
         }
 
         return $this->payloadNormalizer->normalize($payload, $this->providerId(), self::ADAPTER, $model);
+    }
+
+    /**
+     * Transcribe multiple time-bounded slices of one local audio file in a single
+     * GPU-batched request, falling back cleanly to per-slice transcription when
+     * direct local audio slices are unavailable.
+     *
+     * @param  array<int, array{chunk_index: int, start_seconds: float, end_seconds: float}>  $slices
+     * @return array<int, array<string, mixed>>
+     */
+    public function transcribeBatch(
+        TemporaryAudioFile $audio,
+        string $sourceLanguage,
+        array $slices,
+        ?SubtitleJob $job = null,
+    ): array {
+        if (! $this->supportsLanguage($sourceLanguage)) {
+            throw new SubtitleProcessingException(
+                'transcription_language_unsupported',
+                'Cohere Transcribe 2 does not support this language.',
+                422,
+                ['provider' => $this->providerId(), 'source_language' => $sourceLanguage],
+            );
+        }
+
+        if ($slices === []) {
+            return [];
+        }
+
+        $requestSlices = [];
+        foreach (array_values($slices) as $slice) {
+            $requestSlices[] = [
+                'chunk_index' => (int) $slice['chunk_index'],
+                'start_seconds' => (float) $slice['start_seconds'],
+                'end_seconds' => (float) $slice['end_seconds'],
+            ];
+        }
+
+        if (! $this->supportsDirectAudioSlices()) {
+            return $this->transcribeSlicesSequentially($audio, $sourceLanguage, $requestSlices, $job);
+        }
+
+        $model = $job?->transcription_model ?: $this->defaultModel();
+        $timeout = max(5, (int) config('subtitles.cohere.timeout_seconds', 120));
+
+        try {
+            $response = app(ProviderAdmission::class)->run('cohere_local', $job, function () use ($audio, $sourceLanguage, $model, $timeout, $requestSlices): Response {
+                return $this->client($timeout)->post($this->baseUrl().'/v1/transcribe-batch', [
+                    'audio_path' => $audio->path,
+                    'language' => $sourceLanguage,
+                    'verbatim' => true,
+                    'model' => $model,
+                    'slices' => $requestSlices,
+                ]);
+            });
+        } catch (ConnectionException $exception) {
+            throw SubtitleProcessingException::providerUnavailable(
+                'Local Cohere ASR sidecar is unavailable.',
+                ['provider' => $this->providerId(), 'adapter' => self::ADAPTER, 'model' => $model],
+                $exception,
+            );
+        }
+
+        if ($response->status() === 403) {
+            return $this->transcribeSlicesSequentially($audio, $sourceLanguage, $requestSlices, $job);
+        }
+
+        if ($response->failed()) {
+            $context = ['provider' => $this->providerId(), 'adapter' => self::ADAPTER, 'model' => $model, 'status' => $response->status()];
+            if ($response->serverError()) {
+                throw SubtitleProcessingException::providerUnavailable('Local Cohere ASR batch sidecar error.', $context);
+            }
+            throw SubtitleProcessingException::transcriptionFailed('Local Cohere ASR batch request failed.', $context);
+        }
+
+        $payload = $response->json();
+        $rawResults = is_array($payload) ? ($payload['results'] ?? null) : null;
+        if (! is_array($rawResults)) {
+            throw SubtitleProcessingException::transcriptionFailed('Local Cohere ASR batch returned invalid JSON.', [
+                'provider' => $this->providerId(),
+                'adapter' => self::ADAPTER,
+                'model' => $model,
+                'reason' => 'invalid_json',
+            ]);
+        }
+
+        $normalizedByIndex = [];
+        foreach ($rawResults as $row) {
+            if (! is_array($row) || ! is_int($row['chunk_index'] ?? null) || ! is_array($row['payload'] ?? null)) {
+                throw SubtitleProcessingException::transcriptionFailed('Local Cohere ASR batch returned malformed slice result.', [
+                    'provider' => $this->providerId(),
+                    'adapter' => self::ADAPTER,
+                    'model' => $model,
+                    'reason' => 'invalid_batch_item',
+                ]);
+            }
+
+            $chunkIndex = $row['chunk_index'];
+            $normalizedByIndex[$chunkIndex] = $this->payloadNormalizer->normalize(
+                $row['payload'],
+                $this->providerId(),
+                self::ADAPTER,
+                $model,
+                ['chunk_index' => $chunkIndex],
+            );
+        }
+
+        $ordered = [];
+        foreach ($requestSlices as $slice) {
+            $chunkIndex = $slice['chunk_index'];
+            if (! array_key_exists($chunkIndex, $normalizedByIndex)) {
+                throw SubtitleProcessingException::transcriptionFailed('Local Cohere ASR batch response omitted a requested slice.', [
+                    'provider' => $this->providerId(),
+                    'adapter' => self::ADAPTER,
+                    'model' => $model,
+                    'reason' => 'incomplete_batch_results',
+                    'chunk_index' => $chunkIndex,
+                ]);
+            }
+            $ordered[$chunkIndex] = $normalizedByIndex[$chunkIndex];
+        }
+
+        return $ordered;
+    }
+
+    /**
+     * @param  list<array{chunk_index: int, start_seconds: float, end_seconds: float}>  $slices
+     * @return array<int, array<string, mixed>>
+     */
+    private function transcribeSlicesSequentially(
+        TemporaryAudioFile $audio,
+        string $sourceLanguage,
+        array $slices,
+        ?SubtitleJob $job,
+    ): array {
+        $results = [];
+        foreach ($slices as $slice) {
+            $chunkIndex = $slice['chunk_index'];
+            $results[$chunkIndex] = $this->transcribeChunk(
+                audio: $audio,
+                sourceLanguage: $sourceLanguage,
+                job: $job,
+                startSeconds: $slice['start_seconds'],
+                endSeconds: $slice['end_seconds'],
+            );
+        }
+
+        return $results;
     }
 
     private function uploadForTranscription(

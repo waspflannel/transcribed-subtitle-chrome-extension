@@ -86,6 +86,7 @@ def create_app(service: CohereTranscriberService | None = None, auth_token: str 
     async def health() -> dict[str, Any]:
         unconfigured_reason = getattr(transcriber.backend, "reason", None)
         model_source = getattr(transcriber.backend, "model_source", None)
+        max_batch_size = getattr(transcriber.backend, "max_batch_size", None)
         return {
             "ok": unconfigured_reason is None,
             "loaded": transcriber.backend.loaded,
@@ -94,6 +95,7 @@ def create_app(service: CohereTranscriberService | None = None, auth_token: str 
             **({"modelSource": model_source} if model_source else {}),
             "backend": transcriber.backend.backend_name,
             "device": transcriber.backend.device_name,
+            **({"batchSize": max_batch_size} if isinstance(max_batch_size, int) else {}),
             "languages": list(COHERE_LANGUAGES.keys()),
             "version": __version__,
             **({"error": unconfigured_reason} if unconfigured_reason else {}),
@@ -142,18 +144,14 @@ def create_app(service: CohereTranscriberService | None = None, auth_token: str 
 
     @app.post("/v1/transcribe-batch", dependencies=[Depends(require_auth)])
     async def transcribe_batch(body: TranscribeBatchRequest) -> dict[str, Any]:
-        results: list[dict[str, Any]] = []
         try:
-            for item in body.slices:
-                payload = await transcriber.transcribe_file_slice(
-                    audio_path=body.audio_path,
-                    language=body.language,
-                    start_seconds=item.start_seconds,
-                    end_seconds=item.end_seconds,
-                    verbatim=body.verbatim,
-                    model_variant=body.model,
-                )
-                results.append({"chunk_index": item.chunk_index, "payload": payload})
+            results = await transcriber.transcribe_file_batch(
+                audio_path=body.audio_path,
+                language=body.language,
+                slices=[(item.chunk_index, item.start_seconds, item.end_seconds) for item in body.slices],
+                verbatim=body.verbatim,
+                model_variant=body.model,
+            )
         except PermissionError as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
         except FileNotFoundError as exc:

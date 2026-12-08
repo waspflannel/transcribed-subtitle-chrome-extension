@@ -1,26 +1,120 @@
-"""Cohere Transcribe 2 inference engine with local slice decoding and safety bounds."""
+"""Cohere Transcribe 2 inference engine with whole-file decode caching and GPU batching."""
 
 from __future__ import annotations
 
+import array
 import asyncio
 import importlib.util
 import io
+import logging
 import os
 import subprocess
+import sys
 import tempfile
+import threading
+import time
 import wave
+from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Callable, Protocol
 
 from .languages import is_supported_language, to_catalog_language, to_cohere_language
+
+logger = logging.getLogger(__name__)
 
 MODEL_IDS: dict[str, str] = {
     "cohere-transcribe-2.0": "CohereLabs/cohere-transcribe-2.0",
     "cohere-transcribe-2.0-nano": "CohereLabs/cohere-transcribe-2.0-nano",
 }
 
+TARGET_SAMPLE_RATE: int = 16000
 MAX_CHUNK_SECONDS: float = 35.0
+DEFAULT_MAX_BATCH_SIZE: int = 8
+DEFAULT_DECODE_CACHE_MAX_ENTRIES: int = 8
+DEFAULT_DECODE_CACHE_MAX_BYTES: int = 512 * 1024 * 1024
+DEFAULT_DECODE_CACHE_TTL_SECONDS: float = 600.0
+
+
+def _env_int(name: str, default: int, minimum: int = 0) -> int:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        return max(minimum, int(raw))
+    except ValueError:
+        return default
+
+
+def _env_float(name: str, default: float, minimum: float = 0.0) -> float:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        return max(minimum, float(raw))
+    except ValueError:
+        return default
+
+
+def _env_bool(name: str, default: bool = False) -> bool:
+    raw = os.environ.get(name, "").strip().lower()
+    if not raw:
+        return default
+    if raw in ("1", "true", "yes", "on"):
+        return True
+    if raw in ("0", "false", "no", "off"):
+        return False
+    return default
+
+
+def _empty_transcript(language: str | None) -> dict[str, Any]:
+    is_auto_lang = language is None or language.strip().lower() in ("", "auto")
+    return {
+        "language_code": "auto" if is_auto_lang else to_catalog_language(language),
+        "language_probability": 0.0 if is_auto_lang else 0.99,
+        "words": [],
+    }
+
+
+def _audio_len(audio_array: Any) -> int:
+    size = getattr(audio_array, "size", None)
+    if isinstance(size, int):
+        return size
+    return len(audio_array)
+
+
+def _audio_nbytes(audio_array: Any) -> int:
+    nbytes = getattr(audio_array, "nbytes", None)
+    if isinstance(nbytes, int):
+        return nbytes
+    if isinstance(audio_array, array.array):
+        return len(audio_array) * audio_array.itemsize
+    return len(audio_array) * 4
+
+
+def _is_oom_error(exc: BaseException) -> bool:
+    torch_mod = sys.modules.get("torch")
+    if torch_mod is not None:
+        cuda_mod = getattr(torch_mod, "cuda", None)
+        oom_cls = getattr(cuda_mod, "OutOfMemoryError", None)
+        if isinstance(oom_cls, type) and isinstance(exc, oom_cls):
+            return True
+    if isinstance(exc, (RuntimeError, MemoryError)):
+        msg = str(exc).lower()
+        return "out of memory" in msg or "cuda oom" in msg
+    return False
+
+
+def _clear_cuda_cache() -> None:
+    torch_mod = sys.modules.get("torch")
+    if torch_mod is None:
+        return
+    cuda_mod = getattr(torch_mod, "cuda", None)
+    if cuda_mod is not None and getattr(cuda_mod, "is_available", lambda: False)():
+        try:
+            cuda_mod.empty_cache()
+        except Exception:
+            pass
 
 
 def resolve_model_source(model_variant: str, model_dir: str | None = None) -> str:
@@ -75,6 +169,30 @@ class CohereBackend(Protocol):
         verbatim: bool,
     ) -> dict[str, Any]: ...
 
+    def transcribe_pcm_batch(
+        self,
+        pcm_audios: list[bytes],
+        sample_rate: int,
+        language: str | None,
+        verbatim: bool,
+    ) -> list[dict[str, Any]]: ...
+
+    def transcribe_array(
+        self,
+        audio_array: Any,
+        sample_rate: int,
+        language: str | None,
+        verbatim: bool,
+    ) -> dict[str, Any]: ...
+
+    def transcribe_arrays_batch(
+        self,
+        audio_arrays: list[Any],
+        sample_rate: int,
+        language: str | None,
+        verbatim: bool,
+    ) -> list[dict[str, Any]]: ...
+
 
 def _wav_bytes_to_float32_array(pcm_audio: bytes) -> tuple[Any, int]:
     """Decode WAV bytes in memory without touching disk."""
@@ -106,6 +224,31 @@ def _wav_bytes_to_float32_array(pcm_audio: bytes) -> tuple[Any, int]:
     return pcm, int(sample_rate)
 
 
+def _float32_array_to_wav_bytes(audio_array: Any, sample_rate: int = TARGET_SAMPLE_RATE) -> bytes:
+    """Encode a 1D float32 mono PCM array into 16-bit WAV bytes in memory."""
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sample_rate)
+        if _audio_len(audio_array) > 0:
+            if importlib.util.find_spec("numpy") is not None:
+                import numpy as np
+
+                clipped = np.clip(np.asarray(audio_array, dtype=np.float32), -1.0, 1.0)
+                pcm16 = (clipped * 32767.0).astype("<i2")
+                wf.writeframes(pcm16.tobytes())
+            else:
+                pcm16 = array.array(
+                    "h",
+                    (max(-32768, min(32767, int(round(float(s) * 32767.0)))) for s in audio_array),
+                )
+                if sys.byteorder != "little":
+                    pcm16.byteswap()
+                wf.writeframes(pcm16.tobytes())
+    return buf.getvalue()
+
+
 def _write_temp_file_closed(data: bytes, suffix: str) -> str:
     """Write bytes to a closed temporary file so Windows child processes can open it."""
     tmp = tempfile.NamedTemporaryFile(suffix=suffix, delete=False)
@@ -130,11 +273,276 @@ def _decode_slice_to_wav_bytes(
     if end_seconds is not None:
         duration = max(0.05, end_seconds - (start_seconds or 0.0))
         command.extend(["-t", f"{duration:.3f}"])
-    command.extend(["-i", audio_path, "-vn", "-ac", "1", "-ar", "16000", "-f", "wav", "pipe:1"])
+    command.extend(["-i", audio_path, "-vn", "-ac", "1", "-ar", str(TARGET_SAMPLE_RATE), "-f", "wav", "pipe:1"])
     completed = subprocess.run(command, capture_output=True, check=False, timeout=60)
     if completed.returncode != 0 or not completed.stdout:
         raise RuntimeError(f"FFmpeg audio decode failed with exit code {completed.returncode}")
     return completed.stdout
+
+
+def _raw_f32le_to_array(raw: bytes) -> Any:
+    """Convert raw little-endian float32 PCM bytes into a writable 1D float32 array."""
+    usable = len(raw) - (len(raw) % 4)
+    if importlib.util.find_spec("numpy") is not None:
+        import numpy as np
+
+        if usable <= 0:
+            return np.empty(0, dtype=np.float32)
+        return np.frombuffer(raw, dtype="<f4", count=usable // 4).astype(np.float32, copy=True)
+
+    pcm = array.array("f")
+    if usable > 0:
+        pcm.frombytes(raw[:usable])
+        if sys.byteorder != "little":
+            pcm.byteswap()
+    return pcm
+
+
+def _decode_file_with_pyav(audio_path: str, sample_rate: int = TARGET_SAMPLE_RATE) -> Any:
+    """Decode an entire audio file to 16 kHz mono float32 PCM using PyAV when installed."""
+    import av  # type: ignore
+    import numpy as np
+
+    resampler = av.audio.resampler.AudioResampler(format="fltp", layout="mono", rate=sample_rate)
+    chunks: list[Any] = []
+    with av.open(audio_path) as container:
+        audio_streams = [stream for stream in container.streams if stream.type == "audio"]
+        if not audio_streams:
+            return np.empty(0, dtype=np.float32)
+        stream = audio_streams[0]
+        for frame in container.decode(stream):
+            for resampled in resampler.resample(frame):
+                arr = resampled.to_ndarray()
+                if arr.ndim > 1:
+                    arr = arr.reshape(-1)
+                chunks.append(np.asarray(arr, dtype=np.float32))
+        for resampled in resampler.resample(None):
+            arr = resampled.to_ndarray()
+            if arr.ndim > 1:
+                arr = arr.reshape(-1)
+            chunks.append(np.asarray(arr, dtype=np.float32))
+    if not chunks:
+        return np.empty(0, dtype=np.float32)
+    return np.ascontiguousarray(np.concatenate(chunks), dtype=np.float32)
+
+
+def _decode_file_with_ffmpeg(
+    audio_path: str,
+    ffmpeg_binary: str = "ffmpeg",
+    sample_rate: int = TARGET_SAMPLE_RATE,
+) -> Any:
+    """Decode an entire audio file once to 16 kHz mono float32 PCM via a single FFmpeg pipe."""
+    command: list[str] = [
+        ffmpeg_binary,
+        "-hide_banner",
+        "-nostdin",
+        "-loglevel",
+        "error",
+        "-i",
+        audio_path,
+        "-vn",
+        "-ac",
+        "1",
+        "-ar",
+        str(sample_rate),
+        "-f",
+        "f32le",
+        "pipe:1",
+    ]
+    completed = subprocess.run(command, capture_output=True, check=False, timeout=180)
+    if completed.returncode != 0:
+        raise RuntimeError(f"FFmpeg audio decode failed with exit code {completed.returncode}")
+    return _raw_f32le_to_array(completed.stdout)
+
+
+def _decode_file_to_float32_array(
+    audio_path: str,
+    ffmpeg_binary: str = "ffmpeg",
+    sample_rate: int = TARGET_SAMPLE_RATE,
+) -> Any:
+    """Decode an audio file once to 16 kHz mono float32 PCM (prefer PyAV if installed, else FFmpeg)."""
+    if importlib.util.find_spec("av") is not None and importlib.util.find_spec("numpy") is not None:
+        try:
+            return _decode_file_with_pyav(audio_path, sample_rate=sample_rate)
+        except Exception as exc:
+            logger.debug("PyAV decode failed for %s (%s); falling back to FFmpeg", audio_path, exc)
+    return _decode_file_with_ffmpeg(audio_path, ffmpeg_binary=ffmpeg_binary, sample_rate=sample_rate)
+
+
+def slice_audio_array(
+    audio_array: Any,
+    start_seconds: float | None,
+    end_seconds: float | None,
+    sample_rate: int = TARGET_SAMPLE_RATE,
+) -> Any:
+    """Return an O(1) view of [start_seconds, end_seconds) from a decoded float32 PCM array."""
+    total_samples = _audio_len(audio_array)
+    start_idx = 0 if start_seconds is None else max(0, int(round(start_seconds * sample_rate)))
+    end_idx = total_samples if end_seconds is None else min(total_samples, int(round(end_seconds * sample_rate)))
+    if start_idx >= end_idx or start_idx >= total_samples:
+        return audio_array[0:0]
+    return audio_array[start_idx:end_idx]
+
+
+AudioCacheKey = tuple[str, int, int]
+
+
+@dataclass
+class _DecodeCacheEntry:
+    audio: Any
+    nbytes: int
+    cached_at: float
+
+
+class DecodedAudioCache:
+    """Thread-safe, memory- and TTL-bounded LRU cache for whole-file decoded 16 kHz mono float32 audio."""
+
+    def __init__(
+        self,
+        max_entries: int | None = None,
+        max_bytes: int | None = None,
+        ttl_seconds: float | None = None,
+        clock: Callable[[], float] | None = None,
+    ) -> None:
+        self.max_entries = (
+            max(0, max_entries)
+            if max_entries is not None
+            else _env_int("COHERE_ASR_DECODE_CACHE_MAX_ENTRIES", DEFAULT_DECODE_CACHE_MAX_ENTRIES)
+        )
+        if max_bytes is not None:
+            self.max_bytes = max(0, max_bytes)
+        else:
+            default_mb = DEFAULT_DECODE_CACHE_MAX_BYTES // (1024 * 1024)
+            self.max_bytes = _env_int("COHERE_ASR_DECODE_CACHE_MAX_MB", default_mb) * 1024 * 1024
+        self.ttl_seconds = (
+            max(0.0, ttl_seconds)
+            if ttl_seconds is not None
+            else _env_float("COHERE_ASR_DECODE_CACHE_TTL_SECONDS", DEFAULT_DECODE_CACHE_TTL_SECONDS)
+        )
+        self._clock = clock or time.monotonic
+        self._lock = threading.Lock()
+        self._entries: OrderedDict[AudioCacheKey, _DecodeCacheEntry] = OrderedDict()
+        self._total_bytes: int = 0
+        self._inflight: dict[AudioCacheKey, threading.Event] = {}
+        self.hits: int = 0
+        self.misses: int = 0
+        self.evictions: int = 0
+
+    def _prune_expired_locked(self, now: float) -> None:
+        if self.ttl_seconds <= 0.0 or not self._entries:
+            return
+        expired_keys = [
+            key
+            for key, entry in self._entries.items()
+            if (now - entry.cached_at) >= self.ttl_seconds
+        ]
+        for key in expired_keys:
+            entry = self._entries.pop(key)
+            self._total_bytes -= entry.nbytes
+            self.evictions += 1
+
+    def _put_locked(self, key: AudioCacheKey, audio: Any, now: float) -> None:
+        if self.max_entries <= 0 or self.max_bytes <= 0:
+            return
+        nbytes = _audio_nbytes(audio)
+        if nbytes > self.max_bytes:
+            return
+
+        # Evict any stale mtime/size revisions for the same resolved path.
+        path_norm = os.path.normcase(key[0])
+        stale_keys = [
+            existing_key
+            for existing_key in self._entries
+            if existing_key != key and os.path.normcase(existing_key[0]) == path_norm
+        ]
+        for stale_key in stale_keys:
+            old = self._entries.pop(stale_key)
+            self._total_bytes -= old.nbytes
+            self.evictions += 1
+
+        if key in self._entries:
+            old = self._entries.pop(key)
+            self._total_bytes -= old.nbytes
+
+        while self._entries and (
+            len(self._entries) >= self.max_entries or (self._total_bytes + nbytes) > self.max_bytes
+        ):
+            _evicted_key, evicted = self._entries.popitem(last=False)
+            self._total_bytes -= evicted.nbytes
+            self.evictions += 1
+
+        self._entries[key] = _DecodeCacheEntry(audio=audio, nbytes=nbytes, cached_at=now)
+        self._total_bytes += nbytes
+
+    def get_or_decode(self, resolved_path: str, decoder: Callable[[str], Any]) -> Any:
+        """Return cached decoded PCM for `(resolved_path, st_mtime_ns, st_size)` or decode once."""
+        stat = os.stat(resolved_path)
+        key: AudioCacheKey = (resolved_path, stat.st_mtime_ns, stat.st_size)
+
+        while True:
+            wait_event: threading.Event | None = None
+            with self._lock:
+                now = self._clock()
+                self._prune_expired_locked(now)
+                entry = self._entries.get(key)
+                if entry is not None:
+                    self._entries.move_to_end(key)
+                    self.hits += 1
+                    return entry.audio
+                wait_event = self._inflight.get(key)
+                if wait_event is None:
+                    self.misses += 1
+                    inflight_event = threading.Event()
+                    self._inflight[key] = inflight_event
+
+            if wait_event is not None:
+                wait_event.wait()
+                continue
+
+            try:
+                audio = decoder(resolved_path)
+            except BaseException:
+                with self._lock:
+                    event = self._inflight.pop(key, None)
+                    if event is not None:
+                        event.set()
+                raise
+
+            with self._lock:
+                self._put_locked(key, audio, self._clock())
+                event = self._inflight.pop(key, None)
+                if event is not None:
+                    event.set()
+            return audio
+
+    def evict(self, audio_path: str | None = None) -> int:
+        """Evict cached entries for one audio path or clear the entire cache."""
+        with self._lock:
+            if audio_path is None:
+                removed = len(self._entries)
+                self._entries.clear()
+                self._total_bytes = 0
+                self.evictions += removed
+                return removed
+
+            target_norm = os.path.normcase(os.path.realpath(audio_path))
+            matching = [key for key in self._entries if os.path.normcase(key[0]) == target_norm]
+            for key in matching:
+                entry = self._entries.pop(key)
+                self._total_bytes -= entry.nbytes
+                self.evictions += 1
+            return len(matching)
+
+    def stats(self) -> dict[str, int]:
+        with self._lock:
+            self._prune_expired_locked(self._clock())
+            return {
+                "entries": len(self._entries),
+                "total_bytes": self._total_bytes,
+                "hits": self.hits,
+                "misses": self.misses,
+                "evictions": self.evictions,
+            }
 
 
 class MockCohereBackend:
@@ -143,6 +551,7 @@ class MockCohereBackend:
     backend_name = "mock"
     device_name = "cpu"
     loaded = True
+    max_batch_size = DEFAULT_MAX_BATCH_SIZE
 
     def __init__(self, model_variant: str = "cohere-transcribe-2.0-nano") -> None:
         self.model_variant = model_variant
@@ -173,16 +582,61 @@ class MockCohereBackend:
             ],
         }
 
+    def transcribe_pcm_batch(
+        self,
+        pcm_audios: list[bytes],
+        sample_rate: int,
+        language: str | None,
+        verbatim: bool,
+    ) -> list[dict[str, Any]]:
+        return [self.transcribe_pcm(pcm, sample_rate, language, verbatim) for pcm in pcm_audios]
+
+    def transcribe_array(
+        self,
+        audio_array: Any,
+        sample_rate: int,
+        language: str | None,
+        verbatim: bool,
+    ) -> dict[str, Any]:
+        if audio_array is not None and _audio_len(audio_array) == 0:
+            return _empty_transcript(language)
+        return self.transcribe_pcm(b"mock-pcm", sample_rate, language, verbatim)
+
+    def transcribe_arrays_batch(
+        self,
+        audio_arrays: list[Any],
+        sample_rate: int,
+        language: str | None,
+        verbatim: bool,
+    ) -> list[dict[str, Any]]:
+        return [self.transcribe_array(arr, sample_rate, language, verbatim) for arr in audio_arrays]
+
 
 class TransformersCohereBackend:
-    """Hugging Face Transformers inference backend for Cohere Transcribe 2."""
+    """Hugging Face Transformers inference backend for Cohere Transcribe 2 with GPU batching."""
 
     backend_name = "torch"
 
-    def __init__(self, model_variant: str, model_dir: str | None = None) -> None:
+    def __init__(
+        self,
+        model_variant: str,
+        model_dir: str | None = None,
+        max_batch_size: int | None = None,
+        torch_compile: bool | None = None,
+    ) -> None:
         self.model_variant = model_variant
         self.repo_id = MODEL_IDS[model_variant]
         self.model_source = resolve_model_source(model_variant, model_dir=model_dir)
+        self.max_batch_size = (
+            max(1, max_batch_size)
+            if max_batch_size is not None
+            else _env_int("COHERE_ASR_BATCH_SIZE", DEFAULT_MAX_BATCH_SIZE, minimum=1)
+        )
+        self.torch_compile = (
+            torch_compile
+            if torch_compile is not None
+            else _env_bool("COHERE_ASR_TORCH_COMPILE", False)
+        )
         self.device_name = "cpu"
         self.loaded = False
         self._processor: Any = None
@@ -210,6 +664,11 @@ class TransformersCohereBackend:
         self._processor = AutoProcessor.from_pretrained(self.model_source)
         self._model = AutoModelForSpeechSeq2Seq.from_pretrained(self.model_source, dtype=dtype).to(device)
         self._model.eval()
+        if self.torch_compile and hasattr(torch, "compile"):
+            try:
+                self._model = torch.compile(self._model)
+            except Exception as exc:
+                logger.warning("COHERE_ASR_TORCH_COMPILE failed; continuing in eager mode: %s", exc)
         self.loaded = True
 
     def transcribe_pcm(
@@ -219,23 +678,103 @@ class TransformersCohereBackend:
         language: str | None,
         verbatim: bool,
     ) -> dict[str, Any]:
+        audio_array, decoded_rate = _wav_bytes_to_float32_array(pcm_audio)
+        return self.transcribe_array(audio_array, decoded_rate, language, verbatim)
+
+    def transcribe_pcm_batch(
+        self,
+        pcm_audios: list[bytes],
+        sample_rate: int,
+        language: str | None,
+        verbatim: bool,
+    ) -> list[dict[str, Any]]:
+        if not pcm_audios:
+            return []
+        arrays: list[Any] = []
+        decoded_rate = sample_rate
+        for pcm in pcm_audios:
+            arr, rate = _wav_bytes_to_float32_array(pcm)
+            arrays.append(arr)
+            decoded_rate = rate
+        return self.transcribe_arrays_batch(arrays, decoded_rate, language, verbatim)
+
+    def transcribe_array(
+        self,
+        audio_array: Any,
+        sample_rate: int,
+        language: str | None,
+        verbatim: bool,
+    ) -> dict[str, Any]:
+        return self.transcribe_arrays_batch([audio_array], sample_rate, language, verbatim)[0]
+
+    def transcribe_arrays_batch(
+        self,
+        audio_arrays: list[Any],
+        sample_rate: int,
+        language: str | None,
+        verbatim: bool,
+    ) -> list[dict[str, Any]]:
+        if not audio_arrays:
+            return []
         if not self.loaded:
             self.load()
-        import torch
 
-        audio_array, _decoded_rate = _wav_bytes_to_float32_array(pcm_audio)
-        is_auto_lang = language is None or language.strip().lower() in ("", "auto")
-        if getattr(audio_array, "size", len(audio_array)) == 0:
-            return {
-                "language_code": "auto" if is_auto_lang else to_catalog_language(language),
-                "language_probability": 0.0 if is_auto_lang else 0.99,
-                "words": [],
-            }
+        results: list[dict[str, Any]] = [_empty_transcript(language) for _ in audio_arrays]
+        non_empty = [(idx, arr) for idx, arr in enumerate(audio_arrays) if _audio_len(arr) > 0]
+        if not non_empty:
+            return results
+
+        # When splitting across multiple GPU sub-batches, group by length to minimize padding waste.
+        if len(non_empty) > self.max_batch_size:
+            non_empty = sorted(non_empty, key=lambda pair: _audio_len(pair[1]))
+
+        for start in range(0, len(non_empty), self.max_batch_size):
+            chunk = non_empty[start : start + self.max_batch_size]
+            sub_arrays = [arr for _, arr in chunk]
+            sub_results = self._transcribe_subbatch_oom_safe(sub_arrays, language, verbatim)
+            for (orig_idx, _), payload in zip(chunk, sub_results):
+                results[orig_idx] = payload
+
+        return results
+
+    def _transcribe_subbatch_oom_safe(
+        self,
+        batch_arrays: list[Any],
+        language: str | None,
+        verbatim: bool,
+    ) -> list[dict[str, Any]]:
+        try:
+            return self._transcribe_subbatch(batch_arrays, language, verbatim)
+        except Exception as exc:
+            if not _is_oom_error(exc):
+                raise
+            _clear_cuda_cache()
+            if len(batch_arrays) <= 1:
+                raise
+            mid = len(batch_arrays) // 2
+            logger.warning(
+                "CUDA OOM on batch of %d slices; retrying as %d + %d",
+                len(batch_arrays),
+                mid,
+                len(batch_arrays) - mid,
+            )
+            left = self._transcribe_subbatch_oom_safe(batch_arrays[:mid], language, verbatim)
+            right = self._transcribe_subbatch_oom_safe(batch_arrays[mid:], language, verbatim)
+            return left + right
+
+    def _transcribe_subbatch(
+        self,
+        batch_arrays: list[Any],
+        language: str | None,
+        verbatim: bool,
+    ) -> list[dict[str, Any]]:
+        import torch
 
         cohere_lang = to_cohere_language(language)
         transcript_mode = "verbatim" if verbatim else "clean"
+        audio_input: Any = batch_arrays[0] if len(batch_arrays) == 1 else batch_arrays
         inputs = self._processor.apply_transcription_request(
-            audio_array,
+            audio_input,
             language=cohere_lang,
             transcript_mode=transcript_mode,
         )
@@ -250,11 +789,7 @@ class TransformersCohereBackend:
         if isinstance(transcripts, str):
             transcripts = [transcripts]
         if not any(isinstance(text, str) and text.strip() for text in transcripts):
-            return {
-                "language_code": "auto" if is_auto_lang else to_catalog_language(language),
-                "language_probability": 0.0 if is_auto_lang else 0.99,
-                "words": [],
-            }
+            return [_empty_transcript(language) for _ in batch_arrays]
 
         aligned = self._processor.align_word_timestamps(
             transcripts,
@@ -263,8 +798,12 @@ class TransformersCohereBackend:
             language=cohere_lang,
             audio_chunk_index=inputs.get("audio_chunk_index"),
         )
-        aligned_item = aligned[0] if isinstance(aligned, list) else aligned
-        return normalize_cohere_output(aligned_item, fallback_language=language)
+        aligned_list = aligned if isinstance(aligned, list) else [aligned]
+        if len(aligned_list) != len(batch_arrays):
+            raise RuntimeError(
+                f"Cohere alignment returned {len(aligned_list)} items for batch of {len(batch_arrays)} slices."
+            )
+        return [normalize_cohere_output(item, fallback_language=language) for item in aligned_list]
 
 
 class OnnxCohereBackend:
@@ -337,6 +876,52 @@ class OnnxCohereBackend:
             except OSError:
                 pass
         return normalize_cohere_output(result, fallback_language=language)
+
+    def transcribe_pcm_batch(
+        self,
+        pcm_audios: list[bytes],
+        sample_rate: int,
+        language: str | None,
+        verbatim: bool,
+    ) -> list[dict[str, Any]]:
+        if not pcm_audios:
+            return []
+        if not self.loaded:
+            self.load()
+        if isinstance(self._engine, TransformersCohereBackend):
+            return self._engine.transcribe_pcm_batch(pcm_audios, sample_rate, language, verbatim)
+        return [self.transcribe_pcm(pcm, sample_rate, language, verbatim) for pcm in pcm_audios]
+
+    def transcribe_array(
+        self,
+        audio_array: Any,
+        sample_rate: int,
+        language: str | None,
+        verbatim: bool,
+    ) -> dict[str, Any]:
+        if _audio_len(audio_array) == 0:
+            return _empty_transcript(language)
+        if not self.loaded:
+            self.load()
+        if isinstance(self._engine, TransformersCohereBackend):
+            return self._engine.transcribe_array(audio_array, sample_rate, language, verbatim)
+        wav_bytes = _float32_array_to_wav_bytes(audio_array, sample_rate=sample_rate)
+        return self.transcribe_pcm(wav_bytes, sample_rate, language, verbatim)
+
+    def transcribe_arrays_batch(
+        self,
+        audio_arrays: list[Any],
+        sample_rate: int,
+        language: str | None,
+        verbatim: bool,
+    ) -> list[dict[str, Any]]:
+        if not audio_arrays:
+            return []
+        if not self.loaded:
+            self.load()
+        if isinstance(self._engine, TransformersCohereBackend):
+            return self._engine.transcribe_arrays_batch(audio_arrays, sample_rate, language, verbatim)
+        return [self.transcribe_array(arr, sample_rate, language, verbatim) for arr in audio_arrays]
 
 
 def _infer_language_from_text(text: str) -> str | None:
@@ -456,9 +1041,36 @@ class UnconfiguredBackend:
     ) -> dict[str, Any]:
         raise RuntimeError(self.reason)
 
+    def transcribe_pcm_batch(
+        self,
+        pcm_audios: list[bytes],
+        sample_rate: int,
+        language: str | None,
+        verbatim: bool,
+    ) -> list[dict[str, Any]]:
+        raise RuntimeError(self.reason)
+
+    def transcribe_array(
+        self,
+        audio_array: Any,
+        sample_rate: int,
+        language: str | None,
+        verbatim: bool,
+    ) -> dict[str, Any]:
+        raise RuntimeError(self.reason)
+
+    def transcribe_arrays_batch(
+        self,
+        audio_arrays: list[Any],
+        sample_rate: int,
+        language: str | None,
+        verbatim: bool,
+    ) -> list[dict[str, Any]]:
+        raise RuntimeError(self.reason)
+
 
 class CohereTranscriberService:
-    """Thread-safe/async-safe wrapper owning one hot model and enforcing path & slice invariants."""
+    """Thread-safe/async-safe wrapper owning one hot model, decode cache, and path & slice invariants."""
 
     def __init__(
         self,
@@ -466,6 +1078,7 @@ class CohereTranscriberService:
         requested_backend: str = "auto",
         allowed_audio_root: str | None = None,
         ffmpeg_binary: str = "ffmpeg",
+        decode_cache: DecodedAudioCache | None = None,
     ) -> None:
         self.model_variant = model_variant
         self.requested_backend = requested_backend
@@ -473,6 +1086,7 @@ class CohereTranscriberService:
             os.path.realpath(allowed_audio_root) if allowed_audio_root else None
         )
         self.ffmpeg_binary = ffmpeg_binary
+        self.decode_cache = decode_cache if decode_cache is not None else DecodedAudioCache()
         try:
             self.backend: CohereBackend = select_backend(model_variant, requested_backend)
         except RuntimeError as exc:
@@ -481,6 +1095,9 @@ class CohereTranscriberService:
 
     def ensure_loaded(self) -> None:
         self.backend.load()
+
+    def evict_decoded_audio(self, audio_path: str | None = None) -> int:
+        return self.decode_cache.evict(audio_path)
 
     def _switch_model_if_needed(self, model_variant: str | None) -> None:
         if not model_variant or model_variant == self.model_variant:
@@ -521,6 +1138,22 @@ class CohereTranscriberService:
                 f"Slice duration exceeds {MAX_CHUNK_SECONDS}s safe Conformer encoder limit."
             )
 
+    def _is_mock_fake_file(self, resolved: str) -> bool:
+        if self.backend.backend_name != "mock":
+            return False
+        with open(resolved, "rb") as fh:
+            return fh.read(4) == b"fake"
+
+    def _load_decoded_audio(self, resolved: str) -> Any:
+        return self.decode_cache.get_or_decode(
+            resolved,
+            lambda path: _decode_file_to_float32_array(
+                path,
+                ffmpeg_binary=self.ffmpeg_binary,
+                sample_rate=TARGET_SAMPLE_RATE,
+            ),
+        )
+
     async def transcribe_file_slice(
         self,
         audio_path: str,
@@ -536,29 +1169,84 @@ class CohereTranscriberService:
         self.validate_slice(start_seconds, end_seconds)
 
         loop = asyncio.get_running_loop()
-        if self.backend.backend_name == "mock" and Path(resolved).read_bytes().startswith(b"fake"):
-            pcm = b"mock-pcm"
+        if self._is_mock_fake_file(resolved):
+            slice_audio: Any = None
         else:
-            # Decode on CPU outside the GPU semaphore so incoming slices overlap with inference.
-            pcm = await loop.run_in_executor(
-                None,
-                _decode_slice_to_wav_bytes,
-                resolved,
-                start_seconds,
-                end_seconds,
-                self.ffmpeg_binary,
-            )
+            # Decode whole file once into LRU cache and slice in RAM outside the GPU semaphore.
+            full_audio = await loop.run_in_executor(None, self._load_decoded_audio, resolved)
+            slice_audio = slice_audio_array(full_audio, start_seconds, end_seconds, TARGET_SAMPLE_RATE)
 
         async with self._semaphore:
             self._switch_model_if_needed(model_variant)
+            if slice_audio is None:
+                return await loop.run_in_executor(
+                    None,
+                    self.backend.transcribe_pcm,
+                    b"mock-pcm",
+                    TARGET_SAMPLE_RATE,
+                    language,
+                    verbatim,
+                )
             return await loop.run_in_executor(
                 None,
-                self.backend.transcribe_pcm,
-                pcm,
-                16000,
+                self.backend.transcribe_array,
+                slice_audio,
+                TARGET_SAMPLE_RATE,
                 language,
                 verbatim,
             )
+
+    async def transcribe_file_batch(
+        self,
+        audio_path: str,
+        language: str | None,
+        slices: list[tuple[int, float, float]],
+        verbatim: bool = True,
+        model_variant: str | None = None,
+    ) -> list[dict[str, Any]]:
+        if not is_supported_language(language):
+            raise ValueError(f"Unsupported Cohere language: {language}")
+        if not slices:
+            return []
+        resolved = self.validate_audio_path(audio_path)
+        for _chunk_index, start_seconds, end_seconds in slices:
+            self.validate_slice(start_seconds, end_seconds)
+
+        loop = asyncio.get_running_loop()
+        if self._is_mock_fake_file(resolved):
+            slice_arrays: list[Any] | None = None
+        else:
+            full_audio = await loop.run_in_executor(None, self._load_decoded_audio, resolved)
+            slice_arrays = [
+                slice_audio_array(full_audio, start_seconds, end_seconds, TARGET_SAMPLE_RATE)
+                for _chunk_index, start_seconds, end_seconds in slices
+            ]
+
+        async with self._semaphore:
+            self._switch_model_if_needed(model_variant)
+            if slice_arrays is None:
+                payloads = await loop.run_in_executor(
+                    None,
+                    self.backend.transcribe_pcm_batch,
+                    [b"mock-pcm"] * len(slices),
+                    TARGET_SAMPLE_RATE,
+                    language,
+                    verbatim,
+                )
+            else:
+                payloads = await loop.run_in_executor(
+                    None,
+                    self.backend.transcribe_arrays_batch,
+                    slice_arrays,
+                    TARGET_SAMPLE_RATE,
+                    language,
+                    verbatim,
+                )
+
+        return [
+            {"chunk_index": chunk_index, "payload": payload}
+            for (chunk_index, _start, _end), payload in zip(slices, payloads)
+        ]
 
     async def transcribe_uploaded_bytes(
         self,
@@ -570,28 +1258,41 @@ class CohereTranscriberService:
     ) -> dict[str, Any]:
         if not is_supported_language(language):
             raise ValueError(f"Unsupported Cohere language: {language}")
-        async with self._semaphore:
-            self._switch_model_if_needed(model_variant)
-            loop = asyncio.get_running_loop()
-            if self.backend.backend_name == "mock":
+        loop = asyncio.get_running_loop()
+        if self.backend.backend_name == "mock":
+            async with self._semaphore:
+                self._switch_model_if_needed(model_variant)
                 return await loop.run_in_executor(
                     None,
                     self.backend.transcribe_pcm,
                     audio_bytes,
-                    16000,
+                    TARGET_SAMPLE_RATE,
                     language,
                     verbatim,
                 )
 
-            def _run() -> dict[str, Any]:
-                tmp_path = _write_temp_file_closed(audio_bytes, suffix)
+        def _decode_upload() -> Any:
+            tmp_path = _write_temp_file_closed(audio_bytes, suffix)
+            try:
+                return _decode_file_to_float32_array(
+                    tmp_path,
+                    ffmpeg_binary=self.ffmpeg_binary,
+                    sample_rate=TARGET_SAMPLE_RATE,
+                )
+            finally:
                 try:
-                    pcm = _decode_slice_to_wav_bytes(tmp_path, None, None, self.ffmpeg_binary)
-                finally:
-                    try:
-                        os.unlink(tmp_path)
-                    except OSError:
-                        pass
-                return self.backend.transcribe_pcm(pcm, 16000, language, verbatim)
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
 
-            return await loop.run_in_executor(None, _run)
+        audio_array = await loop.run_in_executor(None, _decode_upload)
+        async with self._semaphore:
+            self._switch_model_if_needed(model_variant)
+            return await loop.run_in_executor(
+                None,
+                self.backend.transcribe_array,
+                audio_array,
+                TARGET_SAMPLE_RATE,
+                language,
+                verbatim,
+            )
