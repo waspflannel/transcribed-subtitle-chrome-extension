@@ -1,0 +1,21 @@
+{
+	auto_https off
+	admin off
+	frankenphp
+	servers {
+		enable_full_duplex
+	}
+}
+
+:8001 {
+	root * /opt/transcribe/app/backend/public
+
+	# Exclude SSE event streams from compression so chunks flush immediately with zero buffering.
+	@compressible {
+		not path /v1/subtitle-jobs/*/events
+	}
+	encode @compressible zstd br gzip
+
+	# Classic multi-threaded FrankenPHP mode (no worker directive; fresh PHP state per request).
+	php_server
+}
