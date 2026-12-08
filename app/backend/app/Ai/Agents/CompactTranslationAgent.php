@@ -19,6 +19,7 @@ class CompactTranslationAgent implements Agent, HasProviderOptions
     public function __construct(
         public readonly string $sourceLanguage,
         public readonly string $targetLanguage,
+        public readonly bool $includeRomanization = false,
     ) {}
 
     public function provider(): string
@@ -59,6 +60,14 @@ class CompactTranslationAgent implements Agent, HasProviderOptions
     {
         $sourceName = LanguageCatalog::label($this->sourceLanguage);
         $targetName = LanguageCatalog::label($this->targetLanguage);
+
+        if ($this->includeRomanization) {
+            return implode("\n", [
+                "Translate each numbered subtitle line from {$sourceName} ({$this->sourceLanguage}) into natural {$targetName} ({$this->targetLanguage}) and provide a natural phonetic Latin-script romanization of the original line.",
+                "Output strictly one line per input cue in the exact format: <index>\t<translated text>\t<romanization>",
+                'Preserve each index number, do not merge or omit cues, and output no JSON, markdown, or extra commentary.',
+            ]);
+        }
 
         return implode("\n", [
             "Translate each numbered subtitle line from {$sourceName} ({$this->sourceLanguage}) into natural {$targetName} ({$this->targetLanguage}).",

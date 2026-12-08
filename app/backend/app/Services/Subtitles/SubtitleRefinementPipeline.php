@@ -43,6 +43,7 @@ class SubtitleRefinementPipeline
 
         $indexed = [];
         $positionByCueIndex = [];
+        $needsAiRomanization = false;
         $preparedByIndex = $this->tokenizer->prepareBatch(
             cues: $batch,
             sourceLanguage: $language,
@@ -66,6 +67,7 @@ class SubtitleRefinementPipeline
                     $cue['romanization'] = $romanization;
                 } else {
                     unset($cue['romanization']);
+                    $needsAiRomanization = true;
                 }
             } else {
                 unset($cue['romanization']);
@@ -88,6 +90,18 @@ class SubtitleRefinementPipeline
                         }
 
                         $indexed[$pos]['translatedText'] = $translatedText;
+                        if ($onCueUpdated !== null) {
+                            $onCueUpdated($indexed[$pos]);
+                        }
+                    },
+                    includeRomanization: $needsAiRomanization,
+                    onCueRomanized: function (int $cueIndex, string $romanization) use (&$indexed, $positionByCueIndex, $onCueUpdated): void {
+                        $pos = $positionByCueIndex[$cueIndex] ?? null;
+                        if ($pos === null) {
+                            return;
+                        }
+
+                        $indexed[$pos]['romanization'] = $romanization;
                         if ($onCueUpdated !== null) {
                             $onCueUpdated($indexed[$pos]);
                         }

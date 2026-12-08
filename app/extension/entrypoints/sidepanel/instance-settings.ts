@@ -521,7 +521,10 @@ export function bindInstanceSettings(
       latestInstanceSettings = settings;
       addTranscriptionSection.render(settings);
       addAnalysisSection.render(settings);
-      if (!settings) return;
+      if (!settings) {
+        transcriptionBadge?.classList.remove('ok');
+        return;
+      }
       if (!retentionDirty) retentionInput.value = settings.retentionDays === null ? '' : String(settings.retentionDays);
 
       const activeTranscription = settings.transcriptionProvider ?? 'elevenlabs';
@@ -548,9 +551,13 @@ export function bindInstanceSettings(
             : t('ElevenLabs Scribe');
       }
       if (transcriptionBadge) {
+        const transcriptionReady = activeTranscription === 'cohere_local'
+          ? Boolean(cohere?.configured)
+          : Boolean(settings.providers[activeTranscription]?.configured);
+        transcriptionBadge.classList.toggle('ok', transcriptionReady);
         transcriptionBadge.textContent = activeTranscription === 'cohere_local'
-          ? (cohere?.configured ? `✓ ${t('Ready')}` : `✕ ${t('Offline')}`)
-          : (settings.providers[activeTranscription]?.configured ? '✓' : '✕');
+          ? (transcriptionReady ? `✓ ${t('Ready')}` : `✕ ${t('Offline')}`)
+          : (transcriptionReady ? '✓' : '✕');
       }
       if (cohereStatus) {
         cohereStatus.textContent = cohere?.configured

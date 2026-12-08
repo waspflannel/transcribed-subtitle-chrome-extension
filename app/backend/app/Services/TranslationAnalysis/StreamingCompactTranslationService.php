@@ -19,14 +19,21 @@ class StreamingCompactTranslationService
     ) {}
 
     /**
-     * Stream compact `{index}\t{translatedText}` lines so Speed 1 emits translations cue-by-cue.
+     * Stream compact `{index}\t{translatedText}` (or `{index}\t{translatedText}\t{romanization}`)
+     * lines so Speed 1 emits translations and romanization cue-by-cue.
      *
      * @param  array<int, array<string, mixed>>  $cues
      * @param  (callable(int, string): void)|null  $onCueTranslated
+     * @param  (callable(int, string): void)|null  $onCueRomanized
      * @return array<int, string>
      */
-    public function translateBatch(SubtitleJob $job, array $cues, ?callable $onCueTranslated = null): array
-    {
+    public function translateBatch(
+        SubtitleJob $job,
+        array $cues,
+        ?callable $onCueTranslated = null,
+        bool $includeRomanization = false,
+        ?callable $onCueRomanized = null,
+    ): array {
         if (! $job->include_translation || $job->source_language === $job->target_language || $cues === []) {
             return [];
         }
@@ -39,6 +46,7 @@ class StreamingCompactTranslationService
         $agent = new CompactTranslationAgent(
             sourceLanguage: $job->source_language,
             targetLanguage: $job->target_language,
+            includeRomanization: $includeRomanization,
         );
         $agent->fastMode = $selection->fastMode;
 
@@ -63,6 +71,8 @@ class StreamingCompactTranslationService
                 &$translations,
                 $validIndexes,
                 $onCueTranslated,
+                $includeRomanization,
+                $onCueRomanized,
             ): void {
                 $stream = $agent->stream(
                     $prompt,
@@ -81,7 +91,7 @@ class StreamingCompactTranslationService
                     while (($newlinePos = strpos($buffer, "\n")) !== false) {
                         $line = trim(substr($buffer, 0, $newlinePos));
                         $buffer = substr($buffer, $newlinePos + 1);
-                        $this->consumeLine($line, $validIndexes, $translations, $onCueTranslated);
+                        $this->consumeLine($line, $validIndexes, $translations, $onCueTranslated, $includeRomanization, $onCueRomanized);
                     }
                 }
 
@@ -98,7 +108,7 @@ class StreamingCompactTranslationService
         }
 
         foreach (preg_split('/\R/u', trim($buffer)) ?: [] as $remainingLine) {
-            $this->consumeLine(trim($remainingLine), $validIndexes, $translations, $onCueTranslated);
+            $this->consumeLine(trim($remainingLine), $validIndexes, $translations, $onCueTranslated, $includeRomanization, $onCueRomanized);
         }
 
         if (count($translations) < count($validIndexes)) {
@@ -122,9 +132,16 @@ class StreamingCompactTranslationService
      * @param  array<int, int>  $validIndexes
      * @param  array<int, string>  $translations
      * @param  (callable(int, string): void)|null  $onCueTranslated
+     * @param  (callable(int, string): void)|null  $onCueRomanized
      */
-    private function consumeLine(string $line, array $validIndexes, array &$translations, ?callable $onCueTranslated): void
-    {
+    private function consumeLine(
+        string $line,
+        array $validIndexes,
+        array &$translations,
+        ?callable $onCueTranslated,
+        bool $includeRomanization = false,
+        ?callable $onCueRomanized = null,
+    ): void {
         if ($line === '' || preg_match('/^(\d+)\s*(?:\t|\|\s*|:\s*)(.+)$/u', $line, $m) !== 1) {
             return;
         }
@@ -134,7 +151,8 @@ class StreamingCompactTranslationService
             return;
         }
 
-        $translated = SubtitleText::collapseWhitespace($m[2]);
+        $parts = $includeRomanization ? explode("\t", $m[2], 2) : [$m[2]];
+        $translated = SubtitleText::collapseWhitespace($parts[0]);
         if ($translated === '') {
             return;
         }
@@ -143,6 +161,13 @@ class StreamingCompactTranslationService
 
         if ($onCueTranslated !== null) {
             $onCueTranslated($index, $translated);
+        }
+
+        if ($includeRomanization && isset($parts[1]) && $onCueRomanized !== null) {
+            $romanization = SubtitleText::collapseWhitespace($parts[1]);
+            if ($romanization !== '') {
+                $onCueRomanized($index, $romanization);
+            }
         }
     }
 }

@@ -24,10 +24,14 @@ class LocalCueRomanizer
             return $sidecarResult;
         }
 
-        // ICU Any-Latin transliterates Han characters as Mandarin Pinyin, which is
-        // wrong for Japanese (Kanji/Kana) and Cantonese; leave them to Speed 2 AI.
+        // ICU Any-Latin transliterates Han characters as Mandarin Pinyin (wrong for
+        // Japanese/Cantonese) and turns abjads (Arabic/Hebrew/Persian/Urdu) into
+        // vowelless consonant strings; leave those to AI romanization.
         $normalizedLang = LanguageCatalog::normalizeCode($language) ?? strtolower(trim($language));
-        if (in_array($normalizedLang, ['jpn', 'yue'], true)) {
+        if (
+            in_array($normalizedLang, ['jpn', 'yue', 'ara', 'heb', 'fas', 'urd'], true)
+            || preg_match('/[\x{0590}-\x{05FF}\x{0600}-\x{06FF}]/u', $cleaned) === 1
+        ) {
             return null;
         }
 

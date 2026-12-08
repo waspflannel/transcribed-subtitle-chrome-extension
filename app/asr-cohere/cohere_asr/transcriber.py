@@ -338,6 +338,35 @@ class OnnxCohereBackend:
         return normalize_cohere_output(result, fallback_language=language)
 
 
+def _infer_language_from_text(text: str) -> str | None:
+    """Infer non-Latin script language when Cohere auto mode omits an explicit language tag."""
+    kana = 0
+    hangul = 0
+    arabic = 0
+    greek = 0
+    han = 0
+    for ch in text:
+        code = ord(ch)
+        if 0x3040 <= code <= 0x30FF:
+            kana += 1
+        elif 0xAC00 <= code <= 0xD7AF or 0x1100 <= code <= 0x11FF:
+            hangul += 1
+        elif 0x0600 <= code <= 0x06FF or 0x0750 <= code <= 0x077F or 0x08A0 <= code <= 0x08FF:
+            arabic += 1
+        elif 0x0370 <= code <= 0x03FF:
+            greek += 1
+        elif 0x4E00 <= code <= 0x9FFF or 0x3400 <= code <= 0x4DBF:
+            han += 1
+
+    if kana > 0:
+        return "jpn"
+    best_lang, best_count = max(
+        (("kor", hangul), ("ara", arabic), ("ell", greek), ("cmn", han)),
+        key=lambda item: item[1],
+    )
+    return best_lang if best_count > 0 else None
+
+
 def normalize_cohere_output(raw: dict[str, Any], fallback_language: str | None = None) -> dict[str, Any]:
     """Normalize Transformers/ONNX word chunks into Scribe-compatible word entries."""
     chunks = raw.get("chunks") or raw.get("words") or []
@@ -367,6 +396,8 @@ def normalize_cohere_output(raw: dict[str, Any], fallback_language: str | None =
     detected = raw.get("language") or raw.get("language_code") or chunk_language
     if not detected and fallback_language and fallback_language.strip().lower() not in ("", "auto"):
         detected = fallback_language
+    if not detected and words:
+        detected = _infer_language_from_text(" ".join(w["text"] for w in words))
     prob = raw.get("language_probability", 0.99)
     return {
         "language_code": to_catalog_language(str(detected) if detected else "eng"),

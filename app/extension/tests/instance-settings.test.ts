@@ -301,6 +301,32 @@ it('switches transcription engine to Local Cohere Transcribe 2 and selects Nano 
     jobHistory: [],
   });
   expect(document.querySelector('[data-transcription-summary]')?.textContent).toContain('Cohere 2.0 Nano');
+  const badge = document.querySelector<HTMLElement>('[data-transcription-badge]');
+  expect(badge?.textContent).toBe('✓ Ready');
+  expect(badge?.classList.contains('ok')).toBe(true);
+
+  view.render({
+    installId: 'install_test',
+    backendUrl: 'http://127.0.0.1:8001/v1',
+    settings: DEFAULT_EXTENSION_SETTINGS,
+    instanceSettings: {
+      ...cohereSettings,
+      cohereLocal: { ...cohereSettings.cohereLocal!, configured: false },
+    },
+    subtitleState: { type: 'no-track' as const },
+    jobHistory: [],
+  });
+  expect(badge?.textContent).toBe('✕ Offline');
+  expect(badge?.classList.contains('ok')).toBe(false);
+
+  view.render({
+    installId: 'install_test',
+    backendUrl: 'http://127.0.0.1:8001/v1',
+    settings: DEFAULT_EXTENSION_SETTINGS,
+    instanceSettings: cohereSettings,
+    subtitleState: { type: 'no-track' as const },
+    jobHistory: [],
+  });
   document.querySelector<HTMLButtonElement>('[data-cohere-model="cohere-transcribe-2.0"]')?.click();
   await vi.waitFor(() => expect(submissions).toHaveLength(1));
   expect(submissions[0]).toEqual({ transcriptionProvider: 'cohere_local', cohereModel: 'cohere-transcribe-2.0' });

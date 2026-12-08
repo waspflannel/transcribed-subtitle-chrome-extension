@@ -305,3 +305,22 @@ def test_transformers_backend_transcribe_pcm_handles_words_and_silence() -> None
     assert silent_processor.last_request == {"language": "ja", "transcript_mode": "clean"}
     assert silent_processor.aligned_called is False
     assert silent_result == {"language_code": "jpn", "language_probability": 0.99, "words": []}
+
+
+def test_normalize_cohere_output_infers_script_language_in_auto_mode() -> None:
+    from cohere_asr.transcriber import normalize_cohere_output
+
+    cases = [
+        ("مرحبا بالعالم", "ara"),
+        ("今日は世界", "jpn"),
+        ("안녕하세요", "kor"),
+        ("你好世界", "cmn"),
+        ("Καλημέρα", "ell"),
+        ("hello world", "eng"),
+    ]
+    for sample, expected_lang in cases:
+        normalized = normalize_cohere_output(
+            {"chunks": [{"text": sample, "timestamp": (0.1, 0.5)}]},
+            fallback_language="auto",
+        )
+        assert normalized["language_code"] == expected_lang

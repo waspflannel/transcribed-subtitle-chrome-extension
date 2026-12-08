@@ -12,6 +12,8 @@ use App\Services\Subtitles\LyricsCorrectionService;
 use App\Services\Subtitles\SubtitleCueBatchProcessor;
 use App\Services\Subtitles\SubtitleGenerationPipeline;
 use App\Services\Subtitles\SubtitleJobArtifactStore;
+use App\Services\Subtitles\SubtitleRefinementPipeline;
+use App\Services\Text\LocalCueRomanizer;
 use App\Services\Transcription\TimestampedTranscript;
 use App\Services\Transcription\TimestampedTranscriptSegment;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -198,5 +200,39 @@ class TwoSpeedEnrichmentTest extends TestCase
 
         $updatedTrack->refresh();
         $this->assertSame('Salut monde', $updatedTrack->cues[0]['sourceText']);
+    }
+
+    public function test_speed_1_skips_icu_abjad_garbage_and_uses_compact_translation_romanization(): void
+    {
+        $romanizer = app(LocalCueRomanizer::class);
+        $this->assertNull($romanizer->romanize('حزين الوقت في غيابك', 'ara'));
+        $this->assertNull($romanizer->romanize('حزين الوقت في غيابك', 'eng'));
+
+        $job = SubtitleJob::factory()->create([
+            'source_language' => 'auto',
+            'detected_source_language' => 'ara',
+            'target_language' => 'eng',
+            'status' => 'running',
+            'stage' => 'tokenizing',
+            'include_romanization' => true,
+            'include_translation' => true,
+        ]);
+
+        CompactTranslationAgent::fake([
+            "0\tThe days are sad when you're gone\tḥazīn il-wagt fī ghiyābik\n",
+        ]);
+
+        $result = app(SubtitleRefinementPipeline::class)->buildFastCues($job, [[
+            'cueId' => 'cue-0001',
+            'index' => 0,
+            'startMs' => 0,
+            'endMs' => 2500,
+            'sourceText' => 'حزين الوقت في غيابك',
+            'translatedText' => '',
+            'tokens' => [],
+        ]]);
+
+        $this->assertSame("The days are sad when you're gone", $result->cues[0]['translatedText']);
+        $this->assertSame('ḥazīn il-wagt fī ghiyābik', $result->cues[0]['romanization']);
     }
 }
