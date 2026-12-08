@@ -320,59 +320,158 @@ class StreamingHotPathOrchestrator
 
         $rawPayloads = [];
         $totalChunks = max(1, count($indexedPlan));
-        foreach ($indexedPlan as $completedChunks => $slice) {
+        $directSlices = $this->cohere->supportsDirectAudioSlices();
+
+        if ($directSlices && count($indexedPlan) > 1) {
+            // Run opening chunk 0 solo first so first-cue latency stays minimal and decode cache warms once.
             if (! $this->isStillRunning($job->id, $runId)) {
                 return [$this->normalizer->normalize(['words' => [], 'language_code' => $job->source_language], $job->source_language, $audio->durationSeconds), $audio->durationSeconds];
             }
 
-            $chunkIndex = $slice['chunkIndex'];
-            $sliceAudio = $preparedAudio;
-            $sliceFileToDelete = null;
+            $opening = $indexedPlan[0];
+            $openingStartedAtMs = $this->telemetry->currentTimeMs();
+            $openingPayload = $this->withTransientRetry(
+                fn () => $this->cohere->transcribeChunk(
+                    audio: $preparedAudio,
+                    sourceLanguage: $job->source_language,
+                    job: $job,
+                    startSeconds: $opening['audioStart'],
+                    endSeconds: $opening['audioEnd'],
+                ),
+                fn (): bool => $this->isStillRunning($job->id, $runId),
+            );
+            $this->telemetry->recordTranscriptionChunkCompleted($job, $opening['chunkIndex'], $openingStartedAtMs, $preparedAudio->sizeBytes);
 
-            if (! $this->cohere->supportsDirectAudioSlices() && count($indexedPlan) > 1) {
-                $sliceAudio = $this->chunker->extractChunk(
-                    $preparedAudio,
-                    $chunkIndex,
-                    $slice['audioStart'],
-                    $slice['audioEnd'],
-                );
-                $sliceFileToDelete = $sliceAudio;
-                $startOffset = 0.0;
-                $endOffset = null;
-            } else {
-                $startOffset = count($indexedPlan) > 1 ? $slice['audioStart'] : 0.0;
-                $endOffset = count($indexedPlan) > 1 ? $slice['audioEnd'] : null;
-            }
-
-            try {
-                $payload = $this->withTransientRetry(
-                    fn () => $this->cohere->transcribeChunk(
-                        audio: $sliceAudio,
-                        sourceLanguage: $job->source_language,
-                        job: $job,
-                        startSeconds: $startOffset,
-                        endSeconds: $endOffset,
-                    ),
-                    fn (): bool => $this->isStillRunning($job->id, $runId),
-                );
-            } finally {
-                if ($sliceFileToDelete instanceof TemporaryAudioFile) {
-                    @unlink($sliceFileToDelete->path);
-                }
-            }
-
-            $rawPayloads[$chunkIndex] = [
-                'chunkIndex' => $chunkIndex,
-                'audioStartSeconds' => $slice['audioStart'],
-                'nominalStartSeconds' => $slice['nominalStart'],
-                'nominalEndSeconds' => $slice['nominalEnd'],
-                'payload' => $payload,
+            $rawPayloads[$opening['chunkIndex']] = [
+                'chunkIndex' => $opening['chunkIndex'],
+                'audioStartSeconds' => $opening['audioStart'],
+                'nominalStartSeconds' => $opening['nominalStart'],
+                'nominalEndSeconds' => $opening['nominalEnd'],
+                'payload' => $openingPayload,
             ];
 
-            $progress = min(64, 40 + (int) round((($completedChunks + 1) / $totalChunks) * 24));
+            $completedChunks = 1;
+            $progress = min(64, 40 + (int) round(($completedChunks / $totalChunks) * 24));
             SubtitleJob::query()->whereKey($job->id)->where('run_id', $runId)
                 ->where('status', 'running')
                 ->update(['progress_percent' => $progress, 'updated_at' => now()]);
+
+            $batchSize = $this->cohere->batchSize();
+            foreach (array_chunk(array_slice($indexedPlan, 1), $batchSize) as $group) {
+                if (! $this->isStillRunning($job->id, $runId)) {
+                    return [$this->normalizer->normalize(['words' => [], 'language_code' => $job->source_language], $job->source_language, $audio->durationSeconds), $audio->durationSeconds];
+                }
+
+                $batchStartedAtMs = $this->telemetry->currentTimeMs();
+                if (count($group) === 1) {
+                    $slice = $group[0];
+                    $payloadsByIndex = [
+                        $slice['chunkIndex'] => $this->withTransientRetry(
+                            fn () => $this->cohere->transcribeChunk(
+                                audio: $preparedAudio,
+                                sourceLanguage: $job->source_language,
+                                job: $job,
+                                startSeconds: $slice['audioStart'],
+                                endSeconds: $slice['audioEnd'],
+                            ),
+                            fn (): bool => $this->isStillRunning($job->id, $runId),
+                        ),
+                    ];
+                } else {
+                    $batchSlices = array_map(
+                        static fn (array $slice): array => [
+                            'chunk_index' => $slice['chunkIndex'],
+                            'start_seconds' => $slice['audioStart'],
+                            'end_seconds' => $slice['audioEnd'],
+                        ],
+                        $group,
+                    );
+                    $payloadsByIndex = $this->withTransientRetry(
+                        fn () => $this->cohere->transcribeBatch(
+                            audio: $preparedAudio,
+                            sourceLanguage: $job->source_language,
+                            slices: $batchSlices,
+                            job: $job,
+                        ),
+                        fn (): bool => $this->isStillRunning($job->id, $runId),
+                    );
+                }
+
+                foreach ($group as $slice) {
+                    $chunkIndex = $slice['chunkIndex'];
+                    $this->telemetry->recordTranscriptionChunkCompleted($job, $chunkIndex, $batchStartedAtMs, $preparedAudio->sizeBytes);
+                    $rawPayloads[$chunkIndex] = [
+                        'chunkIndex' => $chunkIndex,
+                        'audioStartSeconds' => $slice['audioStart'],
+                        'nominalStartSeconds' => $slice['nominalStart'],
+                        'nominalEndSeconds' => $slice['nominalEnd'],
+                        'payload' => $payloadsByIndex[$chunkIndex],
+                    ];
+                }
+
+                $completedChunks += count($group);
+                $progress = min(64, 40 + (int) round(($completedChunks / $totalChunks) * 24));
+                SubtitleJob::query()->whereKey($job->id)->where('run_id', $runId)
+                    ->where('status', 'running')
+                    ->update(['progress_percent' => $progress, 'updated_at' => now()]);
+            }
+        } else {
+            foreach ($indexedPlan as $completedChunks => $slice) {
+                if (! $this->isStillRunning($job->id, $runId)) {
+                    return [$this->normalizer->normalize(['words' => [], 'language_code' => $job->source_language], $job->source_language, $audio->durationSeconds), $audio->durationSeconds];
+                }
+
+                $chunkIndex = $slice['chunkIndex'];
+                $sliceAudio = $preparedAudio;
+                $sliceFileToDelete = null;
+
+                if (! $directSlices && count($indexedPlan) > 1) {
+                    $sliceAudio = $this->chunker->extractChunk(
+                        $preparedAudio,
+                        $chunkIndex,
+                        $slice['audioStart'],
+                        $slice['audioEnd'],
+                    );
+                    $sliceFileToDelete = $sliceAudio;
+                    $startOffset = 0.0;
+                    $endOffset = null;
+                } else {
+                    $startOffset = count($indexedPlan) > 1 ? $slice['audioStart'] : 0.0;
+                    $endOffset = count($indexedPlan) > 1 ? $slice['audioEnd'] : null;
+                }
+
+                $chunkStartedAtMs = $this->telemetry->currentTimeMs();
+                try {
+                    $payload = $this->withTransientRetry(
+                        fn () => $this->cohere->transcribeChunk(
+                            audio: $sliceAudio,
+                            sourceLanguage: $job->source_language,
+                            job: $job,
+                            startSeconds: $startOffset,
+                            endSeconds: $endOffset,
+                        ),
+                        fn (): bool => $this->isStillRunning($job->id, $runId),
+                    );
+                } finally {
+                    if ($sliceFileToDelete instanceof TemporaryAudioFile) {
+                        @unlink($sliceFileToDelete->path);
+                    }
+                }
+                $this->telemetry->recordTranscriptionChunkCompleted($job, $chunkIndex, $chunkStartedAtMs, $sliceAudio->sizeBytes);
+
+                $rawPayloads[$chunkIndex] = [
+                    'chunkIndex' => $chunkIndex,
+                    'audioStartSeconds' => $slice['audioStart'],
+                    'nominalStartSeconds' => $slice['nominalStart'],
+                    'nominalEndSeconds' => $slice['nominalEnd'],
+                    'payload' => $payload,
+                ];
+
+                $progress = min(64, 40 + (int) round((($completedChunks + 1) / $totalChunks) * 24));
+                SubtitleJob::query()->whereKey($job->id)->where('run_id', $runId)
+                    ->where('status', 'running')
+                    ->update(['progress_percent' => $progress, 'updated_at' => now()]);
+            }
         }
 
         ksort($rawPayloads);

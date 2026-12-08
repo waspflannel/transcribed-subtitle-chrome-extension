@@ -100,30 +100,39 @@ class StreamingHotPathOrchestratorTest extends TestCase
                 'device' => 'cpu',
                 'languages' => CohereLanguageSupport::CODES,
             ]),
-            '127.0.0.1:8787/v1/transcribe*' => Http::sequence()
-                ->push([
-                    'text' => 'Bonjour',
-                    'language_code' => 'fr',
-                    'words' => [
-                        ['text' => 'Bonjour', 'start' => 0.2, 'end' => 1.0, 'type' => 'word'],
+            '127.0.0.1:8787/v1/transcribe' => Http::response([
+                'text' => 'Bonjour',
+                'language_code' => 'fr',
+                'words' => [
+                    ['text' => 'Bonjour', 'start' => 0.2, 'end' => 1.0, 'type' => 'word'],
+                ],
+            ]),
+            '127.0.0.1:8787/v1/transcribe-batch' => Http::response([
+                'results' => [
+                    [
+                        'chunk_index' => 1,
+                        'payload' => [
+                            'text' => 'tout le monde',
+                            'language_code' => 'fr',
+                            'words' => [
+                                ['text' => 'tout', 'start' => 0.0, 'end' => 0.4, 'type' => 'word'],
+                                ['text' => 'le', 'start' => 0.5, 'end' => 0.8, 'type' => 'word'],
+                                ['text' => 'monde', 'start' => 0.9, 'end' => 1.5, 'type' => 'word'],
+                            ],
+                        ],
                     ],
-                ])
-                ->push([
-                    'text' => 'tout le monde',
-                    'language_code' => 'fr',
-                    'words' => [
-                        ['text' => 'tout', 'start' => 0.0, 'end' => 0.4, 'type' => 'word'],
-                        ['text' => 'le', 'start' => 0.5, 'end' => 0.8, 'type' => 'word'],
-                        ['text' => 'monde', 'start' => 0.9, 'end' => 1.5, 'type' => 'word'],
+                    [
+                        'chunk_index' => 2,
+                        'payload' => [
+                            'text' => 'merci',
+                            'language_code' => 'fr',
+                            'words' => [
+                                ['text' => 'merci', 'start' => 0.2, 'end' => 1.0, 'type' => 'word'],
+                            ],
+                        ],
                     ],
-                ])
-                ->push([
-                    'text' => 'merci',
-                    'language_code' => 'fr',
-                    'words' => [
-                        ['text' => 'merci', 'start' => 0.2, 'end' => 1.0, 'type' => 'word'],
-                    ],
-                ]),
+                ],
+            ]),
         ]);
 
         CompactTranslationAgent::fake([
@@ -156,6 +165,13 @@ class StreamingHotPathOrchestratorTest extends TestCase
         Queue::assertNotPushed(TranscribeSubtitleAudioChunk::class);
         Queue::assertNotPushed(AnalyzeSubtitleCueBatch::class);
         Queue::assertPushed(RefineSubtitleTrackJob::class);
+
+        $recordedUrls = collect(Http::recorded())
+            ->map(static fn (array $pair): string => (string) parse_url($pair[0]->url(), PHP_URL_PATH))
+            ->filter(static fn (string $path): bool => str_starts_with($path, '/v1/transcribe'))
+            ->values()
+            ->all();
+        $this->assertSame(['/v1/transcribe', '/v1/transcribe-batch'], $recordedUrls);
 
         $this->assertDatabaseHas('cached_video_transcripts', [
             'youtube_video_id' => 'dQw4w9WgXcQ',

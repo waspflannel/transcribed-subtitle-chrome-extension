@@ -109,6 +109,7 @@ return [
         'backend' => env('SUBTITLE_COHERE_BACKEND', 'auto'),
         'fallback_to_elevenlabs' => (bool) env('SUBTITLE_COHERE_FALLBACK_ELEVENLABS', true),
         'timeout_seconds' => (int) env('COHERE_ASR_TIMEOUT_SECONDS', 120),
+        'batch_size' => max(1, (int) env('COHERE_ASR_BATCH_SIZE', 8)),
         'chunking' => [
             'first_seconds' => (int) env('SUBTITLE_COHERE_FIRST_SECONDS', 6),
             'second_seconds' => (int) env('SUBTITLE_COHERE_SECOND_SECONDS', 15),
