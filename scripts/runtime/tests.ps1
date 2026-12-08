@@ -184,7 +184,81 @@ if ($CommandArgs -contains 'subtitles:runtime-check') {
     Assert-Runtime ($global:CapturedApiUrl -eq 'http://127.0.0.1:8123/v1') 'Development port did not reach the extension.'
     Assert-Runtime ((Get-Content -LiteralPath $envPath) -contains 'APP_URL=http://127.0.0.1:8123') 'Development port did not reach the backend configuration.'
     Assert-Runtime ($env:WXT_BACKEND_API_BASE_URL -eq 'https://keep-this.example/v1') 'Development launcher did not restore its environment.'
-    Write-Host 'Runtime ownership, skip flags, dry-run, port, worker caps, quick-start, and PHP resolver checks passed.'
+
+    # FrankenPHP Docker backend mode tests (mock `docker` so no real daemon call runs).
+    $global:DockerCalls = @()
+    $global:DockerBackendPortEnv = $null
+    $global:DockerAsrPortEnv = $null
+    function docker {
+        param([Parameter(ValueFromRemainingArguments = $true)][string[]]$DockerArgs)
+        $global:DockerCalls += ($DockerArgs -join ' ')
+        if ($DockerArgs -contains 'backend' -and $DockerArgs -contains 'up') {
+            $global:DockerBackendPortEnv = $env:SUBTITLE_BACKEND_PORT
+            $global:DockerAsrPortEnv = $env:COHERE_ASR_PORT
+        }
+        $global:LASTEXITCODE = 0
+    }
+
+    # 1) Default Docker-active launch starts FrankenPHP container + native host workers (no php artisan serve).
+    Reset-Fixture
+    $global:DockerCalls = @()
+    $global:DockerBackendPortEnv = $null
+    $global:DockerAsrPortEnv = $null
+    $env:TEST_FULL_WORKER_GROUPS = '1'
+    & (Join-Path $runtime 'start-local-backend-workers.ps1') -Php $fakePhp -SkipMigrate -Port 8001 -LocalAsrPort 8788 -GenerationWorkers 2 -BatchWorkers 3
+    $env:TEST_FULL_WORKER_GROUPS = $null
+    Assert-Runtime ($global:DockerCalls -contains 'compose up --wait postgres redis') 'Docker-active launch must ensure postgres and redis are up.'
+    Assert-Runtime ($global:DockerCalls -contains 'compose up -d --wait --force-recreate backend') 'Docker-active launch must start the FrankenPHP backend service.'
+    Assert-Runtime ($global:DockerBackendPortEnv -eq '8001') "Expected SUBTITLE_BACKEND_PORT=8001 for FrankenPHP container, got '$global:DockerBackendPortEnv'."
+    Assert-Runtime ($global:DockerAsrPortEnv -eq '8788') "Expected COHERE_ASR_PORT=8788 for FrankenPHP container, got '$global:DockerAsrPortEnv'."
+    Assert-Runtime ($global:StartedIds.Count -eq 5) "FrankenPHP mode should start only 5 native host workers (2 gen + 3 batch), got $($global:StartedIds.Count)."
+    $savedDocker = Get-Content -LiteralPath $recordsPath -Raw | ConvertFrom-Json
+    Assert-Runtime (@($savedDocker | Where-Object { $_.kind -eq 'backend' -and $_.mode -eq 'docker-frankenphp' -and $_.service -eq 'backend' -and [int]$_.port -eq 8001 -and $null -eq $_.pid }).Count -eq 1) 'FrankenPHP backend metadata was not recorded cleanly in local-runtime-pids.json.'
+
+    # 2) -UsePhpServe stops Docker backend and falls back to native php artisan serve.
+    Reset-Fixture
+    $global:DockerCalls = @()
+    & (Join-Path $runtime 'start-local-backend-workers.ps1') -Php $fakePhp -SkipMigrate -UsePhpServe -SkipWorkers
+    Assert-Runtime ($global:DockerCalls -contains 'compose stop backend') '-UsePhpServe must stop any running Docker backend container.'
+    Assert-Runtime ($global:StartedIds.Count -eq 1) "-UsePhpServe should start 1 native php artisan serve process, got $($global:StartedIds.Count)."
+    $savedPhpServe = Get-Content -LiteralPath $recordsPath -Raw | ConvertFrom-Json
+    Assert-Runtime (@($savedPhpServe | Where-Object { $_.kind -eq 'backend' -and $_.mode -eq 'php-serve' -and $_.pid -eq 1001 }).Count -eq 1) '-UsePhpServe fallback did not record php-serve backend.'
+
+    # 3) quick-start fast-reuse and -Restart with recorded Docker FrankenPHP backend.
+    Reset-Fixture
+    $global:DockerCalls = @()
+    $birth = [datetime]'2026-10-08T12:00:00Z'
+    @(
+        [pscustomobject]@{ kind = 'backend'; mode = 'docker-frankenphp'; name = 'backend-frankenphp'; service = 'backend'; port = 8001; url = 'http://127.0.0.1:8001'; startedAtUtc = $birth.ToUniversalTime().ToString('o') },
+        [pscustomobject]@{ pid = 20; kind = 'worker'; startedAtUtc = $birth.ToUniversalTime().ToString('o'); executablePath = $fakePhp; commandLine = $global:FakeProcesses[20].CommandLine }
+    ) | ConvertTo-Json | Set-Content -LiteralPath $recordsPath
+    $global:CapturedApiUrl = $null
+    & (Join-Path $runtime 'quick-start.ps1') -Php $fakePhp -Port 8001
+    Assert-Runtime ($global:DockerCalls.Count -eq 0 -and $global:StoppedIds.Count -eq 0 -and $global:StartedIds.Count -eq 0) 'quick-start fast-reuse path unexpectedly restarted Docker FrankenPHP backend or workers.'
+    Assert-Runtime ($global:CapturedApiUrl -eq 'http://127.0.0.1:8001/v1') 'quick-start did not pass backend URL to extension dev server in FrankenPHP mode.'
+
+    $global:DockerCalls = @()
+    $env:TEST_FULL_WORKER_GROUPS = '1'
+    & (Join-Path $runtime 'quick-start.ps1') -Php $fakePhp -Restart -SkipExtension
+    $env:TEST_FULL_WORKER_GROUPS = $null
+    Assert-Runtime ($global:DockerCalls -contains 'compose up -d --wait --force-recreate backend') 'quick-start -Restart must recreate Docker FrankenPHP backend.'
+    Assert-Runtime ($global:StartedIds.Count -eq 12) "quick-start -Restart in FrankenPHP mode expected 12 native workers (4 gen + 8 batch), got $($global:StartedIds.Count)."
+
+    # 4) Verify local Docker FrankenPHP files & compose.yaml contracts.
+    $repoRoot = Resolve-Path (Join-Path $source '../..')
+    $composeRaw = Get-Content -LiteralPath (Join-Path $repoRoot 'compose.yaml') -Raw
+    Assert-Runtime ($composeRaw -match '127\.0\.0\.1:\$\{SUBTITLE_BACKEND_PORT:-8001\}:8001') 'compose.yaml backend must bind loopback port 8001.'
+    Assert-Runtime ($composeRaw -match 'host\.docker\.internal:host-gateway' -and $composeRaw -match 'COHERE_ASR_URL:.*host\.docker\.internal') 'compose.yaml backend must route COHERE_ASR_URL via host.docker.internal.'
+    Assert-Runtime ($composeRaw -match 'DB_HOST:\s*postgres' -and $composeRaw -match 'REDIS_HOST:\s*redis' -and $composeRaw -match 'REDIS_QUEUE_HOST:\s*redis') 'compose.yaml backend must target Docker postgres and redis.'
+    Assert-Runtime ($composeRaw -match '\./app/backend:/app' -and $composeRaw -match '\./packages/contracts:/packages/contracts:ro' -and $composeRaw -match '\./packages/localization:/packages/localization:ro') 'compose.yaml backend must mount app/backend and read-only packages.'
+    Assert-Runtime ($composeRaw -match 'http://127\.0\.0\.1:8001/up') 'compose.yaml backend must healthcheck /up.'
+    $devDockerfile = Get-Content -LiteralPath (Join-Path $repoRoot 'app/backend/docker/frankenphp/Dockerfile') -Raw
+    Assert-Runtime ($devDockerfile -match 'FROM dunglas/frankenphp:php8\.4-bookworm' -and $devDockerfile -match 'pdo_pgsql' -and $devDockerfile -match 'frankenphp validate') 'Local FrankenPHP Dockerfile must use php8.4-bookworm, install pdo_pgsql, and validate Caddyfile.'
+    $devCaddyfile = Get-Content -LiteralPath (Join-Path $repoRoot 'app/backend/docker/frankenphp/Caddyfile') -Raw
+    Assert-Runtime ($devCaddyfile -match ':8001' -and $devCaddyfile -match 'root \* /app/public' -and $devCaddyfile -match 'php_server') 'Local FrankenPHP Caddyfile must serve /app/public on :8001.'
+    Assert-Runtime ($devCaddyfile -match 'not path /v1/subtitle-jobs/\*/events' -and $devCaddyfile -notmatch '(?m)^\s*worker\s+') 'Local FrankenPHP Caddyfile must run classic mode (no worker directive) and exclude SSE events from compression.'
+
+    Write-Host 'Runtime ownership, skip flags, dry-run, port, worker caps, quick-start, FrankenPHP Docker, and PHP resolver checks passed.'
 } finally {
     $env:WXT_BACKEND_API_BASE_URL = $previousApiUrl
     $env:TEST_FULL_WORKER_GROUPS = $previousFullGroups

@@ -54,7 +54,27 @@ try {
     } else {
         Write-Output 'Skipped control panel compilation: .NET Framework csc.exe is not installed.'
     }
-    Write-Output 'Desktop setup preservation, private port and script checks passed.'
+    $dockerfileContent = Get-Content -LiteralPath (Join-Path $desktop 'Dockerfile') -Raw
+    Assert-Desktop ($dockerfileContent -match 'FROM dunglas/frankenphp:php8\.4-bookworm') 'Desktop Dockerfile must use dunglas/frankenphp:php8.4-bookworm.'
+    Assert-Desktop ($dockerfileContent -match 'yt-dlp' -and $dockerfileContent -match 'ffmpeg' -and $dockerfileContent -match 'supervisor' -and $dockerfileContent -match 'USER www-data') 'Desktop Dockerfile must preserve yt-dlp, ffmpeg, supervisor, and non-root www-data user.'
+    Assert-Desktop ($dockerfileContent -match 'XDG_CONFIG_HOME=' -and $dockerfileContent -match 'XDG_DATA_HOME=' -and $dockerfileContent -match 'frankenphp validate') 'Desktop Dockerfile must configure non-root XDG paths and validate Caddyfile.'
+    $caddyfileContent = Get-Content -LiteralPath (Join-Path $desktop 'Caddyfile') -Raw
+    Assert-Desktop ($caddyfileContent -match ':8001' -and $caddyfileContent -match 'root \* /opt/transcribe/app/backend/public' -and $caddyfileContent -match 'php_server') 'Desktop Caddyfile must serve /opt/transcribe/app/backend/public on :8001.'
+    Assert-Desktop ($caddyfileContent -match 'not path /v1/subtitle-jobs/\*/events' -and $caddyfileContent -match 'enable_full_duplex' -and $caddyfileContent -notmatch '(?m)^\s*worker\s+') 'Desktop Caddyfile must run classic mode (no worker directive) with full-duplex unbuffered SSE.'
+    $entrypointContent = Get-Content -LiteralPath (Join-Path $desktop 'entrypoint.sh') -Raw
+    Assert-Desktop ($entrypointContent -match 'XDG_CONFIG_HOME' -and $entrypointContent -match 'supervisord') 'Desktop entrypoint must initialize XDG directories and launch supervisord.'
+    if (Get-Command php -ErrorAction SilentlyContinue) {
+        $sampleRuntime = '{"ok":true,"summary":{"subtitleWorkerGroups":[{"name":"generation","connection":"redis","queues":["subtitle-generation"],"worker_count":2,"timeout_seconds":1320}]}}'
+        $sampleRuntimePath = Join-Path $fixtureRoot 'sample-runtime.json'
+        $sampleSupervisorPath = Join-Path $fixtureRoot 'sample-supervisor.conf'
+        [IO.File]::WriteAllText($sampleRuntimePath, $sampleRuntime, (New-Object System.Text.UTF8Encoding($false)))
+        $phpProcess = Start-Process -FilePath (Get-Command php).Source -ArgumentList @((Join-Path $desktop 'supervisor-config.php')) -RedirectStandardInput $sampleRuntimePath -RedirectStandardOutput $sampleSupervisorPath -NoNewWindow -Wait -PassThru
+        Assert-Desktop ($phpProcess.ExitCode -eq 0) 'Desktop supervisor-config.php failed on valid runtime JSON.'
+        $supervisorOutput = Get-Content -LiteralPath $sampleSupervisorPath -Raw
+        Assert-Desktop ($supervisorOutput -match 'command=frankenphp run --config /opt/transcribe/Caddyfile --adapter caddyfile') 'Desktop supervisor must launch FrankenPHP for the backend program.'
+        Assert-Desktop ($supervisorOutput -notmatch 'artisan serve') 'Desktop supervisor must no longer use php artisan serve.'
+    }
+    Write-Output 'Desktop setup preservation, private port, FrankenPHP and script checks passed.'
 
     if ($Smoke) {
         Assert-Desktop (-not [string]::IsNullOrEmpty($PackageDirectory)) 'Smoke test needs a built package directory.'

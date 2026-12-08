@@ -13,6 +13,7 @@ param(
     [ValidateRange(0, 256)][int]$BatchWorkers = 0,
     [ValidateRange(0, 10000)][int]$StartupVerifyDelayMs = 1000,
     [switch]$SkipDocker,
+    [switch]$UsePhpServe,
     [switch]$SkipMigrate,
     [switch]$SkipBackend,
     [switch]$SkipWorkers,
@@ -34,6 +35,7 @@ $RuntimeLogDir = Join-Path $Backend "storage\logs\local-runtime"
 $WorkerLogDir = Join-Path $Backend "storage\logs\subtitle-workers"
 $PidPath = Join-Path $RuntimeLogDir "local-runtime-pids.json"
 $Timestamp = Get-Date -Format "yyyyMMddHHmmss"
+$UseDockerBackend = (-not $SkipDocker) -and (-not $UsePhpServe) -and ($HostName -in @("127.0.0.1", "localhost"))
 
 . (Join-Path $ScriptDir 'php-runtime.ps1')
 
@@ -109,7 +111,11 @@ function Test-RecordedProcess {
 function Get-ExistingRuntimeProcesses {
     $allProcesses = @(Get-CimInstance Win32_Process)
     $records = @{}
-    foreach ($record in (Get-RecordedRuntimeProcesses)) { $records[[int]$record.pid] = $record }
+    foreach ($record in (Get-RecordedRuntimeProcesses)) {
+        if ($null -ne $record -and $null -ne $record.pid) {
+            $records[[int]$record.pid] = $record
+        }
+    }
     $pending = [System.Collections.Generic.Queue[object]]::new()
     $seen = @{}
     # An absolute Artisan path identifies this checkout. A relative command needs a matching saved birth time.
@@ -193,9 +199,69 @@ function Stop-ExistingProcesses {
     Start-Sleep -Milliseconds 500
 }
 
+function Invoke-DockerCompose {
+    param([string[]]$ComposeArgs)
+
+    Push-Location $Root
+    try {
+        docker compose @ComposeArgs
+        if ($LASTEXITCODE -ne 0) {
+            throw "docker compose $($ComposeArgs -join ' ') failed with code $LASTEXITCODE."
+        }
+    } finally {
+        Pop-Location
+    }
+}
+
+function Stop-DockerBackendServer {
+    if ($SkipDocker -or $SkipBackend) {
+        return
+    }
+
+    Push-Location $Root
+    try {
+        docker compose stop backend 2>$null | Out-Null
+    } catch {
+        # Ignore if the backend container does not exist yet.
+    } finally {
+        Pop-Location
+    }
+}
+
+function Start-DockerBackendServer {
+    $previousBackendPort = $env:SUBTITLE_BACKEND_PORT
+    $previousAsrPort = $env:COHERE_ASR_PORT
+    try {
+        $env:SUBTITLE_BACKEND_PORT = "$Port"
+        $env:COHERE_ASR_PORT = "$LocalAsrPort"
+        Invoke-DockerCompose -ComposeArgs @("up", "-d", "--wait", "--force-recreate", "backend")
+    } finally {
+        $env:SUBTITLE_BACKEND_PORT = $previousBackendPort
+        $env:COHERE_ASR_PORT = $previousAsrPort
+    }
+
+    return [pscustomobject]@{
+        kind = "backend"
+        mode = "docker-frankenphp"
+        name = "backend-frankenphp"
+        service = "backend"
+        port = $Port
+        url = "http://${HostName}:$Port"
+        startedAtUtc = [DateTime]::UtcNow.ToString('o')
+    }
+}
+
 function Start-BackendServer {
     if ($SkipBackend) {
         return $null
+    }
+
+    if ($UseDockerBackend) {
+        return Start-DockerBackendServer
+    }
+
+    if (-not $SkipDocker) {
+        Stop-DockerBackendServer
     }
 
     New-Item -ItemType Directory -Force -Path $RuntimeLogDir | Out-Null
@@ -215,6 +281,7 @@ function Start-BackendServer {
 
     return [pscustomobject]@{
         kind = "backend"
+        mode = "php-serve"
         name = "backend-serve"
         pid = $process.Id
         stdout = $stdout
@@ -532,7 +599,8 @@ function Start-WorkerProcesses {
 function Test-StartedProcesses {
     param([object[]]$StartedProcesses)
 
-    if ($StartedProcesses.Count -eq 0) {
+    $hostProcesses = @($StartedProcesses | Where-Object { $null -ne $_.pid -and $_.mode -ne 'docker-frankenphp' })
+    if ($hostProcesses.Count -eq 0) {
         return
     }
 
@@ -545,7 +613,7 @@ function Test-StartedProcesses {
         $runningByPid[[int]$proc.ProcessId] = $proc
     }
 
-    foreach ($process in $StartedProcesses) {
+    foreach ($process in $hostProcesses) {
         $running = $runningByPid[[int]$process.pid]
 
         if ($running -eq $null) {
@@ -564,8 +632,9 @@ function Test-StartedProcesses {
 }
 
 if ($DryRun) {
+    $backendMode = if ($SkipBackend) { "skipped" } elseif ($UseDockerBackend) { "docker-frankenphp" } else { "php-serve" }
     Write-Host "Dry run: would select the local Postgres/Redis profile with APP_URL=http://${HostName}:$Port."
-    Write-Host "Docker startup: $(!$SkipDocker); migrations: $(!$SkipMigrate); restart backend: $(!$SkipBackend); restart workers: $(!$SkipWorkers); local ASR: $WithLocalAsr (port $LocalAsrPort); local fast translator: $(Test-LocalFastTranslatorEnabled) (port $LocalFastTranslatorPort)."
+    Write-Host "Docker startup: $(!$SkipDocker); migrations: $(!$SkipMigrate); restart backend: $(!$SkipBackend) ($backendMode); restart workers: $(!$SkipWorkers); local ASR: $WithLocalAsr (port $LocalAsrPort); local fast translator: $(Test-LocalFastTranslatorEnabled) (port $LocalFastTranslatorPort)."
     return
 }
 
@@ -654,4 +723,9 @@ New-Item -ItemType Directory -Force -Path $RuntimeLogDir | Out-Null
 Write-Host "Wrote PID summary: $PidPath"
 
 Write-Host "Local backend URL: http://${HostName}:$Port"
+if ($UseDockerBackend -and -not $SkipBackend) {
+    Write-Host "Backend server: Docker FrankenPHP (service: backend)"
+} elseif (-not $SkipBackend) {
+    Write-Host "Backend server: PHP built-in server (php artisan serve)"
+}
 Write-Host "Started processes: $($startedProcesses.Count)"

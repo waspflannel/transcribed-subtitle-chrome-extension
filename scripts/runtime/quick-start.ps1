@@ -7,6 +7,7 @@ param(
     [switch]$FullWorkers,
     [switch]$Restart,
     [switch]$Migrate,
+    [switch]$UsePhpServe,
     [switch]$SkipExtension,
     [switch]$WithLocalAsr,
     [ValidateRange(1, 65535)][int]$LocalAsrPort = 8787,
@@ -58,52 +59,84 @@ function Test-RecordedProcessLive {
     }
 }
 
-function Get-LiveRecordedRuntime {
-    param([int]$TargetPort)
-
+function Get-RecordedRuntimeRecords {
     if (-not (Test-Path -LiteralPath $PidPath)) {
-        return @{ BackendRunning = $false; WorkerCount = 0 }
+        return @()
     }
 
     try {
         $raw = Get-Content -LiteralPath $PidPath -Raw
         if ([string]::IsNullOrWhiteSpace($raw)) {
-            return @{ BackendRunning = $false; WorkerCount = 0 }
+            return @()
         }
         $parsed = $raw | ConvertFrom-Json
         if ($null -eq $parsed) {
-            return @{ BackendRunning = $false; WorkerCount = 0 }
+            return @()
         }
-        $records = if ($parsed -is [System.Array]) { $parsed } else { @($parsed) }
+        return $(if ($parsed -is [System.Array]) { $parsed } else { @($parsed) })
     } catch {
-        return @{ BackendRunning = $false; WorkerCount = 0 }
+        return @()
+    }
+}
+
+function Get-RecordedBackendMode {
+    param([object[]]$Records)
+
+    foreach ($record in $Records) {
+        if ($null -eq $record -or $record.kind -ne 'backend') {
+            continue
+        }
+        if ($record.mode -eq 'docker-frankenphp') {
+            return 'docker-frankenphp'
+        }
+        if ($null -ne $record.pid) {
+            return 'php-serve'
+        }
     }
 
-    if ($records.Count -eq 0) {
-        return @{ BackendRunning = $false; WorkerCount = 0 }
-    }
+    return $null
+}
 
-    $byPid = @{}
-    foreach ($proc in @(Get-CimInstance Win32_Process)) {
-        $byPid[[int]$proc.ProcessId] = $proc
+function Get-LiveRecordedRuntime {
+    param(
+        [int]$TargetPort,
+        [object[]]$Records
+    )
+
+    if ($Records.Count -eq 0) {
+        return @{ BackendRunning = $false; WorkerCount = 0 }
     }
 
     $backendRunning = $false
     $workerCount = 0
-    $portPattern = "--port=$TargetPort(?:\s|$)"
+    $pidRecords = @($Records | Where-Object { $null -ne $_ -and $null -ne $_.pid })
 
-    foreach ($record in $records) {
-        if ($null -eq $record -or $null -eq $record.pid) {
-            continue
+    foreach ($record in $Records) {
+        if ($null -ne $record -and $record.kind -eq 'backend' -and $record.mode -eq 'docker-frankenphp' -and [int]$record.port -eq $TargetPort) {
+            if (Test-LocalTcpPort -HostName '127.0.0.1' -Port $TargetPort) {
+                $backendRunning = $true
+            }
         }
-        $proc = $byPid[[int]$record.pid]
-        if (-not (Test-RecordedProcessLive $proc $record)) {
-            continue
+    }
+
+    if ($pidRecords.Count -gt 0) {
+        $byPid = @{}
+        foreach ($proc in @(Get-CimInstance Win32_Process)) {
+            $byPid[[int]$proc.ProcessId] = $proc
         }
-        if ($record.kind -eq 'backend' -and "$($record.commandLine)" -match $portPattern) {
-            $backendRunning = $true
-        } elseif ($record.kind -eq 'worker') {
-            $workerCount++
+
+        $portPattern = "--port=$TargetPort(?:\s|$)"
+
+        foreach ($record in $pidRecords) {
+            $proc = $byPid[[int]$record.pid]
+            if (-not (Test-RecordedProcessLive $proc $record)) {
+                continue
+            }
+            if ($record.kind -eq 'backend' -and "$($record.commandLine)" -match $portPattern) {
+                $backendRunning = $true
+            } elseif ($record.kind -eq 'worker') {
+                $workerCount++
+            }
         }
     }
 
@@ -126,22 +159,33 @@ $postgresUp = Test-LocalTcpPort -HostName '127.0.0.1' -Port 55432
 $redisUp = Test-LocalTcpPort -HostName '127.0.0.1' -Port 56379
 $dockerReady = $postgresUp -and $redisUp
 
+$recordedRecords = @(Get-RecordedRuntimeRecords)
+$recordedBackendMode = Get-RecordedBackendMode -Records $recordedRecords
+
 $live = if ($Restart) {
     @{ BackendRunning = $false; WorkerCount = 0 }
 } else {
-    Get-LiveRecordedRuntime -TargetPort $Port
+    Get-LiveRecordedRuntime -TargetPort $Port -Records $recordedRecords
 }
 
 $backendRunning = [bool]$live.BackendRunning
 $workersRunning = ([int]$live.WorkerCount -gt 0)
 
-$skipDocker = $dockerReady
-$skipMigrate = $dockerReady -and (-not $Migrate)
 $skipBackend = (-not $Restart) -and $backendRunning
 $skipWorkers = (-not $Restart) -and $workersRunning
+$wantsDockerBackend = (-not $UsePhpServe) -and (-not $skipBackend) -and ($recordedBackendMode -ne 'php-serve')
+$switchingFromDockerBackend = $UsePhpServe -and (-not $skipBackend) -and ($recordedBackendMode -eq 'docker-frankenphp')
+$skipDocker = $dockerReady -and (-not $wantsDockerBackend) -and (-not $switchingFromDockerBackend)
+$skipMigrate = $dockerReady -and (-not $Migrate)
 
 $dockerSummary = if ($skipDocker) { "Docker ready" } else { "Docker starting" }
-$backendSummary = if ($skipBackend) { "backend reused" } else { "backend starting on :$Port" }
+$backendSummary = if ($skipBackend) {
+    "backend reused"
+} elseif ($wantsDockerBackend) {
+    "FrankenPHP backend starting on :$Port"
+} else {
+    "backend starting on :$Port"
+}
 $workerSummary = if ($skipWorkers) {
     "$($live.WorkerCount) workers reused"
 } elseif ($FullWorkers) {
@@ -165,6 +209,7 @@ if ((-not $skipDocker) -or (-not $skipMigrate) -or (-not $skipBackend) -or (-not
     }
     if ($Php) { $launcherArgs.Php = $Php }
     if ($skipDocker) { $launcherArgs.SkipDocker = $true }
+    if ($UsePhpServe) { $launcherArgs.UsePhpServe = $true }
     if ($skipMigrate) { $launcherArgs.SkipMigrate = $true }
     if ($skipBackend) { $launcherArgs.SkipBackend = $true }
     if ($skipWorkers) { $launcherArgs.SkipWorkers = $true }

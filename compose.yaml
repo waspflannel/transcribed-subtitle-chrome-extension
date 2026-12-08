@@ -30,6 +30,39 @@ services:
     volumes:
       - redis-data:/data
 
+  backend:
+    build:
+      context: ./app/backend/docker/frankenphp
+    ports:
+      - "127.0.0.1:${SUBTITLE_BACKEND_PORT:-8001}:8001"
+    environment:
+      APP_URL: "http://127.0.0.1:${SUBTITLE_BACKEND_PORT:-8001}"
+      INSTANCE_ALLOWED_NETWORKS: "${INSTANCE_ALLOWED_NETWORKS:-127.0.0.1/32,::1/128,172.16.0.0/12,192.168.0.0/16}"
+      DB_HOST: postgres
+      DB_PORT: 5432
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_QUEUE_HOST: redis
+      REDIS_QUEUE_PORT: 6379
+      COHERE_ASR_URL: "http://host.docker.internal:${COHERE_ASR_PORT:-8787}"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./app/backend:/app
+      - ./packages/contracts:/packages/contracts:ro
+      - ./packages/localization:/packages/localization:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8001/up"]
+      interval: 5s
+      timeout: 5s
+      start_period: 10s
+      retries: 10
+
   asr-cohere:
     profiles: ["local-asr"]
     build:

@@ -3,6 +3,7 @@ param(
     [string]$Php,
     [ValidateRange(1, 65535)][int]$Port = 8001,
     [switch]$SkipDocker,
+    [switch]$UsePhpServe,
     [switch]$SkipMigrate,
     [switch]$SkipExtension
 )
@@ -35,6 +36,10 @@ $launcherArgs.Port = $Port
 
 if ($SkipDocker) {
     $launcherArgs.SkipDocker = $true
+}
+
+if ($UsePhpServe) {
+    $launcherArgs.UsePhpServe = $true
 }
 
 if ($SkipMigrate) {
