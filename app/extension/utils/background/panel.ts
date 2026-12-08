@@ -17,6 +17,9 @@ import { applyPrefetchStatusResponse,clearAllPrefetchTracking,getActiveTab,getPa
 export // Content scripts watch the settings storage, so every YouTube tab follows a save.
 async function updateSettingsFromPanel(patch: Partial<ExtensionSettings>, windowId?: number): Promise<PanelState> {
     const updated = await updateExtensionSettings(patch);
+    if (patch.sourceLanguage !== undefined) {
+        runtime.videoAudioCacheStates.clear();
+    }
     if (patch.speculativePrefetchEnabled === false) {
         clearAllPrefetchTracking();
     } else if (patch.speculativePrefetchEnabled === true && updated.speculativePrefetchEnabled) {
@@ -30,7 +33,7 @@ async function updateSettingsFromPanel(patch: Partial<ExtensionSettings>, window
             }
         }
     }
-    return getPanelState({ syncBackend: false, windowId });
+    return getPanelState({ syncBackend: patch.sourceLanguage !== undefined, windowId });
 }
 
 export async function updateSettingsFromContent(patch: Partial<ExtensionSettings>): Promise<{
@@ -74,6 +77,7 @@ export async function clearLocalStateFromPanel(windowId?: number): Promise<Panel
     runtime.tabGenerationInFlight.clear();
     runtime.tabCorrectionMutationInFlight.clear();
     clearAllPrefetchTracking();
+    runtime.videoAudioCacheStates.clear();
     resetLyricsCorrectionStatesForSession();
     const activeTab = await getActiveTab(windowId);
     if (resetVersion !== runtime.localStateResetVersion) {
@@ -446,6 +450,18 @@ export async function getPanelState(options: {
             }
         }
     }
+    if (pageStatus?.supported === true && typeof runtime.subtitleApi.getAudioCacheStatus === 'function'
+        && (options.syncBackend || !runtime.videoAudioCacheStates.has(pageStatus.videoId))) {
+        const cacheStatus = await runtime.subtitleApi
+            .getAudioCacheStatus(installId, pageStatus.videoId, settings.sourceLanguage)
+            .catch(() => null);
+        if (cacheStatus) {
+            if (runtime.videoAudioCacheStates.size >= 100 && !runtime.videoAudioCacheStates.has(pageStatus.videoId)) {
+                runtime.videoAudioCacheStates.clear();
+            }
+            runtime.videoAudioCacheStates.set(pageStatus.videoId, cacheStatus);
+        }
+    }
     return {
         installId,
         settings,
@@ -462,6 +478,7 @@ export async function getPanelState(options: {
         claudeAccountError: runtime.claudeAccountError,
         subtitleState,
         prefetchState: prefetchAllowed ? (runtime.videoPrefetchStates.get(pageStatus.videoId) ?? null) : null,
+        audioCacheState: pageStatus?.supported === true ? (runtime.videoAudioCacheStates.get(pageStatus.videoId) ?? null) : null,
         jobHistory: history.jobs,
         jobHistoryError: history.error,
         videoTitles: await panelVideoTitles(pageStatus, activeTab?.title),

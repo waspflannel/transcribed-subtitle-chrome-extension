@@ -73,6 +73,10 @@ const {
   nowPlayingMeta,
   prefetchStatus,
   prefetchStatusLabel,
+  audioCacheRow,
+  audioCacheStatus,
+  audioCacheLabel,
+  clearAudioCacheButton,
   statusBanner,
   watchUnsupported,
   watchSetup,
@@ -429,6 +433,10 @@ blurTranslationInput.addEventListener('change', () =>
 pauseOnWordHoverInput.addEventListener('change', () =>
   void updateSettings({ pauseOnWordHover: pauseOnWordHoverInput.checked }),
 );
+let clearAudioCacheBusy = false;
+clearAudioCacheButton.addEventListener('click', () => {
+  void handleClearAudioCache();
+});
 speculativePrefetchEnabledInput.addEventListener('change', () =>
   void updateSettings({ speculativePrefetchEnabled: speculativePrefetchEnabledInput.checked }),
 );
@@ -1149,6 +1157,7 @@ function showPanelState(incoming: PanelState): void {
   nowPlayingTitle.textContent = nowPlayingTitleLabel(state);
   nowPlayingMeta.textContent = supported ? videoDurationLabel(state) : '';
   renderPrefetchStatus(state);
+  renderAudioCacheStatus(state);
   hydrateIcons(document);
 
   if (!hasAppliedDefaultView) {
@@ -1601,6 +1610,8 @@ function showError(error: unknown): void {
   setStatusBanner(typeof error === 'string' ? error : error instanceof Error ? error.message : t("Unable to load extension state"));
   nowPlayingTitle.textContent = t("Open a YouTube video");
   nowPlayingMeta.textContent = '';
+  audioCacheRow.hidden = true;
+  clearAudioCacheButton.hidden = true;
   watchUnsupported.hidden = false;
   watchSetup.hidden = true;
   progressContainer.hidden = true;
@@ -1697,6 +1708,48 @@ function renderPrefetchStatus(state: PanelState): void {
     : prefetch.chunk0Ready
       ? t('Preloaded')
       : t('Audio preloaded');
+}
+
+function renderAudioCacheStatus(state: PanelState): void {
+  const cache = state.audioCacheState;
+  const visible = state.pageStatus?.supported === true
+    && state.subtitleState.type !== 'loading'
+    && cache != null
+    && cache.youtubeVideoId === state.pageStatus.videoId;
+  if (!visible || !cache) {
+    audioCacheRow.hidden = true;
+    clearAudioCacheButton.hidden = true;
+    return;
+  }
+  audioCacheRow.hidden = false;
+  audioCacheStatus.dataset.state = cache.cached ? 'cached' : 'empty';
+  audioCacheLabel.textContent = cache.cached ? t('Audio cached') : t('Audio not cached');
+  clearAudioCacheButton.hidden = !cache.cached;
+  clearAudioCacheButton.disabled = clearAudioCacheBusy || !cache.cached;
+  clearAudioCacheButton.textContent = clearAudioCacheBusy ? t('Clearing…') : t('Clear');
+}
+
+async function handleClearAudioCache(): Promise<void> {
+  if (clearAudioCacheBusy || !latestState?.pageStatus?.supported) {
+    return;
+  }
+  const youtubeVideoId = latestState.pageStatus.videoId;
+  clearAudioCacheBusy = true;
+  if (latestState) renderAudioCacheStatus(latestState);
+  try {
+    await sendPanelRequest(
+      {
+        type: 'panel.clearAudioCache',
+        youtubeVideoId,
+        ...(panelWindowId !== undefined ? { windowId: panelWindowId } : {}),
+      },
+      'settings',
+      'mutation',
+    );
+  } finally {
+    clearAudioCacheBusy = false;
+    if (latestState) renderAudioCacheStatus(latestState);
+  }
 }
 
 function setSettingsDisabled(disabled: boolean): void {

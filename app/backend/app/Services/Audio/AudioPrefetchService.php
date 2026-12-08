@@ -106,6 +106,24 @@ class AudioPrefetchService
         }
     }
 
+    public function needsLocalAudioUpgrade(string $youtubeVideoId, string $sourceLanguage = 'auto'): bool
+    {
+        if (! $this->isEnabled() || ! $this->isSafeVideoId($youtubeVideoId) || ! $this->isLocalAudioEnabled()) {
+            return false;
+        }
+
+        $existing = $this->get($youtubeVideoId);
+        if ($existing === null || is_array($existing['audio'] ?? null)) {
+            return false;
+        }
+
+        if ($this->hasRunningSubtitleJob()) {
+            return false;
+        }
+
+        return $this->isLocalCohereSelected($sourceLanguage);
+    }
+
     public function markQueuedIfLocalEligible(string $youtubeVideoId, string $sourceLanguage = 'auto'): bool
     {
         if (! $this->isEnabled() || ! $this->isSafeVideoId($youtubeVideoId) || ! $this->isLocalAudioEnabled()) {
@@ -213,7 +231,7 @@ class AudioPrefetchService
 
         $existing = $this->get($youtubeVideoId);
 
-        if ($existing !== null) {
+        if ($existing !== null && (is_array($existing['audio'] ?? null) || ! $this->needsLocalAudioUpgrade($youtubeVideoId, $sourceLanguage))) {
             if (is_array($existing['audio'] ?? null)) {
                 $this->touchAudioAccess($youtubeVideoId);
             }
@@ -251,11 +269,8 @@ class AudioPrefetchService
             try {
                 $rechecked = $this->get($youtubeVideoId);
 
-                if ($rechecked !== null) {
-                    if (is_array($rechecked['audio'] ?? null)) {
-                        $this->touchAudioAccess($youtubeVideoId);
-                    }
-
+                if ($rechecked !== null && is_array($rechecked['audio'] ?? null)) {
+                    $this->touchAudioAccess($youtubeVideoId);
                     $this->clearRunning($youtubeVideoId);
                     $duration = $rechecked['durationSeconds'] ?? null;
                     $status = $this->status($youtubeVideoId);
@@ -271,25 +286,35 @@ class AudioPrefetchService
                     ];
                 }
 
-                [$metadata, $durationSeconds] = app(YouTubeAudioSource::class)->extractValidatedMetadata($youtubeUrl);
+                if ($rechecked !== null) {
+                    $entry = $rechecked;
+                    $durationSeconds = is_int($rechecked['durationSeconds'] ?? null)
+                        ? $rechecked['durationSeconds']
+                        : null;
+                } else {
+                    [$metadata, $durationSeconds] = app(YouTubeAudioSource::class)->extractValidatedMetadata($youtubeUrl);
 
-                $entry = [
-                    'metadata' => $metadata,
-                    'durationSeconds' => $durationSeconds,
-                    'fetchedAt' => now()->toISOString(),
-                ];
-                $this->put($youtubeVideoId, $entry);
+                    $entry = [
+                        'metadata' => $metadata,
+                        'durationSeconds' => $durationSeconds,
+                        'fetchedAt' => now()->toISOString(),
+                    ];
+                    $this->put($youtubeVideoId, $entry);
+                }
 
                 $entry = $this->warmLocalCohereArtifacts($youtubeVideoId, $youtubeUrl, $sourceLanguage, $entry);
 
                 $this->clearRunning($youtubeVideoId);
                 $status = $this->status($youtubeVideoId);
+                $resolvedDuration = is_int($entry['durationSeconds'] ?? null)
+                    ? $entry['durationSeconds']
+                    : $durationSeconds;
 
                 return [
                     'youtubeVideoId' => $youtubeVideoId,
                     'cached' => true,
                     'available' => true,
-                    'durationSeconds' => is_int($entry['durationSeconds'] ?? null) ? $entry['durationSeconds'] : $durationSeconds,
+                    ...(is_int($resolvedDuration) ? ['durationSeconds' => $resolvedDuration] : []),
                     'status' => $status['status'],
                     'audioReady' => $status['audioReady'],
                     'chunk0Ready' => $status['chunk0Ready'],
@@ -639,6 +664,18 @@ class AudioPrefetchService
         return $entry;
     }
 
+    private function isLocalCohereSelected(string $sourceLanguage): bool
+    {
+        if (! CohereLanguageSupport::supports($sourceLanguage)) {
+            return false;
+        }
+
+        $settings = app(InstanceSettings::class);
+        $settings->apply();
+
+        return $settings->transcriptionProvider() === 'cohere_local';
+    }
+
     /**
      * Strictly verify local-only Cohere eligibility ($0 API cost).
      *
@@ -646,14 +683,7 @@ class AudioPrefetchService
      */
     private function resolveEligibleCohereConfig(string $sourceLanguage): ?array
     {
-        if (! CohereLanguageSupport::supports($sourceLanguage)) {
-            return null;
-        }
-
-        $settings = app(InstanceSettings::class);
-        $settings->apply();
-
-        if ($settings->transcriptionProvider() !== 'cohere_local') {
+        if (! $this->isLocalCohereSelected($sourceLanguage)) {
             return null;
         }
 

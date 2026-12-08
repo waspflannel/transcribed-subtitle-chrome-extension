@@ -18,10 +18,12 @@ use App\Jobs\PrefetchSubtitleAudioJob;
 use App\Models\SubtitleJob;
 use App\Models\SubtitleTrackLyricsCorrection;
 use App\Services\Audio\AudioPrefetchService;
+use App\Services\InstanceSettings;
 use App\Services\Subtitles\LyricsCorrectionService;
 use App\Services\Subtitles\SubtitleJobEventBus;
 use App\Services\Subtitles\SubtitleJobService;
 use App\Services\Subtitles\SubtitleQueue;
+use App\Services\Transcription\VideoTranscriptCache;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -221,7 +223,7 @@ class SubtitleJobController extends Controller
         }
 
         $existing = $prefetch->get($videoId);
-        if ($existing !== null) {
+        if ($existing !== null && ! $prefetch->needsLocalAudioUpgrade($videoId)) {
             $duration = $existing['durationSeconds'] ?? null;
             $status = $prefetch->status($videoId);
 
@@ -258,6 +260,48 @@ class SubtitleJobController extends Controller
     public function prefetchStatus(string $youtubeVideoId, AudioPrefetchService $prefetch): JsonResponse
     {
         return response()->json($prefetch->status($youtubeVideoId));
+    }
+
+    public function audioCacheStatus(
+        Request $request,
+        string $youtubeVideoId,
+        VideoTranscriptCache $transcriptCache,
+        InstanceSettings $instanceSettings,
+    ): JsonResponse {
+        $instanceSettings->apply();
+        $provider = $instanceSettings->transcriptionProvider();
+        $ingestionMode = (string) config('subtitles.transcription.ingestion_mode', 'upload');
+        $rawLanguage = trim((string) $request->query('sourceLanguage', ''));
+        $sourceLanguage = preg_match('/^[a-z]{2,8}$/', $rawLanguage) === 1 ? $rawLanguage : null;
+
+        $status = $transcriptCache->statusForVideo(
+            youtubeVideoId: $youtubeVideoId,
+            ingestionMode: $ingestionMode,
+            transcriptionProvider: $provider,
+            requestedSourceLanguage: $sourceLanguage,
+        );
+
+        return response()->json([
+            'youtubeVideoId' => $youtubeVideoId,
+            'cached' => $status['cached'],
+            'cachedCount' => $status['cachedCount'],
+        ]);
+    }
+
+    public function clearAudioCache(
+        string $youtubeVideoId,
+        VideoTranscriptCache $transcriptCache,
+        AudioPrefetchService $prefetch,
+    ): JsonResponse {
+        $clearedCount = $transcriptCache->forgetForVideo($youtubeVideoId);
+        $prefetch->forget($youtubeVideoId);
+
+        return response()->json([
+            'youtubeVideoId' => $youtubeVideoId,
+            'cached' => false,
+            'cachedCount' => 0,
+            'clearedCount' => $clearedCount,
+        ]);
     }
 
     private function findJob(string $jobId): SubtitleJob

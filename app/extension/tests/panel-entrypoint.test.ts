@@ -600,3 +600,63 @@ it('shows speculative prefetch spinner -> green ready badge and respects the Set
   expect(badge.hidden).toBe(true);
   dom.window.close();
 });
+
+it('Watch header shows Audio cached status and clears cached audio on click', async () => {
+  vi.resetModules();
+  vi.useFakeTimers();
+  const dom = new JSDOM(markup);
+  stubPanelDom(dom);
+  let state: PanelState = {
+    installId: 'install_test',
+    settings: { ...DEFAULT_EXTENSION_SETTINGS },
+    activeTabId: 1,
+    pageStatus: {
+      supported: true,
+      videoId: 'dQw4w9WgXcQ',
+      url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+      mediaKind: 'video',
+    },
+    backendUrl: 'http://127.0.0.1:8001/v1',
+    subtitleState: { type: 'no-track' },
+    audioCacheState: {
+      youtubeVideoId: 'dQw4w9WgXcQ',
+      cached: true,
+      cachedCount: 1,
+    },
+    jobHistory: [],
+  };
+  mocks.sendMessage.mockReset().mockImplementation(async (request?: { type?: string }) => {
+    if (request?.type === 'panel.clearAudioCache') {
+      state = {
+        ...state,
+        audioCacheState: {
+          youtubeVideoId: 'dQw4w9WgXcQ',
+          cached: false,
+          cachedCount: 0,
+        },
+      };
+    }
+    return structuredClone(state);
+  });
+
+  await import('../entrypoints/sidepanel/main');
+  await vi.advanceTimersByTimeAsync(0);
+
+  const row = dom.window.document.querySelector<HTMLElement>('[data-audio-cache-row]')!;
+  const pill = dom.window.document.querySelector<HTMLElement>('[data-audio-cache-status]')!;
+  const label = dom.window.document.querySelector<HTMLElement>('[data-audio-cache-label]')!;
+  const clearBtn = dom.window.document.querySelector<HTMLButtonElement>('[data-action="clear-audio-cache"]')!;
+
+  expect(row.hidden).toBe(false);
+  expect(pill.dataset.state).toBe('cached');
+  expect(label.textContent).toBe('Audio cached');
+  expect(clearBtn.hidden).toBe(false);
+
+  clearBtn.click();
+  await vi.advanceTimersByTimeAsync(0);
+
+  expect(pill.dataset.state).toBe('empty');
+  expect(label.textContent).toBe('Audio not cached');
+  expect(clearBtn.hidden).toBe(true);
+  dom.window.close();
+});

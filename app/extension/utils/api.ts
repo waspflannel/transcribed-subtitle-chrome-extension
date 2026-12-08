@@ -225,6 +225,62 @@ export class SubtitleApiClient {
     }
   }
 
+  public async getAudioCacheStatus(
+    installId: string,
+    youtubeVideoId: string,
+    sourceLanguage?: string,
+  ): Promise<AudioCacheStatusResponse | null> {
+    const baseUrl = this.baseUrl.endsWith('/') ? this.baseUrl : `${this.baseUrl}/`;
+    const controller = new AbortController();
+    const timeoutId = globalThis.setTimeout(() => controller.abort(), 5000);
+    const query = sourceLanguage ? `?sourceLanguage=${encodeURIComponent(sourceLanguage)}` : '';
+    try {
+      const response = await this.fetchImpl(new URL(`audio-cache/${encodeURIComponent(youtubeVideoId)}${query}`, baseUrl).toString(), {
+        method: 'GET',
+        headers: {
+          Accept: 'application/json',
+          'X-Extension-Install-Id': installId,
+        },
+        signal: controller.signal,
+      });
+      if (!response.ok) {
+        return null;
+      }
+      return parseAudioCacheStatusResponse(await response.json());
+    } catch {
+      return null;
+    } finally {
+      globalThis.clearTimeout(timeoutId);
+    }
+  }
+
+  public async clearAudioCache(
+    installId: string,
+    youtubeVideoId: string,
+  ): Promise<AudioCacheStatusResponse | null> {
+    const baseUrl = this.baseUrl.endsWith('/') ? this.baseUrl : `${this.baseUrl}/`;
+    const controller = new AbortController();
+    const timeoutId = globalThis.setTimeout(() => controller.abort(), 5000);
+    try {
+      const response = await this.fetchImpl(new URL(`audio-cache/${encodeURIComponent(youtubeVideoId)}`, baseUrl).toString(), {
+        method: 'DELETE',
+        headers: {
+          Accept: 'application/json',
+          'X-Extension-Install-Id': installId,
+        },
+        signal: controller.signal,
+      });
+      if (!response.ok) {
+        return null;
+      }
+      return parseAudioCacheStatusResponse(await response.json());
+    } catch {
+      return null;
+    } finally {
+      globalThis.clearTimeout(timeoutId);
+    }
+  }
+
   public async enrichLearningToken(
     installId: string,
     payload: LearningTokenRequest,
@@ -469,5 +525,26 @@ function parsePrefetchStatusResponse(value: unknown): PrefetchStatusResponse | n
     status,
     audioReady: record.audioReady === true,
     chunk0Ready: record.chunk0Ready === true,
+  };
+}
+
+export interface AudioCacheStatusResponse {
+  youtubeVideoId: string;
+  cached: boolean;
+  cachedCount: number;
+}
+
+function parseAudioCacheStatusResponse(value: unknown): AudioCacheStatusResponse | null {
+  if (typeof value !== 'object' || value === null) {
+    return null;
+  }
+  const record = value as Record<string, unknown>;
+  if (typeof record.youtubeVideoId !== 'string' || record.youtubeVideoId === '') {
+    return null;
+  }
+  return {
+    youtubeVideoId: record.youtubeVideoId,
+    cached: record.cached === true,
+    cachedCount: typeof record.cachedCount === 'number' && Number.isFinite(record.cachedCount) ? record.cachedCount : 0,
   };
 }

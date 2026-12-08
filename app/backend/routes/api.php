@@ -67,6 +67,14 @@ Route::prefix('v1')
             ->name('audio.prefetch.show')
             ->where('youtubeVideoId', '[A-Za-z0-9_-]{1,64}');
 
+        Route::get('/audio-cache/{youtubeVideoId}', [SubtitleJobController::class, 'audioCacheStatus'])
+            ->name('audio-cache.show')
+            ->where('youtubeVideoId', '[A-Za-z0-9_-]{1,64}');
+
+        Route::delete('/audio-cache/{youtubeVideoId}', [SubtitleJobController::class, 'clearAudioCache'])
+            ->name('audio-cache.destroy')
+            ->where('youtubeVideoId', '[A-Za-z0-9_-]{1,64}');
+
         Route::post('/learning-tokens', [LearningTokenController::class, 'store'])
             ->name('learning-tokens.store');
     });

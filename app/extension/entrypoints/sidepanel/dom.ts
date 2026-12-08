@@ -14,6 +14,10 @@ export interface PanelDom {
   nowPlayingMeta: HTMLElement;
   prefetchStatus: HTMLElement;
   prefetchStatusLabel: HTMLElement;
+  audioCacheRow: HTMLElement;
+  audioCacheStatus: HTMLElement;
+  audioCacheLabel: HTMLElement;
+  clearAudioCacheButton: HTMLButtonElement;
   watchUnsupported: HTMLElement;
   watchSetup: HTMLElement;
   watchReady: HTMLElement;
@@ -129,6 +133,10 @@ export function getPanelDom(root: ParentNode = document): PanelDom {
     nowPlayingMeta: query(root, '[data-now-playing-meta]', HTMLElement),
     prefetchStatus: query(root, '[data-prefetch-status]', HTMLElement),
     prefetchStatusLabel: query(root, '[data-prefetch-status-label]', HTMLElement),
+    audioCacheRow: query(root, '[data-audio-cache-row]', HTMLElement),
+    audioCacheStatus: query(root, '[data-audio-cache-status]', HTMLElement),
+    audioCacheLabel: query(root, '[data-audio-cache-label]', HTMLElement),
+    clearAudioCacheButton: query(root, '[data-action="clear-audio-cache"]', HTMLButtonElement),
     watchUnsupported: query(root, '[data-watch-unsupported]', HTMLElement),
     watchSetup: query(root, '[data-watch-setup]', HTMLElement),
     watchReady: query(root, '[data-watch-ready]', HTMLElement),

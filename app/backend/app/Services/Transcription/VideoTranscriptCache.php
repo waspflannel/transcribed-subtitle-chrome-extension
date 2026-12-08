@@ -108,6 +108,59 @@ class VideoTranscriptCache
         );
     }
 
+    /**
+     * Report whether a usable cached transcript exists for the given video and
+     * active transcription configuration, plus the total non-expired row count.
+     *
+     * @return array{cached: bool, cachedCount: int}
+     */
+    public function statusForVideo(
+        string $youtubeVideoId,
+        string $ingestionMode = 'upload',
+        string $transcriptionProvider = 'elevenlabs',
+        ?string $transcriptionModel = null,
+        ?string $requestedSourceLanguage = null,
+    ): array {
+        if ($this->ttlDays() <= 0 || $youtubeVideoId === '') {
+            return ['cached' => false, 'cachedCount' => 0];
+        }
+
+        $now = now();
+        $cachedCount = CachedVideoTranscript::query()
+            ->where('youtube_video_id', $youtubeVideoId)
+            ->where('expires_at', '>', $now)
+            ->count();
+
+        if ($cachedCount === 0) {
+            return ['cached' => false, 'cachedCount' => 0];
+        }
+
+        $query = CachedVideoTranscript::query()
+            ->where('youtube_video_id', $youtubeVideoId)
+            ->where('transcription_model', $this->transcriptionModel($ingestionMode, $transcriptionProvider, $transcriptionModel))
+            ->where('expires_at', '>', $now);
+
+        if ($requestedSourceLanguage !== null && $requestedSourceLanguage !== '') {
+            $query->where('requested_source_language', $requestedSourceLanguage);
+        }
+
+        return [
+            'cached' => $query->exists(),
+            'cachedCount' => $cachedCount,
+        ];
+    }
+
+    public function forgetForVideo(string $youtubeVideoId): int
+    {
+        if ($youtubeVideoId === '') {
+            return 0;
+        }
+
+        return CachedVideoTranscript::query()
+            ->where('youtube_video_id', $youtubeVideoId)
+            ->delete();
+    }
+
     private function transcriptionModel(
         string $ingestionMode,
         string $transcriptionProvider = 'elevenlabs',

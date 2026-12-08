@@ -130,12 +130,50 @@ export async function handleRuntimeMessage(message: BackgroundRequest, sender: B
             return cancelLyricsCorrectionFromPanel(message, message.windowId);
         case 'panel.quickFixToken':
             return quickFixTokenFromPanel(message, message.windowId);
-        case 'panel.saveInstanceSettings':
+        case 'panel.saveInstanceSettings': {
             if (sender.tab)
                 throw new Error('Provider settings can only be changed from the extension panel.');
-            runtime.cachedInstanceSettings = await runtime.subtitleApi.updateInstanceSettings(await getOrCreateInstallId(), message.patch);
+            const previousProvider = runtime.cachedInstanceSettings?.transcriptionProvider;
+            const previousCohereModel = runtime.cachedInstanceSettings?.cohereLocal?.model;
+            const installId = await getOrCreateInstallId();
+            runtime.cachedInstanceSettings = await runtime.subtitleApi.updateInstanceSettings(installId, message.patch);
             await fallbackRemovedActiveAiProvider(runtime.cachedInstanceSettings);
+            const transcriptionChanged = previousProvider !== runtime.cachedInstanceSettings.transcriptionProvider
+                || previousCohereModel !== runtime.cachedInstanceSettings.cohereLocal?.model;
+            if (transcriptionChanged) {
+                clearAllPrefetchTracking();
+                runtime.videoAudioCacheStates.clear();
+                if (runtime.cachedInstanceSettings.transcriptionProvider === 'cohere_local') {
+                    const latestSettings = await getExtensionSettings();
+                    if (latestSettings.speculativePrefetchEnabled) {
+                        const activeTab = await getActiveTab(message.windowId);
+                        const page = parseYoutubePage(activeTab?.url ?? '');
+                        if (activeTab?.id !== undefined && page.supported) {
+                            const currentState = runtime.tabSubtitleStates.get(activeTab.id);
+                            if (!currentState || currentState.type === 'no-track') {
+                                triggerPrefetchIfEligible(installId, page, activeTab.id, true);
+                            }
+                        }
+                    }
+                }
+            }
             return getPanelState({ syncBackend: true, windowId: message.windowId });
+        }
+        case 'panel.clearAudioCache': {
+            const installId = await getOrCreateInstallId();
+            if (typeof runtime.subtitleApi.clearAudioCache === 'function') {
+                await runtime.subtitleApi.clearAudioCache(installId, message.youtubeVideoId);
+            }
+            runtime.prefetchedVideoIds.delete(message.youtubeVideoId);
+            stopPrefetchStatusPoll(message.youtubeVideoId);
+            publishPrefetchState(message.youtubeVideoId, null);
+            runtime.videoAudioCacheStates.set(message.youtubeVideoId, {
+                youtubeVideoId: message.youtubeVideoId,
+                cached: false,
+                cachedCount: 0,
+            });
+            return getPanelState({ syncBackend: false, windowId: message.windowId });
+        }
         case 'panel.clearLocalState':
             return clearLocalStateFromPanel(message.windowId);
         case 'content.activeCueChanged':

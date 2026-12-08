@@ -78,6 +78,12 @@ export interface PrefetchState {
   chunk0Ready: boolean;
 }
 
+export interface AudioCacheState {
+  youtubeVideoId: string;
+  cached: boolean;
+  cachedCount: number;
+}
+
 export interface PanelState {
   installId: string;
   settings: ExtensionSettings;
@@ -94,6 +100,7 @@ export interface PanelState {
   claudeAccountError?: string;
   subtitleState: SubtitleState;
   prefetchState?: PrefetchState | null;
+  audioCacheState?: AudioCacheState | null;
   jobHistory: SubtitleJobHistoryItem[];
   jobHistoryError?: string;
   /** Page titles the panel has seen, by YouTube video ID, so History can show titles. */
@@ -184,6 +191,11 @@ export type BackgroundRequest =
       type: 'panel.clearLocalState';
       windowId?: number;
     }
+  | {
+      type: 'panel.clearAudioCache';
+      youtubeVideoId: string;
+      windowId?: number;
+    }
   | { type: 'content.activeCueChanged'; cueId: string | null; youtubeVideoId: string; trackId: string | null }
   | { type: 'panel.getActiveCue'; tabId: number; youtubeVideoId: string; trackId: string; windowId?: number }
   | { type: 'panel.seekToCue'; youtubeVideoId: string; trackId: string; cueId: string; mode: 'jump' | 'replay'; tabId: number; windowId?: number }
@@ -238,6 +250,8 @@ export function isRuntimeMessage(value: unknown): value is RuntimeMessage {
     case 'panel.clearLocalState':
     case 'background.getPageSnapshot':
       return optionalNumber(value, 'windowId');
+    case 'panel.clearAudioCache':
+      return hasString(value, 'youtubeVideoId') && optionalNumber(value, 'windowId');
 
     case 'panel.submitLyricsCorrection':
       return hasString(value, 'jobId')

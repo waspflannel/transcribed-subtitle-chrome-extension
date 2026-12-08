@@ -96,6 +96,9 @@ const apiMock = vi.hoisted(() => ({
   disconnectCodex: vi.fn(),
   prefetchSubtitleAudio: vi.fn(),
   getPrefetchStatus: vi.fn(),
+  getAudioCacheStatus: vi.fn<(...args: unknown[]) => Promise<{ youtubeVideoId: string; cached: boolean; cachedCount: number } | null>>(async () => null),
+  clearAudioCache: vi.fn<(...args: unknown[]) => Promise<{ youtubeVideoId: string; cached: boolean; cachedCount: number } | null>>(async () => ({ youtubeVideoId: '', cached: false, cachedCount: 0 })),
+  updateInstanceSettings: vi.fn(),
   enrichLearningToken: vi.fn(),
   createSubtitleJob: vi.fn(),
   getSubtitleJob: vi.fn(),
@@ -104,7 +107,7 @@ const apiMock = vi.hoisted(() => ({
   cancelSubtitleJob: vi.fn(),
   deleteSavedGeneration: vi.fn(),
   listSubtitleJobs: vi.fn(async () => ({ jobs: [] })),
-  getInstanceSettings: vi.fn(async () => ({ providers: { ...Object.fromEntries(['openai','cerebras','gemini','openrouter','groq','deepseek','mistral','xai','elevenlabs','anthropic'].map(name => [name, { configured: true, model: 'test-model' }])), claude: { configured: true, available: true }, openai_compatible: { configured: false, model: '', baseUrl: null, label: 'Custom' }, whisper_compatible: { configured: false, model: 'whisper-1', baseUrl: 'https://api.openai.com/v1', label: 'OpenAI Whisper' } } as Record<string, { configured: boolean; model?: string; available?: boolean; baseUrl?: string | null; label?: string }>, transcriptionProvider: 'elevenlabs' as const, retentionDays: null })),
+  getInstanceSettings: vi.fn(async () => ({ providers: { ...Object.fromEntries(['openai','cerebras','gemini','openrouter','groq','deepseek','mistral','xai','elevenlabs','anthropic'].map(name => [name, { configured: true, model: 'test-model' }])), claude: { configured: true, available: true }, openai_compatible: { configured: false, model: '', baseUrl: null, label: 'Custom' }, whisper_compatible: { configured: false, model: 'whisper-1', baseUrl: 'https://api.openai.com/v1', label: 'OpenAI Whisper' } } as Record<string, { configured: boolean; model?: string; available?: boolean; baseUrl?: string | null; label?: string }>, transcriptionProvider: 'elevenlabs' as 'elevenlabs' | 'whisper_compatible' | 'cohere_local', retentionDays: null })),
 }));
 
 const browserMock = vi.hoisted(() => {
@@ -177,6 +180,9 @@ vi.mock('../utils/api', () => ({
     disconnectCodex() { return apiMock.disconnectCodex(); }
     prefetchSubtitleAudio(...args: unknown[]) { return apiMock.prefetchSubtitleAudio(...args); }
     getPrefetchStatus(...args: unknown[]) { return apiMock.getPrefetchStatus(...args); }
+    getAudioCacheStatus(...args: unknown[]) { return apiMock.getAudioCacheStatus(...args); }
+    clearAudioCache(...args: unknown[]) { return apiMock.clearAudioCache(...args); }
+    updateInstanceSettings(...args: unknown[]) { return apiMock.updateInstanceSettings(...args); }
     enrichLearningToken(...args: unknown[]) { return apiMock.enrichLearningToken(...args); }
     createSubtitleJob(...args: unknown[]) { return apiMock.createSubtitleJob(...args); }
     getLyricsCorrectionStatus(...args: unknown[]) { return apiMock.getLyricsCorrectionStatus(...args); }
@@ -1723,5 +1729,67 @@ describe('speculative prefetch debounce', () => {
 
     await vi.advanceTimersByTimeAsync(1000);
     expect(apiMock.getPrefetchStatus).toHaveBeenCalledWith(expect.any(String), VIDEO_A);
+  });
+
+  it('re-enables speculative prefetch when switching back from ElevenLabs to Cohere Local and supports clearing audio cache', async () => {
+    vi.useFakeTimers();
+    seedBaseState();
+    browserMock.tabs.set(1, { id: 1, windowId: 1, active: true, url: `https://www.youtube.com/watch?v=${VIDEO_A}` });
+    const listener = await loadBackground();
+
+    const baseSettings = await apiMock.getInstanceSettings();
+    apiMock.getInstanceSettings.mockResolvedValue({ ...baseSettings, transcriptionProvider: 'elevenlabs' as const });
+    apiMock.prefetchSubtitleAudio.mockResolvedValue({
+      youtubeVideoId: VIDEO_A,
+      status: 'idle',
+      audioReady: false,
+      chunk0Ready: false,
+    });
+    apiMock.getAudioCacheStatus.mockResolvedValue({
+      youtubeVideoId: VIDEO_A,
+      cached: true,
+      cachedCount: 1,
+    });
+
+    // Visit video under ElevenLabs (caches VIDEO_A in prefetchedVideoIds).
+    await dispatch(listener, { type: 'content.getState', revalidateSavedGeneration: false }, sender(1));
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(apiMock.prefetchSubtitleAudio).toHaveBeenCalledTimes(1);
+
+    // Switch back to Cohere Local via panel.saveInstanceSettings -> clears tracking and re-triggers prefetch.
+    const cohereSettings = { ...baseSettings, transcriptionProvider: 'cohere_local' as const };
+    apiMock.updateInstanceSettings.mockResolvedValueOnce(cohereSettings);
+    apiMock.getInstanceSettings.mockResolvedValue(cohereSettings);
+    apiMock.prefetchSubtitleAudio.mockResolvedValueOnce({
+      youtubeVideoId: VIDEO_A,
+      status: 'running',
+      audioReady: false,
+      chunk0Ready: false,
+    });
+    apiMock.getPrefetchStatus.mockResolvedValueOnce({
+      youtubeVideoId: VIDEO_A,
+      status: 'ready',
+      audioReady: true,
+      chunk0Ready: true,
+    });
+
+    const panelState = await dispatch(listener, {
+      type: 'panel.saveInstanceSettings',
+      patch: { transcriptionProvider: 'cohere_local' },
+      windowId: 1,
+    }, {}) as { audioCacheState?: { cached: boolean } | null };
+    expect(panelState.audioCacheState?.cached).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(apiMock.prefetchSubtitleAudio).toHaveBeenCalledTimes(2);
+
+    // Clearing audio cache calls DELETE endpoint and marks audioCacheState uncached.
+    const clearedState = await dispatch(listener, {
+      type: 'panel.clearAudioCache',
+      youtubeVideoId: VIDEO_A,
+      windowId: 1,
+    }, {}) as { audioCacheState?: { cached: boolean } | null };
+    expect(apiMock.clearAudioCache).toHaveBeenCalledWith(expect.any(String), VIDEO_A);
+    expect(clearedState.audioCacheState?.cached).toBe(false);
   });
 });

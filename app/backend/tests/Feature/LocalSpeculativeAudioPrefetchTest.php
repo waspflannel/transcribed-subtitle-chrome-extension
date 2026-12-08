@@ -15,6 +15,9 @@ use App\Services\Audio\YouTubeAudioSource;
 use App\Services\Subtitles\SubtitleGenerationPipeline;
 use App\Services\Subtitles\SubtitleJobArtifactStore;
 use App\Services\Transcription\CohereLanguageSupport;
+use App\Services\Transcription\TimestampedTranscript;
+use App\Services\Transcription\TimestampedTranscriptSegment;
+use App\Services\Transcription\VideoTranscriptCache;
 use Illuminate\Bus\PendingBatch;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Bus;
@@ -782,5 +785,141 @@ class LocalSpeculativeAudioPrefetchTest extends TestCase
                 'audioReady' => true,
                 'chunk0Ready' => true,
             ]);
+    }
+
+    public function test_switching_from_elevenlabs_back_to_cohere_local_upgrades_metadata_prefetch(): void
+    {
+        config([
+            'queue.default' => 'sync',
+            'subtitles.queue.connection' => 'sync',
+            'subtitles.transcription.provider' => 'elevenlabs',
+        ]);
+
+        $videoId = 'upgrade1234';
+        $videoUrl = 'https://www.youtube.com/watch?v='.$videoId;
+
+        $audioSource = Mockery::mock(YouTubeAudioSource::class);
+        $audioSource->shouldReceive('extractValidatedMetadata')
+            ->once()
+            ->andReturn([['duration' => 15], 15]);
+        $audioSource->shouldReceive('acquire')
+            ->once()
+            ->andReturnUsing(function (string $url, string $workDir): TemporaryAudioFile {
+                File::ensureDirectoryExists($workDir);
+                $path = $workDir.DIRECTORY_SEPARATOR.'direct-audio.m4a';
+                File::put($path, 'upgraded-audio');
+
+                return new TemporaryAudioFile($path, $workDir, 15, strlen('upgraded-audio'), 'audio/mp4');
+            });
+        $this->app->instance(YouTubeAudioSource::class, $audioSource);
+
+        // First prefetch under ElevenLabs caches metadata only.
+        $this->withExtensionInstall('11111111-1111-4111-8111-111111111111')
+            ->postJson('/v1/prefetch', ['youtubeVideoId' => $videoId])
+            ->assertOk()
+            ->assertJson([
+                'youtubeVideoId' => $videoId,
+                'cached' => true,
+                'status' => 'idle',
+                'audioReady' => false,
+                'chunk0Ready' => false,
+            ]);
+
+        // Switching back to Cohere Local upgrades the cached metadata entry to audio + chunk 0.
+        config(['subtitles.transcription.provider' => 'cohere_local']);
+        Http::fake([
+            '127.0.0.1:8787/health' => Http::response([
+                'ok' => true,
+                'loaded' => true,
+                'model' => 'cohere-transcribe-2.0-nano',
+            ]),
+            '127.0.0.1:8787/v1/transcribe' => Http::response([
+                'language_code' => 'eng',
+                'language_probability' => 0.99,
+                'words' => [['text' => 'Upgraded', 'type' => 'word', 'start' => 0.1, 'end' => 0.5]],
+            ]),
+        ]);
+
+        $this->withExtensionInstall('11111111-1111-4111-8111-111111111111')
+            ->postJson('/v1/prefetch', ['youtubeVideoId' => $videoId])
+            ->assertOk()
+            ->assertJson([
+                'youtubeVideoId' => $videoId,
+                'cached' => true,
+                'status' => 'ready',
+                'audioReady' => true,
+                'chunk0Ready' => true,
+            ]);
+    }
+
+    public function test_audio_cache_status_and_clear_endpoints_manage_cached_transcripts_and_prefetch(): void
+    {
+        config([
+            'subtitles.transcription.provider' => 'cohere_local',
+            'subtitles.cohere.model' => 'cohere-transcribe-2.0-nano',
+        ]);
+
+        $videoId = 'cacheVid123';
+
+        $this->withExtensionInstall('11111111-1111-4111-8111-111111111111')
+            ->getJson('/v1/audio-cache/'.$videoId.'?sourceLanguage=auto')
+            ->assertOk()
+            ->assertExactJson([
+                'youtubeVideoId' => $videoId,
+                'cached' => false,
+                'cachedCount' => 0,
+            ]);
+
+        app(VideoTranscriptCache::class)->store(
+            youtubeVideoId: $videoId,
+            requestedSourceLanguage: 'auto',
+            transcript: new TimestampedTranscript(
+                language: 'eng',
+                durationSeconds: 15.0,
+                segments: [new TimestampedTranscriptSegment(0.0, 2.0, 'Hello world')],
+                webVtt: "WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nHello world\n",
+            ),
+            audioDurationSeconds: 15,
+            ingestionMode: 'upload',
+            transcriptionProvider: 'cohere_local',
+            transcriptionModel: 'cohere-transcribe-2.0-nano',
+        );
+        app(AudioPrefetchService::class)->put($videoId, [
+            'durationSeconds' => 15,
+            'audio' => ['path' => 'dummy.m4a'],
+        ]);
+
+        $this->withExtensionInstall('11111111-1111-4111-8111-111111111111')
+            ->getJson('/v1/audio-cache/'.$videoId.'?sourceLanguage=auto')
+            ->assertOk()
+            ->assertExactJson([
+                'youtubeVideoId' => $videoId,
+                'cached' => true,
+                'cachedCount' => 1,
+            ]);
+
+        // Different transcription provider does not match the cached nano transcript.
+        config(['subtitles.transcription.provider' => 'elevenlabs']);
+        $this->withExtensionInstall('11111111-1111-4111-8111-111111111111')
+            ->getJson('/v1/audio-cache/'.$videoId.'?sourceLanguage=auto')
+            ->assertOk()
+            ->assertExactJson([
+                'youtubeVideoId' => $videoId,
+                'cached' => false,
+                'cachedCount' => 1,
+            ]);
+
+        // Clearing removes both cached transcripts and prefetch artifacts.
+        $this->withExtensionInstall('11111111-1111-4111-8111-111111111111')
+            ->deleteJson('/v1/audio-cache/'.$videoId)
+            ->assertOk()
+            ->assertExactJson([
+                'youtubeVideoId' => $videoId,
+                'cached' => false,
+                'cachedCount' => 0,
+                'clearedCount' => 1,
+            ]);
+
+        $this->assertNull(app(AudioPrefetchService::class)->get($videoId));
     }
 }
