@@ -439,16 +439,26 @@ function Start-LocalFastTranslatorServer {
     $stdout = Join-Path $RuntimeLogDir "local-fast-translator-$Timestamp.log"
     $stderr = Join-Path $RuntimeLogDir "local-fast-translator-$Timestamp.err.log"
     $workingDir = Split-Path -Parent $cfg.Bin
-    $args = @("--serve", "--host", "127.0.0.1", "--port", "$($cfg.Port)", "--model", ('"' + $cfg.ModelPath + '"'))
+    $args = @("--serve", "--host", "127.0.0.1", "--port", "$($cfg.Port)", "--ctx-size", "4096", "--model", ('"' + $cfg.ModelPath + '"'))
 
-    $process = Start-Process `
-        -FilePath $cfg.Bin `
-        -ArgumentList $args `
-        -WorkingDirectory $workingDir `
-        -WindowStyle Hidden `
-        -RedirectStandardOutput $stdout `
-        -RedirectStandardError $stderr `
-        -PassThru
+    $prevPath = $env:PATH
+    $torchLib = Join-Path $Root "app\asr-cohere\.venv\Lib\site-packages\torch\lib"
+    try {
+        if (-not (Get-Command "nvrtc64_*.dll" -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath $torchLib)) {
+            $env:PATH = $torchLib + ";" + $env:PATH
+        }
+
+        $process = Start-Process `
+            -FilePath $cfg.Bin `
+            -ArgumentList $args `
+            -WorkingDirectory $workingDir `
+            -WindowStyle Hidden `
+            -RedirectStandardOutput $stdout `
+            -RedirectStandardError $stderr `
+            -PassThru
+    } finally {
+        $env:PATH = $prevPath
+    }
 
     return [pscustomobject]@{
         kind = "local-translator"
