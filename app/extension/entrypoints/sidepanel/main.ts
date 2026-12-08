@@ -71,6 +71,8 @@ const {
   collapseButton,
   nowPlayingTitle,
   nowPlayingMeta,
+  prefetchStatus,
+  prefetchStatusLabel,
   statusBanner,
   watchUnsupported,
   watchSetup,
@@ -114,6 +116,7 @@ const {
   blurRomanizationInput,
   blurTranslationInput,
   pauseOnWordHoverInput,
+  speculativePrefetchEnabledInput,
   keyboardShortcutsEnabledInput,
   timingOffsetRangeInput,
   timingOffsetNumberInput,
@@ -426,6 +429,9 @@ blurTranslationInput.addEventListener('change', () =>
 pauseOnWordHoverInput.addEventListener('change', () =>
   void updateSettings({ pauseOnWordHover: pauseOnWordHoverInput.checked }),
 );
+speculativePrefetchEnabledInput.addEventListener('change', () =>
+  void updateSettings({ speculativePrefetchEnabled: speculativePrefetchEnabledInput.checked }),
+);
 keyboardShortcutsEnabledInput.addEventListener('change', () =>
   void updateSettings({ keyboardShortcutsEnabled: keyboardShortcutsEnabledInput.checked }),
 );
@@ -523,6 +529,13 @@ function connectPanel(): void {
       if (message.type === 'background.subtitleStateChanged' && latestState && latestState.activeTabId === message.tabId) {
         showPanelState({ ...latestState, subtitleState: message.subtitleState });
         if (message.subtitleState.type !== 'loading') void refreshBackendState();
+      } else if (
+        message.type === 'background.prefetchStateChanged'
+        && latestState
+        && latestState.pageStatus?.supported
+        && latestState.pageStatus.videoId === message.youtubeVideoId
+      ) {
+        showPanelState({ ...latestState, prefetchState: message.prefetchState });
       }
     });
     port.onDisconnect.addListener(() => {
@@ -1128,12 +1141,14 @@ function showPanelState(incoming: PanelState): void {
   blurRomanizationInput.checked = settings.blurRomanization;
   blurTranslationInput.checked = settings.blurTranslation;
   pauseOnWordHoverInput.checked = settings.pauseOnWordHover;
+  speculativePrefetchEnabledInput.checked = settings.speculativePrefetchEnabled;
   keyboardShortcutsEnabledInput.checked = settings.keyboardShortcutsEnabled;
   timingControl.showTimingOffset(settings.subtitleTimingOffsetSeconds);
   setSettingsDisabled(false);
 
   nowPlayingTitle.textContent = nowPlayingTitleLabel(state);
   nowPlayingMeta.textContent = supported ? videoDurationLabel(state) : '';
+  renderPrefetchStatus(state);
   hydrateIcons(document);
 
   if (!hasAppliedDefaultView) {
@@ -1662,6 +1677,28 @@ function showRequestError(error: unknown, errorTarget: RequestErrorTarget, error
 
 
 
+function renderPrefetchStatus(state: PanelState): void {
+  const prefetch = state.prefetchState;
+  const visible = state.settings.speculativePrefetchEnabled
+    && state.pageStatus?.supported === true
+    && state.subtitleState.type === 'no-track'
+    && prefetch != null
+    && prefetch.youtubeVideoId === state.pageStatus.videoId;
+  if (!visible || !prefetch) {
+    prefetchStatus.hidden = true;
+    delete prefetchStatus.dataset.state;
+    prefetchStatusLabel.textContent = '';
+    return;
+  }
+  prefetchStatus.hidden = false;
+  prefetchStatus.dataset.state = prefetch.status;
+  prefetchStatusLabel.textContent = prefetch.status === 'running'
+    ? t('Preloading audio…')
+    : prefetch.chunk0Ready
+      ? t('Preloaded')
+      : t('Audio preloaded');
+}
+
 function setSettingsDisabled(disabled: boolean): void {
   sourceLanguageSearchInput.disabled = disabled;
   targetLanguageSearchInput.disabled = disabled;
@@ -1681,6 +1718,7 @@ function setSettingsDisabled(disabled: boolean): void {
   blurRomanizationInput.disabled = disabled;
   blurTranslationInput.disabled = disabled;
   pauseOnWordHoverInput.disabled = disabled;
+  speculativePrefetchEnabledInput.disabled = disabled;
   keyboardShortcutsEnabledInput.disabled = disabled;
 
 

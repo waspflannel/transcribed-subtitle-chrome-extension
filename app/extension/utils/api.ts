@@ -169,13 +169,13 @@ export class SubtitleApiClient {
     installId: string,
     youtubeVideoId: string,
     youtubeUrl: string,
-  ): Promise<void> {
+  ): Promise<PrefetchStatusResponse | undefined> {
     const baseUrl = this.baseUrl.endsWith('/') ? this.baseUrl : `${this.baseUrl}/`;
     const controller = new AbortController();
     const timeoutId = globalThis.setTimeout(() => controller.abort(), DEFAULT_REQUEST_TIMEOUT_MS);
 
     try {
-      await this.fetchImpl(`${baseUrl}prefetch`, {
+      const response = await this.fetchImpl(`${baseUrl}prefetch`, {
         method: 'POST',
         headers: {
           Accept: 'application/json',
@@ -185,8 +185,41 @@ export class SubtitleApiClient {
         body: JSON.stringify({ youtubeVideoId, youtubeUrl }),
         signal: controller.signal,
       });
+      if (!response.ok) {
+        return undefined;
+      }
+      return parsePrefetchStatusResponse(await response.json()) ?? undefined;
     } catch {
       // Speculative prefetch must never surface errors.
+      return undefined;
+    } finally {
+      globalThis.clearTimeout(timeoutId);
+    }
+  }
+
+  public async getPrefetchStatus(
+    installId: string,
+    youtubeVideoId: string,
+  ): Promise<PrefetchStatusResponse | null> {
+    const baseUrl = this.baseUrl.endsWith('/') ? this.baseUrl : `${this.baseUrl}/`;
+    const controller = new AbortController();
+    const timeoutId = globalThis.setTimeout(() => controller.abort(), DEFAULT_REQUEST_TIMEOUT_MS);
+
+    try {
+      const response = await this.fetchImpl(`${baseUrl}prefetch/${encodeURIComponent(youtubeVideoId)}`, {
+        method: 'GET',
+        headers: {
+          Accept: 'application/json',
+          'X-Extension-Install-Id': installId,
+        },
+        signal: controller.signal,
+      });
+      if (!response.ok) {
+        return null;
+      }
+      return parsePrefetchStatusResponse(await response.json());
+    } catch {
+      return null;
     } finally {
       globalThis.clearTimeout(timeoutId);
     }
@@ -408,4 +441,33 @@ function messageForApiErrorCode(code: ApiError['error']['code']): string {
   }
 
   return t("Unable to generate subtitles. Try again later.");
+}
+
+export type PrefetchStatus = 'idle' | 'running' | 'ready';
+
+export interface PrefetchStatusResponse {
+  youtubeVideoId: string;
+  status: PrefetchStatus;
+  audioReady: boolean;
+  chunk0Ready: boolean;
+}
+
+function parsePrefetchStatusResponse(value: unknown): PrefetchStatusResponse | null {
+  if (typeof value !== 'object' || value === null) {
+    return null;
+  }
+  const record = value as Record<string, unknown>;
+  if (typeof record.youtubeVideoId !== 'string' || record.youtubeVideoId === '') {
+    return null;
+  }
+  const status = record.status;
+  if (status !== 'idle' && status !== 'running' && status !== 'ready') {
+    return null;
+  }
+  return {
+    youtubeVideoId: record.youtubeVideoId,
+    status,
+    audioReady: record.audioReady === true,
+    chunk0Ready: record.chunk0Ready === true,
+  };
 }

@@ -19,7 +19,13 @@
         <section class="view" data-panel="watch" id="panel-watch" role="tabpanel" aria-labelledby="tab-watch" tabindex="-1">
           <header class="np" data-now-playing>
             <h1 class="np-title" data-now-playing-title="">—</h1>
-            <p class="meta" data-now-playing-meta=""></p>
+            <div class="np-meta-row">
+              <p class="meta" data-now-playing-meta=""></p>
+              <span class="prefetch-pill" data-prefetch-status="" role="status" aria-live="polite" hidden="">
+                <span class="prefetch-glyph" aria-hidden="true"></span>
+                <span data-prefetch-status-label=""></span>
+              </span>
+            </div>
           </header>
 
           <!-- No supported video on the active tab. -->
@@ -197,6 +203,13 @@
                   <p class="microcopy" data-cohere-status></p>
                 </div>
               </details>
+              <label class="row">
+                <span class="row-key grow">
+                  <b data-i18n="Speculative preload">Speculative preload</b>
+                  <small data-i18n="Pre-download audio and warm up the first chunk in the background when using local Cohere.">Pre-download audio and warm up the first chunk in the background when using local Cohere.</small>
+                </span>
+                <input type="checkbox" class="switch" name="speculativePrefetchEnabled" disabled="">
+              </label>
               <details class="prow add-provider-disclosure" data-add-transcription-disclosure>
                 <summary class="row add-provider-summary">
                   <span class="row-key"><b class="add-provider-title" data-i18n="Add API key">Add API key</b></span>

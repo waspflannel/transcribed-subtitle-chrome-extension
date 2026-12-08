@@ -27,4 +27,9 @@ class PrefetchSubtitleAudioJob implements ShouldQueue
     {
         $prefetch->prefetch($this->youtubeVideoId, $this->youtubeUrl);
     }
+
+    public function failed(): void
+    {
+        app(AudioPrefetchService::class)->clearRunning($this->youtubeVideoId);
+    }
 }

@@ -96,6 +96,7 @@ class AudioPrefetchService
 
         try {
             Cache::forget($this->cacheKey($youtubeVideoId));
+            Cache::forget($this->runningKey($youtubeVideoId));
         } catch (Throwable) {
             // Best-effort eviction.
         }
@@ -103,6 +104,91 @@ class AudioPrefetchService
         if ($this->isSafeVideoId($youtubeVideoId)) {
             $this->deleteVideoDirectory($this->prefetchVideoDirectory($youtubeVideoId));
         }
+    }
+
+    public function markQueuedIfLocalEligible(string $youtubeVideoId, string $sourceLanguage = 'auto'): bool
+    {
+        if (! $this->isEnabled() || ! $this->isSafeVideoId($youtubeVideoId) || ! $this->isLocalAudioEnabled()) {
+            return false;
+        }
+
+        if ($this->hasRunningSubtitleJob()) {
+            return false;
+        }
+
+        if ($this->resolveEligibleCohereConfig($sourceLanguage) === null) {
+            return false;
+        }
+
+        $this->markRunning($youtubeVideoId);
+
+        return true;
+    }
+
+    private function markRunning(string $youtubeVideoId): void
+    {
+        try {
+            Cache::put($this->runningKey($youtubeVideoId), true, now()->addSeconds(180));
+        } catch (Throwable) {
+            // Best-effort status marker.
+        }
+    }
+
+    public function clearRunning(string $youtubeVideoId): void
+    {
+        if (! $this->isSafeVideoId($youtubeVideoId)) {
+            return;
+        }
+
+        try {
+            Cache::forget($this->runningKey($youtubeVideoId));
+        } catch (Throwable) {
+            // Best-effort cleanup.
+        }
+    }
+
+    public function isRunning(string $youtubeVideoId): bool
+    {
+        if (! $this->isEnabled() || ! $this->isSafeVideoId($youtubeVideoId)) {
+            return false;
+        }
+
+        try {
+            return Cache::get($this->runningKey($youtubeVideoId)) === true;
+        } catch (Throwable) {
+            return false;
+        }
+    }
+
+    /**
+     * @return array{youtubeVideoId: string, status: 'idle'|'running'|'ready', audioReady: bool, chunk0Ready: bool}
+     */
+    public function status(string $youtubeVideoId): array
+    {
+        if (! $this->isEnabled() || ! $this->isSafeVideoId($youtubeVideoId)) {
+            return [
+                'youtubeVideoId' => $youtubeVideoId,
+                'status' => 'idle',
+                'audioReady' => false,
+                'chunk0Ready' => false,
+            ];
+        }
+
+        $cached = $this->get($youtubeVideoId);
+        $audioReady = is_array($cached['audio'] ?? null);
+        $chunk0Ready = is_array($cached['chunk0'] ?? null);
+        $running = $this->isRunning($youtubeVideoId);
+
+        $status = $running
+            ? 'running'
+            : (($audioReady || $chunk0Ready) ? 'ready' : 'idle');
+
+        return [
+            'youtubeVideoId' => $youtubeVideoId,
+            'status' => $status,
+            'audioReady' => $audioReady,
+            'chunk0Ready' => $chunk0Ready,
+        ];
     }
 
     /**
@@ -119,6 +205,9 @@ class AudioPrefetchService
                 'youtubeVideoId' => $youtubeVideoId,
                 'cached' => false,
                 'available' => false,
+                'status' => 'idle',
+                'audioReady' => false,
+                'chunk0Ready' => false,
             ];
         }
 
@@ -130,12 +219,16 @@ class AudioPrefetchService
             }
 
             $duration = $existing['durationSeconds'] ?? null;
+            $status = $this->status($youtubeVideoId);
 
             return [
                 'youtubeVideoId' => $youtubeVideoId,
                 'cached' => true,
                 'available' => true,
                 ...(is_int($duration) ? ['durationSeconds' => $duration] : []),
+                'status' => $status['status'],
+                'audioReady' => $status['audioReady'],
+                'chunk0Ready' => $status['chunk0Ready'],
             ];
         }
 
@@ -143,10 +236,15 @@ class AudioPrefetchService
             $lock = Cache::lock($this->lockKey($youtubeVideoId), 120);
 
             if (! $lock->get()) {
+                $status = $this->status($youtubeVideoId);
+
                 return [
                     'youtubeVideoId' => $youtubeVideoId,
                     'cached' => false,
                     'available' => false,
+                    'status' => $status['status'],
+                    'audioReady' => $status['audioReady'],
+                    'chunk0Ready' => $status['chunk0Ready'],
                 ];
             }
 
@@ -158,13 +256,18 @@ class AudioPrefetchService
                         $this->touchAudioAccess($youtubeVideoId);
                     }
 
+                    $this->clearRunning($youtubeVideoId);
                     $duration = $rechecked['durationSeconds'] ?? null;
+                    $status = $this->status($youtubeVideoId);
 
                     return [
                         'youtubeVideoId' => $youtubeVideoId,
                         'cached' => true,
                         'available' => true,
                         ...(is_int($duration) ? ['durationSeconds' => $duration] : []),
+                        'status' => $status['status'],
+                        'audioReady' => $status['audioReady'],
+                        'chunk0Ready' => $status['chunk0Ready'],
                     ];
                 }
 
@@ -179,16 +282,24 @@ class AudioPrefetchService
 
                 $entry = $this->warmLocalCohereArtifacts($youtubeVideoId, $youtubeUrl, $sourceLanguage, $entry);
 
+                $this->clearRunning($youtubeVideoId);
+                $status = $this->status($youtubeVideoId);
+
                 return [
                     'youtubeVideoId' => $youtubeVideoId,
                     'cached' => true,
                     'available' => true,
                     'durationSeconds' => is_int($entry['durationSeconds'] ?? null) ? $entry['durationSeconds'] : $durationSeconds,
+                    'status' => $status['status'],
+                    'audioReady' => $status['audioReady'],
+                    'chunk0Ready' => $status['chunk0Ready'],
                 ];
             } finally {
+                $this->clearRunning($youtubeVideoId);
                 $lock->release();
             }
         } catch (Throwable $exception) {
+            $this->clearRunning($youtubeVideoId);
             Log::info('backend.audio_prefetch_skipped', [
                 'youtube_video_id' => $youtubeVideoId,
                 'exception' => $exception::class,
@@ -198,6 +309,9 @@ class AudioPrefetchService
                 'youtubeVideoId' => $youtubeVideoId,
                 'cached' => false,
                 'available' => false,
+                'status' => 'idle',
+                'audioReady' => false,
+                'chunk0Ready' => false,
             ];
         }
     }
@@ -432,6 +546,8 @@ class AudioPrefetchService
         if ($cohereConfig === null) {
             return $entry;
         }
+
+        $this->markRunning($youtubeVideoId);
 
         $videoDir = $this->prefetchVideoDirectory($youtubeVideoId);
 
@@ -671,5 +787,10 @@ class AudioPrefetchService
     private function lockKey(string $youtubeVideoId): string
     {
         return 'subtitle-prefetch-lock:'.$youtubeVideoId;
+    }
+
+    private function runningKey(string $youtubeVideoId): string
+    {
+        return 'subtitle-prefetch-running:'.$youtubeVideoId;
     }
 }

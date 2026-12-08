@@ -12,11 +12,24 @@ import { resetLyricsCorrectionStatesForSession,syncLyricsCorrection } from './co
 import { ensureRecoveredGenerationMonitor,isCurrentGenerationRecovery,isGenerationInFlight,resolveCompletedSubtitleJob } from './generation';
 import { isPendingDelete } from './pending-deletes';
 import { runtime } from './runtime';
-import { getActiveTab,getPageSnapshotFromTab,getSubtitleStateForPage,isCurrentSession,isSubtitleStateForVideo,publishSubtitleState,savedTrackRecoveryJobs,sendTabMessage } from './state';
+import { applyPrefetchStatusResponse,clearAllPrefetchTracking,getActiveTab,getPageSnapshotFromTab,getSubtitleStateForPage,isCurrentSession,isSubtitleStateForVideo,publishSubtitleState,savedTrackRecoveryJobs,sendTabMessage,triggerPrefetchIfEligible } from './state';
 
 export // Content scripts watch the settings storage, so every YouTube tab follows a save.
 async function updateSettingsFromPanel(patch: Partial<ExtensionSettings>, windowId?: number): Promise<PanelState> {
-    await updateExtensionSettings(patch);
+    const updated = await updateExtensionSettings(patch);
+    if (patch.speculativePrefetchEnabled === false) {
+        clearAllPrefetchTracking();
+    } else if (patch.speculativePrefetchEnabled === true && updated.speculativePrefetchEnabled) {
+        const activeTab = await getActiveTab(windowId);
+        const page = parseYoutubePage(activeTab?.url ?? '');
+        if (activeTab?.id !== undefined && page.supported) {
+            const currentState = runtime.tabSubtitleStates.get(activeTab.id);
+            if (!currentState || currentState.type === 'no-track') {
+                const installId = await getOrCreateInstallId();
+                triggerPrefetchIfEligible(installId, page, activeTab.id, true);
+            }
+        }
+    }
     return getPanelState({ syncBackend: false, windowId });
 }
 
@@ -60,6 +73,7 @@ export async function clearLocalStateFromPanel(windowId?: number): Promise<Panel
     runtime.tabOperations.clear();
     runtime.tabGenerationInFlight.clear();
     runtime.tabCorrectionMutationInFlight.clear();
+    clearAllPrefetchTracking();
     resetLyricsCorrectionStatesForSession();
     const activeTab = await getActiveTab(windowId);
     if (resetVersion !== runtime.localStateResetVersion) {
@@ -419,6 +433,19 @@ export async function getPanelState(options: {
             lyricsCorrection: null,
         };
     }
+    const prefetchAllowed = settings.speculativePrefetchEnabled
+        && pageStatus?.supported === true
+        && subtitleState.type === 'no-track'
+        && runtime.cachedInstanceSettings?.transcriptionProvider === 'cohere_local';
+    if (prefetchAllowed && options.syncBackend && typeof runtime.subtitleApi.getPrefetchStatus === 'function') {
+        const cachedPrefetch = runtime.videoPrefetchStates.get(pageStatus.videoId);
+        if (!cachedPrefetch || cachedPrefetch.status === 'running') {
+            const statusResponse = await runtime.subtitleApi.getPrefetchStatus(installId, pageStatus.videoId).catch(() => null);
+            if (statusResponse) {
+                applyPrefetchStatusResponse(installId, statusResponse);
+            }
+        }
+    }
     return {
         installId,
         settings,
@@ -434,6 +461,7 @@ export async function getPanelState(options: {
         claudeAccount: runtime.cachedClaudeAccount,
         claudeAccountError: runtime.claudeAccountError,
         subtitleState,
+        prefetchState: prefetchAllowed ? (runtime.videoPrefetchStates.get(pageStatus.videoId) ?? null) : null,
         jobHistory: history.jobs,
         jobHistoryError: history.error,
         videoTitles: await panelVideoTitles(pageStatus, activeTab?.title),

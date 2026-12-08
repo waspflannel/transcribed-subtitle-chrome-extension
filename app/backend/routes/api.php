@@ -63,6 +63,10 @@ Route::prefix('v1')
         Route::post('/prefetch', [SubtitleJobController::class, 'prefetch'])
             ->name('audio.prefetch');
 
+        Route::get('/prefetch/{youtubeVideoId}', [SubtitleJobController::class, 'prefetchStatus'])
+            ->name('audio.prefetch.show')
+            ->where('youtubeVideoId', '[A-Za-z0-9_-]{1,64}');
+
         Route::post('/learning-tokens', [LearningTokenController::class, 'store'])
             ->name('learning-tokens.store');
     });

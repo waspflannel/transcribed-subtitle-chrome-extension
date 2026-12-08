@@ -155,6 +155,7 @@ export interface ExtensionSettings {
   blurRomanization: boolean;
   blurTranslation: boolean;
   pauseOnWordHover: boolean;
+  speculativePrefetchEnabled: boolean;
   subtitleTimingOffsetSeconds: number;
 }
 
@@ -185,6 +186,7 @@ export const DEFAULT_EXTENSION_SETTINGS: ExtensionSettings = {
   blurRomanization: false,
   blurTranslation: false,
   pauseOnWordHover: true,
+  speculativePrefetchEnabled: true,
   subtitleTimingOffsetSeconds: 0,
 };
 
@@ -269,6 +271,10 @@ export function createExtensionSettingsFromPartial(value: Partial<ExtensionSetti
 
   if (typeof value?.pauseOnWordHover === 'boolean') {
     settings.pauseOnWordHover = value.pauseOnWordHover;
+  }
+
+  if (typeof value?.speculativePrefetchEnabled === 'boolean') {
+    settings.speculativePrefetchEnabled = value.speculativePrefetchEnabled;
   }
 
   settings.subtitleTimingOffsetSeconds = normalizeSubtitleTimingOffsetSeconds(value?.subtitleTimingOffsetSeconds);

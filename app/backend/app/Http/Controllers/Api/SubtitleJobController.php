@@ -214,18 +214,25 @@ class SubtitleJobController extends Controller
                 'youtubeVideoId' => $videoId,
                 'cached' => false,
                 'available' => false,
+                'status' => 'idle',
+                'audioReady' => false,
+                'chunk0Ready' => false,
             ]);
         }
 
         $existing = $prefetch->get($videoId);
         if ($existing !== null) {
             $duration = $existing['durationSeconds'] ?? null;
+            $status = $prefetch->status($videoId);
 
             return response()->json([
                 'youtubeVideoId' => $videoId,
                 'cached' => true,
                 'available' => true,
                 ...(is_int($duration) ? ['durationSeconds' => $duration] : []),
+                'status' => $status['status'],
+                'audioReady' => $status['audioReady'],
+                'chunk0Ready' => $status['chunk0Ready'],
             ]);
         }
 
@@ -233,14 +240,24 @@ class SubtitleJobController extends Controller
             return response()->json($prefetch->prefetch($videoId, $canonicalUrl));
         }
 
+        $prefetch->markQueuedIfLocalEligible($videoId);
         PrefetchSubtitleAudioJob::dispatch($videoId, $canonicalUrl);
+        $status = $prefetch->status($videoId);
 
         return response()->json([
             'youtubeVideoId' => $videoId,
             'cached' => false,
             'available' => false,
             'queued' => true,
+            'status' => $status['status'],
+            'audioReady' => $status['audioReady'],
+            'chunk0Ready' => $status['chunk0Ready'],
         ]);
+    }
+
+    public function prefetchStatus(string $youtubeVideoId, AudioPrefetchService $prefetch): JsonResponse
+    {
+        return response()->json($prefetch->status($youtubeVideoId));
     }
 
     private function findJob(string $jobId): SubtitleJob

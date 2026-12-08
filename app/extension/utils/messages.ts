@@ -71,6 +71,13 @@ export interface PendingJobDelete {
   tabId?: number;
 }
 
+export interface PrefetchState {
+  youtubeVideoId: string;
+  status: 'running' | 'ready';
+  audioReady: boolean;
+  chunk0Ready: boolean;
+}
+
 export interface PanelState {
   installId: string;
   settings: ExtensionSettings;
@@ -86,6 +93,7 @@ export interface PanelState {
   claudeAccount?: ClaudeAccount;
   claudeAccountError?: string;
   subtitleState: SubtitleState;
+  prefetchState?: PrefetchState | null;
   jobHistory: SubtitleJobHistoryItem[];
   jobHistoryError?: string;
   /** Page titles the panel has seen, by YouTube video ID, so History can show titles. */

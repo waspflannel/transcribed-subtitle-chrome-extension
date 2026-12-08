@@ -12,6 +12,8 @@ export interface PanelDom {
   collapseButton: HTMLButtonElement;
   nowPlayingTitle: HTMLElement;
   nowPlayingMeta: HTMLElement;
+  prefetchStatus: HTMLElement;
+  prefetchStatusLabel: HTMLElement;
   watchUnsupported: HTMLElement;
   watchSetup: HTMLElement;
   watchReady: HTMLElement;
@@ -55,6 +57,7 @@ export interface PanelDom {
   blurRomanizationInput: HTMLInputElement;
   blurTranslationInput: HTMLInputElement;
   pauseOnWordHoverInput: HTMLInputElement;
+  speculativePrefetchEnabledInput: HTMLInputElement;
   keyboardShortcutsEnabledInput: HTMLInputElement;
   timingOffsetRangeInput: HTMLInputElement;
   timingOffsetNumberInput: HTMLInputElement;
@@ -124,6 +127,8 @@ export function getPanelDom(root: ParentNode = document): PanelDom {
     collapseButton: query(root, '[data-action="collapse-panel"]', HTMLButtonElement),
     nowPlayingTitle: query(root, '[data-now-playing-title]', HTMLElement),
     nowPlayingMeta: query(root, '[data-now-playing-meta]', HTMLElement),
+    prefetchStatus: query(root, '[data-prefetch-status]', HTMLElement),
+    prefetchStatusLabel: query(root, '[data-prefetch-status-label]', HTMLElement),
     watchUnsupported: query(root, '[data-watch-unsupported]', HTMLElement),
     watchSetup: query(root, '[data-watch-setup]', HTMLElement),
     watchReady: query(root, '[data-watch-ready]', HTMLElement),
@@ -166,6 +171,7 @@ export function getPanelDom(root: ParentNode = document): PanelDom {
     blurRomanizationInput: query(root, 'input[name="blurRomanization"]', HTMLInputElement),
     blurTranslationInput: query(root, 'input[name="blurTranslation"]', HTMLInputElement),
     pauseOnWordHoverInput: query(root, 'input[name="pauseOnWordHover"]', HTMLInputElement),
+    speculativePrefetchEnabledInput: query(root, 'input[name="speculativePrefetchEnabled"]', HTMLInputElement),
     keyboardShortcutsEnabledInput: query(root, 'input[name="keyboardShortcutsEnabled"]', HTMLInputElement),
     timingOffsetRangeInput: query(root, 'input[name="subtitleTimingOffsetSeconds"]', HTMLInputElement),
     timingOffsetNumberInput: query(root, 'input[name="subtitleTimingOffsetNumber"]', HTMLInputElement),

@@ -157,6 +157,9 @@ class LocalSpeculativeAudioPrefetchTest extends TestCase
                 'cached' => true,
                 'available' => true,
                 'durationSeconds' => 18,
+                'status' => 'ready',
+                'audioReady' => true,
+                'chunk0Ready' => true,
             ]);
 
         $prefetchService = app(AudioPrefetchService::class);
@@ -702,5 +705,82 @@ class LocalSpeculativeAudioPrefetchTest extends TestCase
                 && ($chain[0] ?? null) instanceof TranscribeSubtitleAudioChunk
                 && $chain[0]->chunkIndex === 0;
         });
+    }
+
+    public function test_prefetch_status_endpoint_tracks_idle_running_and_ready(): void
+    {
+        $videoId = 'stat1234567';
+        $videoUrl = 'https://www.youtube.com/watch?v='.$videoId;
+
+        config([
+            'subtitles.transcription.provider' => 'cohere_local',
+        ]);
+
+        Http::fake([
+            '127.0.0.1:8787/health' => Http::response([
+                'ok' => true,
+                'loaded' => true,
+                'model' => 'cohere-transcribe-2.0-nano',
+                'languages' => CohereLanguageSupport::CODES,
+            ]),
+            '127.0.0.1:8787/v1/transcribe' => Http::response([
+                'language_code' => 'eng',
+                'language_probability' => 0.99,
+                'words' => [['text' => 'Ready', 'type' => 'word', 'start' => 0.1, 'end' => 0.5]],
+            ]),
+        ]);
+
+        // Idle before anything is prefetched.
+        $this->withExtensionInstall('11111111-1111-4111-8111-111111111111')
+            ->getJson('/v1/prefetch/'.$videoId)
+            ->assertOk()
+            ->assertExactJson([
+                'youtubeVideoId' => $videoId,
+                'status' => 'idle',
+                'audioReady' => false,
+                'chunk0Ready' => false,
+            ]);
+
+        // Running while queued/in-flight for eligible local Cohere.
+        $service = app(AudioPrefetchService::class);
+        $this->assertTrue($service->markQueuedIfLocalEligible($videoId));
+
+        $this->withExtensionInstall('11111111-1111-4111-8111-111111111111')
+            ->getJson('/v1/prefetch/'.$videoId)
+            ->assertOk()
+            ->assertExactJson([
+                'youtubeVideoId' => $videoId,
+                'status' => 'running',
+                'audioReady' => false,
+                'chunk0Ready' => false,
+            ]);
+
+        // Ready once prefetch finishes warming audio + chunk 0.
+        $audioSource = Mockery::mock(YouTubeAudioSource::class);
+        $audioSource->shouldReceive('extractValidatedMetadata')
+            ->once()
+            ->andReturn([['duration' => 15], 15]);
+        $audioSource->shouldReceive('acquire')
+            ->once()
+            ->andReturnUsing(function (string $url, string $workDir): TemporaryAudioFile {
+                File::ensureDirectoryExists($workDir);
+                $path = $workDir.DIRECTORY_SEPARATOR.'direct-audio.m4a';
+                File::put($path, 'prefetched-audio');
+
+                return new TemporaryAudioFile($path, $workDir, 15, strlen('prefetched-audio'), 'audio/mp4');
+            });
+        $this->app->instance(YouTubeAudioSource::class, $audioSource);
+
+        $service->prefetch($videoId, $videoUrl);
+
+        $this->withExtensionInstall('11111111-1111-4111-8111-111111111111')
+            ->getJson('/v1/prefetch/'.$videoId)
+            ->assertOk()
+            ->assertExactJson([
+                'youtubeVideoId' => $videoId,
+                'status' => 'ready',
+                'audioReady' => true,
+                'chunk0Ready' => true,
+            ]);
     }
 }

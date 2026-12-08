@@ -527,3 +527,76 @@ it('shows configured flexible BYOK providers like OpenRouter in Watch AI and sav
   expect(savedInstancePatches).toContainEqual({ transcriptionProvider: 'whisper_compatible' });
   dom.window.close();
 });
+
+it('shows speculative prefetch spinner -> green ready badge and respects the Settings toggle', async () => {
+  vi.resetModules();
+  vi.useFakeTimers();
+  const dom = new JSDOM(markup);
+  stubPanelDom(dom);
+  let portListener: ((message: unknown) => void) | undefined;
+  mocks.connect.mockReturnValueOnce({
+    onDisconnect: { addListener: vi.fn() },
+    onMessage: { addListener: vi.fn((fn: (message: unknown) => void) => { portListener = fn; }) },
+  });
+  let state: PanelState = {
+    installId: 'install_test',
+    settings: { ...DEFAULT_EXTENSION_SETTINGS, speculativePrefetchEnabled: true },
+    activeTabId: 1,
+    pageStatus: {
+      supported: true,
+      videoId: 'dQw4w9WgXcQ',
+      url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+      mediaKind: 'video',
+    },
+    backendUrl: 'http://127.0.0.1:8001/v1',
+    subtitleState: { type: 'no-track' },
+    prefetchState: {
+      youtubeVideoId: 'dQw4w9WgXcQ',
+      status: 'running',
+      audioReady: false,
+      chunk0Ready: false,
+    },
+    jobHistory: [],
+  };
+  mocks.sendMessage.mockReset().mockImplementation(async (request?: { type?: string; patch?: Partial<PanelState['settings']> }) => {
+    if (request?.type === 'panel.updateSettings') {
+      state = {
+        ...state,
+        settings: { ...state.settings, ...request.patch },
+        prefetchState: request.patch?.speculativePrefetchEnabled === false ? null : state.prefetchState,
+      };
+    }
+    return structuredClone(state);
+  });
+
+  await import('../entrypoints/sidepanel/main');
+  await vi.advanceTimersByTimeAsync(0);
+
+  const badge = dom.window.document.querySelector<HTMLElement>('[data-prefetch-status]')!;
+  const label = dom.window.document.querySelector<HTMLElement>('[data-prefetch-status-label]')!;
+  expect(badge.hidden).toBe(false);
+  expect(badge.dataset.state).toBe('running');
+  expect(label.textContent).toBe('Preloading audio…');
+
+  portListener?.({
+    type: 'background.prefetchStateChanged',
+    youtubeVideoId: 'dQw4w9WgXcQ',
+    prefetchState: {
+      youtubeVideoId: 'dQw4w9WgXcQ',
+      status: 'ready',
+      audioReady: true,
+      chunk0Ready: true,
+    },
+  });
+  expect(badge.hidden).toBe(false);
+  expect(badge.dataset.state).toBe('ready');
+  expect(label.textContent).toBe('Preloaded');
+
+  const toggle = dom.window.document.querySelector<HTMLInputElement>('input[name="speculativePrefetchEnabled"]')!;
+  expect(toggle.checked).toBe(true);
+  toggle.click();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(state.settings.speculativePrefetchEnabled).toBe(false);
+  expect(badge.hidden).toBe(true);
+  dom.window.close();
+});

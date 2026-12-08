@@ -95,6 +95,7 @@ const apiMock = vi.hoisted(() => ({
   loginCodex: vi.fn(),
   disconnectCodex: vi.fn(),
   prefetchSubtitleAudio: vi.fn(),
+  getPrefetchStatus: vi.fn(),
   enrichLearningToken: vi.fn(),
   createSubtitleJob: vi.fn(),
   getSubtitleJob: vi.fn(),
@@ -175,6 +176,7 @@ vi.mock('../utils/api', () => ({
     loginCodex() { return apiMock.loginCodex(); }
     disconnectCodex() { return apiMock.disconnectCodex(); }
     prefetchSubtitleAudio(...args: unknown[]) { return apiMock.prefetchSubtitleAudio(...args); }
+    getPrefetchStatus(...args: unknown[]) { return apiMock.getPrefetchStatus(...args); }
     enrichLearningToken(...args: unknown[]) { return apiMock.enrichLearningToken(...args); }
     createSubtitleJob(...args: unknown[]) { return apiMock.createSubtitleJob(...args); }
     getLyricsCorrectionStatus(...args: unknown[]) { return apiMock.getLyricsCorrectionStatus(...args); }
@@ -317,7 +319,8 @@ function seedBaseState(): void {
 
 beforeEach(() => {
   vi.stubEnv('WXT_AUDIO_METADATA_PREFETCH', 'false');
-  apiMock.prefetchSubtitleAudio.mockReset().mockResolvedValue({ ok: true });
+  apiMock.prefetchSubtitleAudio.mockReset().mockResolvedValue(null);
+  apiMock.getPrefetchStatus.mockReset().mockResolvedValue(null);
   vi.resetModules();
   storageMock.reset();
   browserMock.reset();
@@ -1680,5 +1683,45 @@ describe('speculative prefetch debounce', () => {
     }
     await vi.advanceTimersByTimeAsync(2000);
     expect(apiMock.prefetchSubtitleAudio).not.toHaveBeenCalled();
+  });
+
+  it('respects speculativePrefetchEnabled=false and polls running -> ready status updates', async () => {
+    vi.useFakeTimers();
+    seedBaseState();
+    storageMock.values.set('local:extensionSettings', {
+      ...(storageMock.values.get('local:extensionSettings') as Record<string, unknown>),
+      speculativePrefetchEnabled: false,
+    });
+    browserMock.tabs.set(1, { id: 1, windowId: 1, active: true, url: `https://www.youtube.com/watch?v=${VIDEO_A}` });
+    const listener = await loadBackground();
+
+    await dispatch(listener, { type: 'content.getState', revalidateSavedGeneration: false }, sender(1));
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(apiMock.prefetchSubtitleAudio).not.toHaveBeenCalled();
+
+    // Turning speculativePrefetchEnabled back on triggers prefetch and polls running -> ready.
+    apiMock.prefetchSubtitleAudio.mockResolvedValueOnce({
+      youtubeVideoId: VIDEO_A,
+      status: 'running',
+      audioReady: false,
+      chunk0Ready: false,
+    });
+    apiMock.getPrefetchStatus.mockResolvedValueOnce({
+      youtubeVideoId: VIDEO_A,
+      status: 'ready',
+      audioReady: true,
+      chunk0Ready: true,
+    });
+
+    await dispatch(listener, {
+      type: 'panel.updateSettings',
+      patch: { speculativePrefetchEnabled: true },
+      windowId: 1,
+    }, {});
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(apiMock.prefetchSubtitleAudio).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(apiMock.getPrefetchStatus).toHaveBeenCalledWith(expect.any(String), VIDEO_A);
   });
 });

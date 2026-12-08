@@ -2,7 +2,7 @@ import { type Browser } from 'wxt/browser';
 import { SubtitleApiClient } from '../api';
 import type { ClaudeAccount,CodexAccount,InstanceSettings,SubtitleJobHistoryItem } from '../contracts';
 import { type LyricsCorrectionTabState } from '../lyrics-correction';
-import { type PrefetchedCaptionsSnapshot, type SubtitleState } from '../messages';
+import { type PrefetchedCaptionsSnapshot, type PrefetchState, type SubtitleState } from '../messages';
 import { type YoutubePageInfo } from '../youtube';
 export type SupportedYoutubePageInfo = Extract<YoutubePageInfo, {
     supported: true;
@@ -29,6 +29,8 @@ tabCorrectionMutationInFlight: new Map<number, symbol>(),
 panelPorts: new Set<Browser.runtime.Port>(),
 prefetchedVideoIds: new Set<string>(),
 tabPrefetchTimers: new Map<number, ReturnType<typeof globalThis.setTimeout>>(),
+videoPrefetchStates: new Map<string, PrefetchState>(),
+videoPrefetchPollTimers: new Map<string, ReturnType<typeof globalThis.setTimeout>>(),
 cachedPanelJobHistory: [] as SubtitleJobHistoryItem[],
 cachedPanelJobHistoryError: undefined as string | undefined,
 cachedPanelJobHistorySessionId: undefined as string | undefined,
@@ -44,5 +46,6 @@ claudeAccountVersion: 0,
 JOB_POLL_INTERVAL_MS: 1000,
 JOB_POLL_MAX_FAILURES: 6,
 ACTIVE_JOB_POLL_INTERVAL_MS: 1000,
-PREFETCH_DEBOUNCE_MS: 1500
+PREFETCH_DEBOUNCE_MS: 1500,
+PREFETCH_POLL_INTERVAL_MS: 1000
 };

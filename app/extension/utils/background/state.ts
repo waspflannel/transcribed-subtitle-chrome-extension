@@ -1,10 +1,10 @@
 import { browser,type Browser } from 'wxt/browser';
 import { clearTabOperationIfMatches,forgetRememberedTrack,getRememberedTrack,getTabOperation,rememberActiveTrack,setTabOperation } from '../active-tracks';
-import { publicSubtitleErrorMessage,SubtitleApiError } from '../api';
+import { publicSubtitleErrorMessage,SubtitleApiError,type PrefetchStatusResponse } from '../api';
 import { stateWithBackendProgress } from '../backend-subtitle-state';
 import type { SubtitleJobHistoryItem,TrackResponse } from '../contracts';
 import { getInstanceContext,type InstanceContext } from '../instance-context';
-import { DEFAULT_SUBTITLE_STATE,type BackgroundRequest,type ContentRequest,type PageSnapshot,type PanelState,type SubtitleState } from '../messages';
+import { DEFAULT_SUBTITLE_STATE,type BackgroundRequest,type ContentRequest,type PageSnapshot,type PanelState,type PrefetchState,type SubtitleState } from '../messages';
 import { getExtensionSettings,getOrCreateInstallId,isSubtitleRecoveryBlocked,updateExtensionSettings } from '../settings';
 import { type ExtensionSettings } from '../settings-model';
 import { parseYoutubePage,type YoutubePageInfo } from '../youtube';
@@ -225,7 +225,7 @@ export async function getContentState(sender: Browser.runtime.MessageSender, rev
         const currentPage = parseYoutubePage(tab?.url ?? '');
         if (currentPage.supported && currentPage.videoId === pageStatus.videoId) {
             if (subtitleState.type === 'no-track') {
-                triggerPrefetchIfEligible(installId, currentPage, tabId);
+                triggerPrefetchIfEligible(installId, currentPage, tabId, settings.speculativePrefetchEnabled);
             } else {
                 clearPendingPrefetch(tabId);
             }
@@ -500,15 +500,132 @@ export function clearPendingPrefetch(tabId: number): void {
     }
 }
 
+export function stopPrefetchStatusPoll(youtubeVideoId: string): void {
+    const existing = runtime.videoPrefetchPollTimers.get(youtubeVideoId);
+    if (existing !== undefined) {
+        globalThis.clearTimeout(existing);
+        runtime.videoPrefetchPollTimers.delete(youtubeVideoId);
+    }
+}
+
+export function publishPrefetchState(youtubeVideoId: string, prefetchState: PrefetchState | null): void {
+    const previous = runtime.videoPrefetchStates.get(youtubeVideoId) ?? null;
+    if (prefetchState === null) {
+        runtime.videoPrefetchStates.delete(youtubeVideoId);
+    } else {
+        if (runtime.videoPrefetchStates.size >= 100 && !runtime.videoPrefetchStates.has(youtubeVideoId)) {
+            runtime.videoPrefetchStates.clear();
+        }
+        runtime.videoPrefetchStates.set(youtubeVideoId, prefetchState);
+    }
+    const unchanged = previous === prefetchState
+        || (previous !== null && prefetchState !== null
+            && previous.status === prefetchState.status
+            && previous.audioReady === prefetchState.audioReady
+            && previous.chunk0Ready === prefetchState.chunk0Ready);
+    if (unchanged) {
+        return;
+    }
+    for (const port of runtime.panelPorts) {
+        try {
+            port.postMessage({ type: 'background.prefetchStateChanged', youtubeVideoId, prefetchState });
+        } catch {
+            runtime.panelPorts.delete(port);
+        }
+    }
+}
+
+export function clearAllPrefetchTracking(): void {
+    for (const timer of runtime.tabPrefetchTimers.values()) {
+        globalThis.clearTimeout(timer);
+    }
+    runtime.tabPrefetchTimers.clear();
+    for (const timer of runtime.videoPrefetchPollTimers.values()) {
+        globalThis.clearTimeout(timer);
+    }
+    runtime.videoPrefetchPollTimers.clear();
+    const videoIds = [...runtime.videoPrefetchStates.keys()];
+    for (const videoId of videoIds) {
+        publishPrefetchState(videoId, null);
+    }
+    runtime.prefetchedVideoIds.clear();
+}
+
+export function applyPrefetchStatusResponse(installId: string, response: PrefetchStatusResponse | null, attemptsRemaining = 90): void {
+    if (!response) {
+        return;
+    }
+    if (response.status === 'running') {
+        publishPrefetchState(response.youtubeVideoId, {
+            youtubeVideoId: response.youtubeVideoId,
+            status: 'running',
+            audioReady: response.audioReady,
+            chunk0Ready: response.chunk0Ready,
+        });
+        schedulePrefetchStatusPoll(installId, response.youtubeVideoId, attemptsRemaining);
+        return;
+    }
+    stopPrefetchStatusPoll(response.youtubeVideoId);
+    if (response.status === 'ready') {
+        publishPrefetchState(response.youtubeVideoId, {
+            youtubeVideoId: response.youtubeVideoId,
+            status: 'ready',
+            audioReady: response.audioReady,
+            chunk0Ready: response.chunk0Ready,
+        });
+        return;
+    }
+    publishPrefetchState(response.youtubeVideoId, null);
+}
+
+function schedulePrefetchStatusPoll(installId: string, youtubeVideoId: string, attemptsRemaining: number): void {
+    stopPrefetchStatusPoll(youtubeVideoId);
+    if (attemptsRemaining <= 0 || typeof runtime.subtitleApi.getPrefetchStatus !== 'function') {
+        return;
+    }
+    const timer = globalThis.setTimeout(() => {
+        runtime.videoPrefetchPollTimers.delete(youtubeVideoId);
+        void getExtensionSettings().then((settings) => {
+            if (!settings.speculativePrefetchEnabled) {
+                publishPrefetchState(youtubeVideoId, null);
+                return;
+            }
+            return runtime.subtitleApi.getPrefetchStatus(installId, youtubeVideoId).then((statusResponse) => {
+                if (!statusResponse) {
+                    if (attemptsRemaining > 1) {
+                        schedulePrefetchStatusPoll(installId, youtubeVideoId, attemptsRemaining - 1);
+                    } else {
+                        publishPrefetchState(youtubeVideoId, null);
+                    }
+                    return;
+                }
+                applyPrefetchStatusResponse(installId, statusResponse, attemptsRemaining - 1);
+            });
+        }).catch(() => {});
+    }, runtime.PREFETCH_POLL_INTERVAL_MS);
+    runtime.videoPrefetchPollTimers.set(youtubeVideoId, timer);
+}
+
 export function triggerPrefetchIfEligible(
     installId: string,
     pageStatus: SupportedYoutubePageInfo,
     tabId?: number,
+    enabled = true,
 ): void {
     if (tabId !== undefined) {
         clearPendingPrefetch(tabId);
     }
+    if (!enabled) {
+        stopPrefetchStatusPoll(pageStatus.videoId);
+        publishPrefetchState(pageStatus.videoId, null);
+        return;
+    }
     if (runtime.prefetchedVideoIds.has(pageStatus.videoId)) {
+        if (typeof runtime.subtitleApi.getPrefetchStatus === 'function') {
+            void runtime.subtitleApi.getPrefetchStatus(installId, pageStatus.videoId)
+                .then((statusResponse) => applyPrefetchStatusResponse(installId, statusResponse))
+                .catch(() => {});
+        }
         return;
     }
     if (typeof runtime.subtitleApi.prefetchSubtitleAudio !== 'function') {
@@ -523,7 +640,13 @@ export function triggerPrefetchIfEligible(
             runtime.prefetchedVideoIds.clear();
         }
         runtime.prefetchedVideoIds.add(videoId);
-        void runtime.subtitleApi.prefetchSubtitleAudio(installId, videoId, url).catch(() => {});
+        void Promise.resolve(runtime.subtitleApi.prefetchSubtitleAudio(installId, videoId, url))
+            .then((response) => {
+                if (response) {
+                    applyPrefetchStatusResponse(installId, response);
+                }
+            })
+            .catch(() => {});
     };
 
     const timer = globalThis.setTimeout(() => {
@@ -537,7 +660,10 @@ export function triggerPrefetchIfEligible(
             dispatchPrefetch(pageStatus.videoId, pageStatus.url);
             return;
         }
-        void browser.tabs.get(tabId).then((tab) => {
+        void Promise.all([browser.tabs.get(tabId).catch(() => undefined), getExtensionSettings()]).then(([tab, latestSettings]) => {
+            if (!latestSettings.speculativePrefetchEnabled) {
+                return;
+            }
             const currentPage = parseYoutubePage(tab?.url ?? '');
             if (!currentPage.supported || currentPage.videoId !== pageStatus.videoId) {
                 return;
