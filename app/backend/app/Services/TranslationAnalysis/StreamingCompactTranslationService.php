@@ -19,6 +19,7 @@ class StreamingCompactTranslationService
 {
     public function __construct(
         private readonly FastTranslationModelSelector $selector,
+        private readonly ?LocalFastTranslationService $localTranslator = null,
     ) {}
 
     /**
@@ -65,6 +66,20 @@ class StreamingCompactTranslationService
         $validIndexes = array_flip(array_map(static fn (array $cue): int => (int) $cue['index'], $cues));
         $buffer = '';
         $startedAtMs = (int) floor(microtime(true) * 1000);
+
+        $localTranslations = $this->tryLocalTranslation(
+            job: $job,
+            instructions: (string) $agent->instructions(),
+            prompt: $prompt,
+            validIndexes: $validIndexes,
+            onCueTranslated: $onCueTranslated,
+            includeRomanization: $includeRomanization,
+            onCueRomanized: $onCueRomanized,
+            startedAtMs: $startedAtMs,
+        );
+        if ($localTranslations !== null) {
+            return $localTranslations;
+        }
 
         try {
             app(ProviderAdmission::class)->run($selection->provider, $job, function () use (
@@ -145,6 +160,113 @@ class StreamingCompactTranslationService
                 ],
             );
         }
+
+        return $translations;
+    }
+
+    /**
+     * @param  array<int, int>  $validIndexes
+     * @param  (callable(int, string): void)|null  $onCueTranslated
+     * @param  (callable(int, string): void)|null  $onCueRomanized
+     * @return array<int, string>|null
+     */
+    private function tryLocalTranslation(
+        SubtitleJob $job,
+        string $instructions,
+        string $prompt,
+        array $validIndexes,
+        ?callable $onCueTranslated,
+        bool $includeRomanization,
+        ?callable $onCueRomanized,
+        int $startedAtMs,
+    ): ?array {
+        $localTranslator = $this->localTranslator ?? app(LocalFastTranslationService::class);
+        if (! $localTranslator->isAvailable()) {
+            return null;
+        }
+
+        try {
+            $rawText = $localTranslator->complete($job, $instructions, $prompt);
+        } catch (SubtitleProcessingException $exception) {
+            if ($exception->publicCode === 'generation_cancelled') {
+                throw $exception;
+            }
+
+            if (($exception->context['reason'] ?? null) !== 'provider_admission') {
+                $localTranslator->tripCircuit();
+            }
+
+            Log::warning('backend.local_fast_translation_fallback', [
+                'job_id' => $job->public_id,
+                'model' => $localTranslator->model(),
+                'reason' => $exception->context['reason'] ?? $exception->publicCode,
+                'status' => $exception->context['status'] ?? null,
+                'exception' => $exception::class,
+            ]);
+
+            return null;
+        } catch (Throwable $exception) {
+            $localTranslator->tripCircuit();
+
+            Log::warning('backend.local_fast_translation_fallback', [
+                'job_id' => $job->public_id,
+                'model' => $localTranslator->model(),
+                'reason' => 'transport_error',
+                'exception' => $exception::class,
+            ]);
+
+            return null;
+        }
+
+        $translations = [];
+        $romanizations = [];
+        foreach (preg_split('/\R/u', trim($rawText)) ?: [] as $line) {
+            $this->consumeLine(
+                line: trim($line),
+                validIndexes: $validIndexes,
+                translations: $translations,
+                onCueTranslated: null,
+                includeRomanization: $includeRomanization,
+                onCueRomanized: $includeRomanization
+                    ? static function (int $index, string $romanization) use (&$romanizations): void {
+                        $romanizations[$index] = $romanization;
+                    }
+                : null,
+            );
+        }
+
+        if (count($translations) < count($validIndexes)) {
+            $localTranslator->tripCircuit();
+
+            Log::warning('backend.local_fast_translation_fallback', [
+                'job_id' => $job->public_id,
+                'model' => $localTranslator->model(),
+                'reason' => 'incomplete_compact_translation',
+                'expected' => count($validIndexes),
+                'received' => count($translations),
+            ]);
+
+            return null;
+        }
+
+        foreach ($translations as $index => $translated) {
+            if ($onCueTranslated !== null) {
+                $onCueTranslated($index, $translated);
+            }
+            if ($includeRomanization && isset($romanizations[$index]) && $onCueRomanized !== null) {
+                $onCueRomanized($index, $romanizations[$index]);
+            }
+        }
+
+        Log::info('backend.compact_translation_completed', [
+            'job_id' => $job->public_id,
+            'provider' => LocalFastTranslationService::PROVIDER_ID,
+            'model' => $localTranslator->model(),
+            'cue_count' => count($validIndexes),
+            'received_count' => count($translations),
+            'include_romanization' => $includeRomanization,
+            'duration_ms' => max(0, (int) floor(microtime(true) * 1000) - $startedAtMs),
+        ]);
 
         return $translations;
     }

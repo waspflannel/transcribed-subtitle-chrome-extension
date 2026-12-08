@@ -19,6 +19,10 @@ param(
     [switch]$WithLocalAsr,
     [ValidateRange(1, 65535)][int]$LocalAsrPort = 8787,
     [string]$LocalAsrModel = "cohere-transcribe-2.0-nano",
+    [switch]$WithLocalFastTranslator,
+    [ValidateRange(1, 65535)][int]$LocalFastTranslatorPort = 8788,
+    [string]$LocalFastTranslatorBin,
+    [string]$LocalFastTranslatorModelPath,
     [switch]$DryRun
 )
 
@@ -115,7 +119,7 @@ function Get-ExistingRuntimeProcesses {
         if ([int]$process.ProcessId -eq $PID) { continue }
         $kind = $null
         $record = $records[[int]$process.ProcessId]
-        if ((Test-RecordedProcess $process $record) -and $record.kind -in @('backend', 'worker', 'asr')) {
+        if ((Test-RecordedProcess $process $record) -and $record.kind -in @('backend', 'worker', 'asr', 'local-translator')) {
             $kind = $record.kind
         } elseif ($process.ExecutablePath -eq $script:PhpBinary -and
             "$($process.CommandLine)".Replace('\', '/') -match $pattern) {
@@ -287,6 +291,174 @@ function Start-LocalAsrServer {
     }
 }
 
+function Get-BackendEnvValue {
+    param([string]$Key)
+
+    $envItem = Get-Item -Path ("Env:" + $Key) -ErrorAction SilentlyContinue
+    if ($envItem -and -not [string]::IsNullOrWhiteSpace($envItem.Value)) {
+        return $envItem.Value.Trim()
+    }
+
+    $envPath = Join-Path $Backend ".env"
+    if (Test-Path -LiteralPath $envPath) {
+        $pattern = '^\s*' + [regex]::Escape($Key) + '\s*=\s*(.+?)\s*$'
+        $match = Select-String -Path $envPath -Pattern $pattern | Select-Object -First 1
+        if ($match) {
+            $value = $match.Matches[0].Groups[1].Value.Trim().Trim('"', "'")
+            if (-not [string]::IsNullOrWhiteSpace($value)) {
+                return $value
+            }
+        }
+    }
+
+    return $null
+}
+
+function Test-LocalFastTranslatorEnabled {
+    if ($WithLocalFastTranslator) {
+        return $true
+    }
+
+    $raw = Get-BackendEnvValue -Key 'SUBTITLE_LOCAL_FAST_TRANSLATION'
+    return [bool]($raw -and $raw.ToLowerInvariant() -in @('1', 'true', 'yes', 'on'))
+}
+
+function Test-LoopbackPortListening {
+    param(
+        [int]$TargetPort,
+        [int]$TimeoutMs = 150
+    )
+
+    $client = [System.Net.Sockets.TcpClient]::new()
+    try {
+        $async = $client.BeginConnect('127.0.0.1', $TargetPort, $null, $null)
+        if (-not $async.AsyncWaitHandle.WaitOne($TimeoutMs, $false)) {
+            return $false
+        }
+        $client.EndConnect($async)
+        return $true
+    } catch {
+        return $false
+    } finally {
+        $client.Dispose()
+    }
+}
+
+function Resolve-LocalFastTranslatorConfig {
+    $resolvedPort = $LocalFastTranslatorPort
+    if (-not $PSBoundParameters.ContainsKey('LocalFastTranslatorPort')) {
+        $configuredUrl = Get-BackendEnvValue -Key 'SUBTITLE_LOCAL_FAST_TRANSLATION_URL'
+        if ($configuredUrl) {
+            try {
+                $uri = [Uri]$configuredUrl
+                if ($uri.Host -in @('127.0.0.1', 'localhost', '::1') -and $uri.Port -gt 0) {
+                    $resolvedPort = $uri.Port
+                }
+            } catch {
+                # Fall back to default port.
+            }
+        }
+    }
+
+    $bin = if (-not [string]::IsNullOrWhiteSpace($LocalFastTranslatorBin)) {
+        $LocalFastTranslatorBin.Trim()
+    } else {
+        $fromEnv = Get-BackendEnvValue -Key 'SUBTITLE_LOCAL_FAST_TRANSLATION_BIN'
+        if ($fromEnv) { $fromEnv } else { 'C:\inference-engine\target\release\jinference.exe' }
+    }
+
+    $modelName = Get-BackendEnvValue -Key 'SUBTITLE_LOCAL_FAST_TRANSLATION_MODEL'
+    if (-not $modelName) {
+        $modelName = 'Qwen3-1.7B-Q4_K_M'
+    }
+    $ggufFileName = if ($modelName.EndsWith('.gguf', [StringComparison]::OrdinalIgnoreCase)) { $modelName } else { "$modelName.gguf" }
+
+    $modelPath = if (-not [string]::IsNullOrWhiteSpace($LocalFastTranslatorModelPath)) {
+        $LocalFastTranslatorModelPath.Trim()
+    } else {
+        Get-BackendEnvValue -Key 'SUBTITLE_LOCAL_FAST_TRANSLATION_MODEL_PATH'
+    }
+
+    $candidateHints = @()
+    if (-not $modelPath) {
+        $binDir = Split-Path -Parent $bin
+        $engineRoot = $null
+        if ($binDir) {
+            $targetDir = Split-Path -Parent $binDir
+            if ($targetDir) {
+                $engineRoot = Split-Path -Parent $targetDir
+            }
+        }
+        if ($engineRoot) {
+            $candidateHints += (Join-Path $engineRoot "models\$ggufFileName")
+        }
+        $candidateHints += (Join-Path $Backend "models\$ggufFileName")
+        foreach ($candidate in $candidateHints) {
+            if (Test-Path -LiteralPath $candidate) {
+                $modelPath = $candidate
+                break
+            }
+        }
+    }
+
+    $modelHint = if ($modelPath) { $modelPath } elseif ($candidateHints.Count -gt 0) { $candidateHints[0] } else { "C:\inference-engine\models\$ggufFileName" }
+
+    return [pscustomobject]@{
+        Port = $resolvedPort
+        Bin = $bin
+        ModelName = $modelName
+        ModelPath = $modelPath
+        ModelHint = $modelHint
+    }
+}
+
+function Start-LocalFastTranslatorServer {
+    param([bool]$ShouldManage)
+
+    if (-not $ShouldManage) {
+        return $null
+    }
+
+    $cfg = Resolve-LocalFastTranslatorConfig
+
+    if (Test-LoopbackPortListening -TargetPort $cfg.Port) {
+        Write-Host "Reusing running local fast translator on http://127.0.0.1:$($cfg.Port)."
+        return $null
+    }
+
+    $manualCommand = '& "' + $cfg.Bin + '" --serve --host 127.0.0.1 --port ' + $cfg.Port + ' --model "' + $cfg.ModelHint + '"'
+    if (-not (Test-Path -LiteralPath $cfg.Bin) -or -not $cfg.ModelPath -or -not (Test-Path -LiteralPath $cfg.ModelPath)) {
+        if ($WithLocalFastTranslator) {
+            throw "Local fast translator binary or model not found (bin: $($cfg.Bin), model: $($cfg.ModelHint)). Start manually with: $manualCommand"
+        }
+        Write-Host "Local fast translator enabled, but binary or model was not found. Start manually with: $manualCommand"
+        return $null
+    }
+
+    New-Item -ItemType Directory -Force -Path $RuntimeLogDir | Out-Null
+    $stdout = Join-Path $RuntimeLogDir "local-fast-translator-$Timestamp.log"
+    $stderr = Join-Path $RuntimeLogDir "local-fast-translator-$Timestamp.err.log"
+    $workingDir = Split-Path -Parent $cfg.Bin
+    $args = @("--serve", "--host", "127.0.0.1", "--port", "$($cfg.Port)", "--model", ('"' + $cfg.ModelPath + '"'))
+
+    $process = Start-Process `
+        -FilePath $cfg.Bin `
+        -ArgumentList $args `
+        -WorkingDirectory $workingDir `
+        -WindowStyle Hidden `
+        -RedirectStandardOutput $stdout `
+        -RedirectStandardError $stderr `
+        -PassThru
+
+    return [pscustomobject]@{
+        kind = "local-translator"
+        name = "local-fast-translator"
+        pid = $process.Id
+        stdout = $stdout
+        stderr = $stderr
+    }
+}
+
 function Start-WorkerProcesses {
     param([object[]]$WorkerGroups)
 
@@ -383,7 +555,7 @@ function Test-StartedProcesses {
 
 if ($DryRun) {
     Write-Host "Dry run: would select the local Postgres/Redis profile with APP_URL=http://${HostName}:$Port."
-    Write-Host "Docker startup: $(!$SkipDocker); migrations: $(!$SkipMigrate); restart backend: $(!$SkipBackend); restart workers: $(!$SkipWorkers); local ASR: $WithLocalAsr (port $LocalAsrPort)."
+    Write-Host "Docker startup: $(!$SkipDocker); migrations: $(!$SkipMigrate); restart backend: $(!$SkipBackend); restart workers: $(!$SkipWorkers); local ASR: $WithLocalAsr (port $LocalAsrPort); local fast translator: $(Test-LocalFastTranslatorEnabled) (port $LocalFastTranslatorPort)."
     return
 }
 
@@ -423,11 +595,19 @@ Write-Host "Queue connection: $queueConnection"
 Write-Host "Planned workers: $plannedWorkerCount"
 
 $stopAsr = $WithLocalAsr -or (-not $SkipBackend -and -not $SkipWorkers)
+$localTranslatorEnabled = Test-LocalFastTranslatorEnabled
+$manageLocalTranslator = $WithLocalFastTranslator -or ($localTranslatorEnabled -and -not $SkipBackend -and -not $SkipWorkers)
 $existing = @(Get-ExistingRuntimeProcesses | Where-Object {
-    ($_.Kind -eq 'backend' -and -not $SkipBackend) -or ($_.Kind -eq 'worker' -and -not $SkipWorkers) -or ($_.Kind -eq 'asr' -and $stopAsr)
+    ($_.Kind -eq 'backend' -and -not $SkipBackend) -or
+    ($_.Kind -eq 'worker' -and -not $SkipWorkers) -or
+    ($_.Kind -eq 'asr' -and $stopAsr) -or
+    ($_.Kind -eq 'local-translator' -and $manageLocalTranslator)
 })
 $preservedRecords = @(Get-RecordedRuntimeProcesses | Where-Object {
-    ($_.kind -eq 'backend' -and $SkipBackend) -or ($_.kind -eq 'worker' -and $SkipWorkers) -or ($_.kind -eq 'asr' -and -not $stopAsr)
+    ($_.kind -eq 'backend' -and $SkipBackend) -or
+    ($_.kind -eq 'worker' -and $SkipWorkers) -or
+    ($_.kind -eq 'asr' -and -not $stopAsr) -or
+    ($_.kind -eq 'local-translator' -and -not $manageLocalTranslator)
 })
 Stop-ExistingProcesses -Processes $existing -RestartQueueWorkersFirst:(!$SkipWorkers)
 
@@ -444,6 +624,10 @@ try {
     $asrProcess = Start-LocalAsrServer
     if ($asrProcess -ne $null) {
         $startedProcesses.Add($asrProcess) | Out-Null
+    }
+    $localTranslatorProcess = Start-LocalFastTranslatorServer -ShouldManage $manageLocalTranslator
+    if ($localTranslatorProcess -ne $null) {
+        $startedProcesses.Add($localTranslatorProcess) | Out-Null
     }
 
     foreach ($workerProcess in (Start-WorkerProcesses -WorkerGroups $workerGroups)) {

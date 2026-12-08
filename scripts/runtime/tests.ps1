@@ -6,6 +6,8 @@ $backend = Join-Path $fixture 'app/backend'
 $extension = Join-Path $fixture 'app/extension'
 $previousApiUrl = $env:WXT_BACKEND_API_BASE_URL
 $previousFullGroups = $env:TEST_FULL_WORKER_GROUPS
+$previousLocalFastTranslation = $env:SUBTITLE_LOCAL_FAST_TRANSLATION
+$env:SUBTITLE_LOCAL_FAST_TRANSLATION = $null
 function Assert-Runtime([bool]$Condition, [string]$Message) { if (-not $Condition) { throw $Message } }
 
 try {
@@ -186,6 +188,7 @@ if ($CommandArgs -contains 'subtitles:runtime-check') {
 } finally {
     $env:WXT_BACKEND_API_BASE_URL = $previousApiUrl
     $env:TEST_FULL_WORKER_GROUPS = $previousFullGroups
+    $env:SUBTITLE_LOCAL_FAST_TRANSLATION = $previousLocalFastTranslation
     $resolvedFixture = [IO.Path]::GetFullPath($fixture)
     $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
     if ($resolvedFixture.StartsWith($tempRoot, [StringComparison]::OrdinalIgnoreCase) -and (Split-Path $resolvedFixture -Leaf) -like 'transcribe-runtime-test-*') {

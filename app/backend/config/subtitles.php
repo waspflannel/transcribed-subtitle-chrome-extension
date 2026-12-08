@@ -66,6 +66,14 @@ return [
         'refinement_enabled' => (bool) env('SUBTITLE_TWO_SPEED_REFINEMENT_ENABLED', true),
         'refinement_batch_max_cues' => (int) env('SUBTITLE_TWO_SPEED_REFINEMENT_BATCH_MAX_CUES', 25),
         'sidecar_nlp_enabled' => (bool) env('SUBTITLE_SIDECAR_NLP_ENABLED', true),
+        'local_translator' => [
+            'enabled' => (bool) env('SUBTITLE_LOCAL_FAST_TRANSLATION', false),
+            'url' => env('SUBTITLE_LOCAL_FAST_TRANSLATION_URL', 'http://127.0.0.1:8788/v1'),
+            'model' => env('SUBTITLE_LOCAL_FAST_TRANSLATION_MODEL', 'Qwen3-1.7B-Q4_K_M'),
+            'timeout_seconds' => (int) env('SUBTITLE_LOCAL_FAST_TRANSLATION_TIMEOUT_SECONDS', 30),
+            'max_inflight' => (int) env('SUBTITLE_LOCAL_FAST_TRANSLATION_MAX_INFLIGHT', 2),
+            'disable_thinking' => (bool) env('SUBTITLE_LOCAL_FAST_TRANSLATION_DISABLE_THINKING', true),
+        ],
     ],
 
     'hot_path' => [

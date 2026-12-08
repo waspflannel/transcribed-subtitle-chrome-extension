@@ -15,7 +15,7 @@ final class ProviderAdmission
 {
     public function run(string $provider, ?SubtitleJob $job, Closure $request): mixed
     {
-        if ($provider !== 'cohere_local') {
+        if (! in_array($provider, ['cohere_local', 'local_fast_translator'], true)) {
             app(InstanceSettings::class)->requireProviderKey($provider);
         }
         $activeRequest = function () use ($job, $request): mixed {
@@ -57,6 +57,9 @@ final class ProviderAdmission
         }
         if ($provider === 'cohere_local') {
             return max(1, (int) config('subtitles.cohere.max_inflight', 4));
+        }
+        if ($provider === 'local_fast_translator') {
+            return max(1, (int) config('subtitles.two_speed.local_translator.max_inflight', 2));
         }
 
         return null;
