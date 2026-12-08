@@ -225,7 +225,9 @@ export async function getContentState(sender: Browser.runtime.MessageSender, rev
         const currentPage = parseYoutubePage(tab?.url ?? '');
         if (currentPage.supported && currentPage.videoId === pageStatus.videoId) {
             if (subtitleState.type === 'no-track') {
-                triggerPrefetchIfEligible(installId, currentPage);
+                triggerPrefetchIfEligible(installId, currentPage, tabId);
+            } else {
+                clearPendingPrefetch(tabId);
             }
             if (revalidateSavedGeneration && subtitleState !== initialState
                 && runtime.tabSubtitleStates.get(tabId) === subtitleState) {
@@ -490,18 +492,70 @@ export async function getPageSnapshotFromTab(tabId: number): Promise<PageSnapsho
     }
 }
 
-export function triggerPrefetchIfEligible(installId: string, pageStatus: SupportedYoutubePageInfo): void {
+export function clearPendingPrefetch(tabId: number): void {
+    const existing = runtime.tabPrefetchTimers.get(tabId);
+    if (existing !== undefined) {
+        globalThis.clearTimeout(existing);
+        runtime.tabPrefetchTimers.delete(tabId);
+    }
+}
+
+export function triggerPrefetchIfEligible(
+    installId: string,
+    pageStatus: SupportedYoutubePageInfo,
+    tabId?: number,
+): void {
+    if (tabId !== undefined) {
+        clearPendingPrefetch(tabId);
+    }
     if (runtime.prefetchedVideoIds.has(pageStatus.videoId)) {
         return;
     }
     if (typeof runtime.subtitleApi.prefetchSubtitleAudio !== 'function') {
         return;
     }
-    if (runtime.prefetchedVideoIds.size >= 100) {
-        runtime.prefetchedVideoIds.clear();
+
+    const dispatchPrefetch = (videoId: string, url: string) => {
+        if (runtime.prefetchedVideoIds.has(videoId)) {
+            return;
+        }
+        if (runtime.prefetchedVideoIds.size >= 100) {
+            runtime.prefetchedVideoIds.clear();
+        }
+        runtime.prefetchedVideoIds.add(videoId);
+        void runtime.subtitleApi.prefetchSubtitleAudio(installId, videoId, url).catch(() => {});
+    };
+
+    const timer = globalThis.setTimeout(() => {
+        if (tabId !== undefined) {
+            runtime.tabPrefetchTimers.delete(tabId);
+        }
+        if (runtime.prefetchedVideoIds.has(pageStatus.videoId)) {
+            return;
+        }
+        if (tabId === undefined) {
+            dispatchPrefetch(pageStatus.videoId, pageStatus.url);
+            return;
+        }
+        void browser.tabs.get(tabId).then((tab) => {
+            const currentPage = parseYoutubePage(tab?.url ?? '');
+            if (!currentPage.supported || currentPage.videoId !== pageStatus.videoId) {
+                return;
+            }
+            if (runtime.tabGenerationInFlight.has(tabId)) {
+                return;
+            }
+            const currentState = runtime.tabSubtitleStates.get(tabId);
+            if (currentState && currentState.type !== 'no-track') {
+                return;
+            }
+            dispatchPrefetch(currentPage.videoId, currentPage.url);
+        }).catch(() => {});
+    }, runtime.PREFETCH_DEBOUNCE_MS);
+
+    if (tabId !== undefined) {
+        runtime.tabPrefetchTimers.set(tabId, timer);
     }
-    runtime.prefetchedVideoIds.add(pageStatus.videoId);
-    void runtime.subtitleApi.prefetchSubtitleAudio(installId, pageStatus.videoId, pageStatus.url).catch(() => {});
 }
 
 export async function getSubtitleStateForPage(tabId: number, pageStatus: YoutubePageInfo, expectedSessionId?: string): Promise<SubtitleState> {

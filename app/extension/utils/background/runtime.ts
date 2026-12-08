@@ -28,6 +28,7 @@ tabGenerationInFlight: new Map<number, string>(),
 tabCorrectionMutationInFlight: new Map<number, symbol>(),
 panelPorts: new Set<Browser.runtime.Port>(),
 prefetchedVideoIds: new Set<string>(),
+tabPrefetchTimers: new Map<number, ReturnType<typeof globalThis.setTimeout>>(),
 cachedPanelJobHistory: [] as SubtitleJobHistoryItem[],
 cachedPanelJobHistoryError: undefined as string | undefined,
 cachedPanelJobHistorySessionId: undefined as string | undefined,
@@ -42,5 +43,6 @@ claudeAccountError: undefined as string | undefined,
 claudeAccountVersion: 0,
 JOB_POLL_INTERVAL_MS: 1000,
 JOB_POLL_MAX_FAILURES: 6,
-ACTIVE_JOB_POLL_INTERVAL_MS: 1000
+ACTIVE_JOB_POLL_INTERVAL_MS: 1000,
+PREFETCH_DEBOUNCE_MS: 1500
 };

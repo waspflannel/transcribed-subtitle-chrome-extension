@@ -12,6 +12,7 @@ use App\Jobs\TranscribeSubtitleAudioChunk;
 use App\Jobs\TranscribeSubtitleAudioChunkBatch;
 use App\Models\CachedVideoTranscript;
 use App\Models\SubtitleJob;
+use App\Services\Audio\AudioPrefetchService;
 use App\Services\Audio\ScribeAudioChunker;
 use App\Services\Audio\SubtitleAudioWorkspace;
 use App\Services\Audio\TemporaryAudioFile;
@@ -145,13 +146,23 @@ class SubtitleGenerationPipeline
 
                 return;
             }
-            $audio = $this->audioSource->acquire(
+            $provider = $this->transcriptionProviderForJob($job);
+            $workDirectory = SubtitleAudioWorkspace::directory($runId);
+            $prefetchedAudio = $provider->providerId() === 'cohere_local'
+                ? app(AudioPrefetchService::class)->copyPrefetchedAudio($job->youtube_video_id, $workDirectory)
+                : null;
+            if ($prefetchedAudio !== null) {
+                Log::info('backend.audio_prefetch_hit', [
+                    'job_id' => $job->public_id,
+                    'youtube_video_id' => $job->youtube_video_id,
+                ]);
+            }
+            $audio = $prefetchedAudio ?? $this->audioSource->acquire(
                 youtubeUrl: $job->youtube_url,
-                workDirectory: SubtitleAudioWorkspace::directory($runId),
+                workDirectory: $workDirectory,
                 videoId: $job->youtube_video_id,
             );
 
-            $provider = $this->transcriptionProviderForJob($job);
             $chunkPlan = [];
             $usesCohereSlices = $provider->providerId() === 'cohere_local' && $provider->supportsDirectAudioSlices();
             $inlineDirect = $usesCohereSlices
@@ -166,7 +177,40 @@ class SubtitleGenerationPipeline
                 }
             }
 
-            $continued = DB::transaction(function () use ($subtitleJobId, $runId, $audio, $audioStartedAtMs, $inlineDirect, $chunkPlan): bool {
+            $prefetchedChunk0Payload = null;
+            if (
+                $inlineDirect
+                && $prefetchedAudio !== null
+                && $provider->providerId() === 'cohere_local'
+                && $job->source_language === 'auto'
+            ) {
+                $chunk0Bounds = $chunkPlan === []
+                    ? ['audioStart' => 0.0, 'audioEnd' => null]
+                    : $chunkPlan[0];
+                $expectedModel = $job->transcription_model ?: $provider->defaultModel();
+                $prefetchedChunk0Payload = app(AudioPrefetchService::class)->matchingPrefetchedChunk0(
+                    youtubeVideoId: $job->youtube_video_id,
+                    model: $expectedModel,
+                    audioStartSeconds: (float) $chunk0Bounds['audioStart'],
+                    audioEndSeconds: $chunk0Bounds['audioEnd'] !== null ? (float) $chunk0Bounds['audioEnd'] : null,
+                );
+                if ($prefetchedChunk0Payload !== null) {
+                    Log::info('backend.audio_prefetch_chunk0_hit', [
+                        'job_id' => $job->public_id,
+                        'youtube_video_id' => $job->youtube_video_id,
+                    ]);
+                }
+            }
+
+            $continued = DB::transaction(function () use (
+                $subtitleJobId,
+                $runId,
+                $audio,
+                $audioStartedAtMs,
+                $inlineDirect,
+                $chunkPlan,
+                $prefetchedChunk0Payload,
+            ): bool {
                 $currentJob = $this->lockRunningJob($subtitleJobId, $runId);
 
                 if (! $currentJob instanceof SubtitleJob) {
@@ -188,7 +232,23 @@ class SubtitleGenerationPipeline
                         $chunkPlan,
                         $chunkJobs,
                     );
-                    DB::afterCommit(function () use ($currentJob): void {
+                    if ($prefetchedChunk0Payload !== null) {
+                        $firstChunkJob = $chunkJobs[0];
+                        $this->artifacts->putTranscriptChunk(
+                            job: $currentJob,
+                            chunkIndex: 0,
+                            chunkCount: count($chunkJobs),
+                            payload: $prefetchedChunk0Payload,
+                            audioStartSeconds: $firstChunkJob->audioStartSeconds,
+                            nominalStartSeconds: $firstChunkJob->nominalStartSeconds,
+                            nominalEndSeconds: $firstChunkJob->nominalEndSeconds,
+                            nextAudioStartSeconds: $firstChunkJob->nextAudioStartSeconds,
+                        );
+                    }
+                    DB::afterCommit(function () use ($currentJob, $prefetchedChunk0Payload): void {
+                        if ($prefetchedChunk0Payload !== null) {
+                            $this->publishTranscribedPrefix($currentJob->id, $currentJob->run_id);
+                        }
                         $this->dispatchPlannedTranscription($currentJob);
                         app(SubtitleJobEventBus::class)->publish($currentJob->public_id);
                     });
@@ -369,6 +429,32 @@ class SubtitleGenerationPipeline
         $audio = $plan['audio'] === null ? null : new TemporaryAudioFile(...$plan['audio']);
         $chunkCount = count($plan['chunks']);
         $provider = $this->transcriptionProviderForJob($job);
+
+        $pendingSlices = [];
+        foreach (array_values($plan['chunks']) as $index => $bounds) {
+            $chunkIndex = is_int($bounds['chunkIndex'] ?? null) ? $bounds['chunkIndex'] : $index;
+            if ($this->artifacts->hasArtifact($job, SubtitleJobArtifactStore::TRANSCRIPT_CHUNK, $chunkIndex)) {
+                continue;
+            }
+            $pendingSlices[] = [
+                'chunkIndex' => $chunkIndex,
+                'audioStartSeconds' => (float) $bounds['audioStartSeconds'],
+                'nominalStartSeconds' => (float) $bounds['nominalStartSeconds'],
+                'nominalEndSeconds' => isset($bounds['nominalEndSeconds']) ? (float) $bounds['nominalEndSeconds'] : null,
+                'nextAudioStartSeconds' => isset($bounds['nextAudioStartSeconds']) ? (float) $bounds['nextAudioStartSeconds'] : null,
+                'audioEndSeconds' => isset($bounds['audioEndSeconds']) ? (float) $bounds['audioEndSeconds'] : null,
+            ];
+        }
+
+        if ($pendingSlices === []) {
+            MergeSubtitleTranscript::dispatch($job->id, $job->run_id, $plan['startedAtMs'])
+                ->onConnection(SubtitleQueue::batchConnection())
+                ->onQueue(SubtitleQueue::batchName());
+            $this->artifacts->putTranscriptionPlan($job, [...$plan, 'dispatched' => true]);
+
+            return;
+        }
+
         $useCohereBatches = ($job->transcription_provider ?: 'elevenlabs') === 'cohere_local'
             && $provider instanceof CohereLocalTranscriptionService
             && $provider->supportsDirectAudioSlices()
@@ -376,23 +462,13 @@ class SubtitleGenerationPipeline
             && $chunkCount > 1;
 
         if ($useCohereBatches) {
-            $normalizedSlices = [];
-            foreach (array_values($plan['chunks']) as $index => $bounds) {
-                $chunkIndex = is_int($bounds['chunkIndex'] ?? null) ? $bounds['chunkIndex'] : $index;
-                $normalizedSlices[] = [
-                    'chunkIndex' => $chunkIndex,
-                    'audioStartSeconds' => (float) $bounds['audioStartSeconds'],
-                    'nominalStartSeconds' => (float) $bounds['nominalStartSeconds'],
-                    'nominalEndSeconds' => isset($bounds['nominalEndSeconds']) ? (float) $bounds['nominalEndSeconds'] : null,
-                    'nextAudioStartSeconds' => isset($bounds['nextAudioStartSeconds']) ? (float) $bounds['nextAudioStartSeconds'] : null,
-                    'audioEndSeconds' => isset($bounds['audioEndSeconds']) ? (float) $bounds['audioEndSeconds'] : null,
-                ];
-            }
+            $chain = [];
+            $tailSlices = $pendingSlices;
 
-            // Always run opening chunk 0 solo first so first-cue latency is never blocked behind tail batches.
-            $first = $normalizedSlices[0];
-            $chain = [
-                new TranscribeSubtitleAudioChunk(
+            // Always run opening chunk 0 solo first when still pending so first-cue latency is never blocked behind tail batches.
+            if ($pendingSlices[0]['chunkIndex'] === 0) {
+                $first = $pendingSlices[0];
+                $chain[] = new TranscribeSubtitleAudioChunk(
                     subtitleJobId: $job->id,
                     chunkIndex: $first['chunkIndex'],
                     chunkCount: $chunkCount,
@@ -403,11 +479,12 @@ class SubtitleGenerationPipeline
                     nominalEndSeconds: $first['nominalEndSeconds'],
                     nextAudioStartSeconds: $first['nextAudioStartSeconds'],
                     audioEndSeconds: $first['audioEndSeconds'],
-                ),
-            ];
+                );
+                $tailSlices = array_slice($pendingSlices, 1);
+            }
 
             $batchSize = $provider->batchSize();
-            foreach (array_chunk(array_slice($normalizedSlices, 1), $batchSize) as $group) {
+            foreach (array_chunk($tailSlices, $batchSize) as $group) {
                 $allBounded = count($group) > 1
                     && count(array_filter($group, static fn (array $slice): bool => $slice['audioEndSeconds'] !== null)) === count($group);
                 if ($allBounded) {
@@ -436,7 +513,7 @@ class SubtitleGenerationPipeline
                 }
             }
 
-            // Chain [chunk 0, tail batch 1, tail batch 2, ...] inside the transcription batch so chunk 0
+            // Chain [chunk 0 (if pending), tail batch 1, tail batch 2, ...] inside the transcription batch so chunk 0
             // runs first without competing for the single local GPU while prefix analysis fans out in parallel.
             $this->batchDispatcher->dispatchTranscription($job, [$chain], $plan['startedAtMs']);
             $this->artifacts->putTranscriptionPlan($job, [...$plan, 'dispatched' => true]);
@@ -445,14 +522,18 @@ class SubtitleGenerationPipeline
         }
 
         $chunks = [];
-        foreach ($plan['chunks'] as $index => $bounds) {
-            $chunkIndex = is_int($bounds['chunkIndex'] ?? null) ? $bounds['chunkIndex'] : $index;
-            $chunkPayload = $bounds;
-            unset($chunkPayload['chunkIndex']);
+        foreach ($pendingSlices as $slice) {
             $chunks[] = new TranscribeSubtitleAudioChunk(
-                ...$chunkPayload,
-                subtitleJobId: $job->id, chunkIndex: $chunkIndex, chunkCount: $chunkCount,
-                runId: $job->run_id, chunkAudio: $audio,
+                subtitleJobId: $job->id,
+                chunkIndex: $slice['chunkIndex'],
+                chunkCount: $chunkCount,
+                runId: $job->run_id,
+                chunkAudio: $audio,
+                audioStartSeconds: $slice['audioStartSeconds'],
+                nominalStartSeconds: $slice['nominalStartSeconds'],
+                nominalEndSeconds: $slice['nominalEndSeconds'],
+                nextAudioStartSeconds: $slice['nextAudioStartSeconds'],
+                audioEndSeconds: $slice['audioEndSeconds'],
             );
         }
         // A crash after publishing may replay this batch; chunk locks and artifacts
