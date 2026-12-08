@@ -61,14 +61,14 @@ class StreamingHotPathOrchestrator
             return false;
         }
 
-        return $hasBrowserCaptions
-            || $hasCachedTranscript
-            || ($job->transcription_provider === 'cohere_local');
+        return $hasBrowserCaptions || $hasCachedTranscript;
     }
 
     /**
-     * Execute acquire -> transcribe -> local NLP -> compact translation -> ready track
-     * within one worker invocation with zero intermediate queue hops.
+     * Execute single-batch instant sources (browser captions or cached transcript)
+     * within one worker invocation with zero intermediate queue hops. Multi-batch
+     * runs and audio transcription hand off to the parallel pipeline so progressive
+     * first-cue delivery and parallel translation workers stay active.
      */
     public function execute(
         SubtitleJob $job,
@@ -104,6 +104,19 @@ class StreamingHotPathOrchestrator
                 throw SubtitleProcessingException::transcriptionFailed('No speech was found in this video.', [
                     'reason' => 'no_speech',
                 ]);
+            }
+
+            $needsRemoteTranslation = $job->include_translation && $job->source_language !== $job->target_language;
+            $plannedBatches = $this->artifacts->batchPlan($draftCues, $job, forPlayback: true);
+            if ($needsRemoteTranslation && count($plannedBatches) > 1) {
+                // Hand off multi-batch work so subtitle-batch workers translate in parallel.
+                $shouldCleanupWorkspace = false;
+
+                return false;
+            }
+
+            if ($cached instanceof CachedVideoTranscript && ! $hasBrowserCaptions) {
+                $this->telemetry->recordTranscriptCacheHit($job);
             }
 
             $initialized = DB::transaction(function () use ($job, $runId, $transcript, $draftCues, $durationSeconds): ?SubtitleJob {
@@ -259,8 +272,6 @@ class StreamingHotPathOrchestrator
         }
 
         if ($cached instanceof CachedVideoTranscript) {
-            $this->telemetry->recordTranscriptCacheHit($job);
-
             return [
                 $this->transcriptCache->transcript($cached),
                 (int) $cached->audio_duration_seconds,

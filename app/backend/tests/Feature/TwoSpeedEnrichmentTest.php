@@ -18,6 +18,7 @@ use App\Services\Transcription\TimestampedTranscript;
 use App\Services\Transcription\TimestampedTranscriptSegment;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Tests\TestCase;
 
@@ -234,5 +235,48 @@ class TwoSpeedEnrichmentTest extends TestCase
 
         $this->assertSame("The days are sad when you're gone", $result->cues[0]['translatedText']);
         $this->assertSame('ḥazīn il-wagt fī ghiyābik', $result->cues[0]['romanization']);
+    }
+
+    public function test_speed_1_calls_sidecar_nlp_once_per_batch_without_per_cue_romanization_retries(): void
+    {
+        config([
+            'subtitles.two_speed.sidecar_nlp_enabled' => true,
+            'subtitles.two_speed.sidecar_nlp_in_tests' => true,
+            'subtitles.cohere.url' => 'http://127.0.0.1:8787',
+        ]);
+
+        Http::fake([
+            '127.0.0.1:8787/v1/nlp/prepare' => Http::response([
+                'cues' => [
+                    ['cueId' => 'cue-0001', 'index' => 0, 'tokens' => [['index' => 0, 'text' => 'مرحبا']]],
+                    ['cueId' => 'cue-0002', 'index' => 1, 'tokens' => [['index' => 0, 'text' => 'أهلا']]],
+                    ['cueId' => 'cue-0003', 'index' => 2, 'tokens' => [['index' => 0, 'text' => 'شكرا']]],
+                ],
+            ]),
+        ]);
+
+        $job = SubtitleJob::factory()->create([
+            'source_language' => 'auto',
+            'detected_source_language' => 'ara',
+            'target_language' => 'eng',
+            'status' => 'running',
+            'stage' => 'tokenizing',
+            'include_romanization' => true,
+            'include_translation' => true,
+        ]);
+
+        CompactTranslationAgent::fake([
+            "0\tHello\tmarḥaba\n1\tWelcome\tahlan\n2\tThanks\tshukran\n",
+        ]);
+
+        $result = app(SubtitleRefinementPipeline::class)->buildFastCues($job, [
+            ['cueId' => 'cue-0001', 'index' => 0, 'startMs' => 0, 'endMs' => 1000, 'sourceText' => 'مرحبا', 'translatedText' => '', 'tokens' => []],
+            ['cueId' => 'cue-0002', 'index' => 1, 'startMs' => 1000, 'endMs' => 2000, 'sourceText' => 'أهلا', 'translatedText' => '', 'tokens' => []],
+            ['cueId' => 'cue-0003', 'index' => 2, 'startMs' => 2000, 'endMs' => 3000, 'sourceText' => 'شكرا', 'translatedText' => '', 'tokens' => []],
+        ]);
+
+        Http::assertSentCount(1);
+        $this->assertSame('marḥaba', $result->cues[0]['romanization']);
+        $this->assertSame('shukran', $result->cues[2]['romanization']);
     }
 }

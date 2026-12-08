@@ -12,16 +12,18 @@ class LocalCueRomanizer
 {
     private const CIRCUIT_KEY = 'cohere_sidecar_nlp_circuit_open';
 
-    public function romanize(string $sourceText, string $language): ?string
+    public function romanize(string $sourceText, string $language, bool $allowSidecar = true): ?string
     {
         $cleaned = SubtitleText::collapseWhitespace($sourceText);
         if ($cleaned === '' || ! SubtitleText::hasNonLatinCues([['sourceText' => $cleaned]])) {
             return null;
         }
 
-        $sidecarResult = $this->romanizeViaSidecar($cleaned, $language);
-        if ($sidecarResult !== null) {
-            return $sidecarResult;
+        if ($allowSidecar) {
+            $sidecarResult = $this->romanizeViaSidecar($cleaned, $language);
+            if ($sidecarResult !== null) {
+                return $sidecarResult;
+            }
         }
 
         // ICU Any-Latin transliterates Han characters as Mandarin Pinyin (wrong for

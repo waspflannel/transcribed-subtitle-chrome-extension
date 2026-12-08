@@ -306,6 +306,10 @@ def test_transformers_backend_transcribe_pcm_handles_words_and_silence() -> None
     assert silent_processor.aligned_called is False
     assert silent_result == {"language_code": "jpn", "language_probability": 0.99, "words": []}
 
+    # Empty/silent decode in auto mode must not vote for English.
+    auto_silent = backend.transcribe_pcm(wav_bytes, 16000, "auto", True)
+    assert auto_silent == {"language_code": "auto", "language_probability": 0.0, "words": []}
+
 
 def test_normalize_cohere_output_infers_script_language_in_auto_mode() -> None:
     from cohere_asr.transcriber import normalize_cohere_output

@@ -21,7 +21,12 @@ final class ChildProcessEnvironment
      */
     public static function isolated(string $tempDirectory, array $variables = []): array
     {
-        File::ensureDirectoryExists($tempDirectory, 0700);
+        if (! is_dir($tempDirectory)) {
+            @mkdir($tempDirectory, 0700, true);
+        }
+        if (! is_dir($tempDirectory)) {
+            File::ensureDirectoryExists($tempDirectory, 0700);
+        }
 
         $environment = array_fill_keys(array_keys($_ENV + $_SERVER + getenv()), false);
 

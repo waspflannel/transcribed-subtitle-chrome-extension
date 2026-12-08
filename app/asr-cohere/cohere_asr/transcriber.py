@@ -224,10 +224,11 @@ class TransformersCohereBackend:
         import torch
 
         audio_array, _decoded_rate = _wav_bytes_to_float32_array(pcm_audio)
+        is_auto_lang = language is None or language.strip().lower() in ("", "auto")
         if getattr(audio_array, "size", len(audio_array)) == 0:
             return {
-                "language_code": to_catalog_language(language),
-                "language_probability": 0.99,
+                "language_code": "auto" if is_auto_lang else to_catalog_language(language),
+                "language_probability": 0.0 if is_auto_lang else 0.99,
                 "words": [],
             }
 
@@ -250,8 +251,8 @@ class TransformersCohereBackend:
             transcripts = [transcripts]
         if not any(isinstance(text, str) and text.strip() for text in transcripts):
             return {
-                "language_code": to_catalog_language(language),
-                "language_probability": 0.99,
+                "language_code": "auto" if is_auto_lang else to_catalog_language(language),
+                "language_probability": 0.0 if is_auto_lang else 0.99,
                 "words": [],
             }
 
@@ -534,20 +535,22 @@ class CohereTranscriberService:
         resolved = self.validate_audio_path(audio_path)
         self.validate_slice(start_seconds, end_seconds)
 
+        loop = asyncio.get_running_loop()
+        if self.backend.backend_name == "mock" and Path(resolved).read_bytes().startswith(b"fake"):
+            pcm = b"mock-pcm"
+        else:
+            # Decode on CPU outside the GPU semaphore so incoming slices overlap with inference.
+            pcm = await loop.run_in_executor(
+                None,
+                _decode_slice_to_wav_bytes,
+                resolved,
+                start_seconds,
+                end_seconds,
+                self.ffmpeg_binary,
+            )
+
         async with self._semaphore:
             self._switch_model_if_needed(model_variant)
-            loop = asyncio.get_running_loop()
-            if self.backend.backend_name == "mock" and Path(resolved).read_bytes().startswith(b"fake"):
-                pcm = b"mock-pcm"
-            else:
-                pcm = await loop.run_in_executor(
-                    None,
-                    _decode_slice_to_wav_bytes,
-                    resolved,
-                    start_seconds,
-                    end_seconds,
-                    self.ffmpeg_binary,
-                )
             return await loop.run_in_executor(
                 None,
                 self.backend.transcribe_pcm,

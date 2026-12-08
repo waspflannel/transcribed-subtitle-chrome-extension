@@ -9,7 +9,10 @@ use App\Models\SubtitleJob;
 use App\Services\Subtitles\ProviderAdmission;
 use App\Services\Subtitles\ProviderExceptionPolicy;
 use App\Services\Text\SubtitleText;
+use Illuminate\Support\Facades\Log;
+use Laravel\Ai\Streaming\Events\StreamEnd;
 use Laravel\Ai\Streaming\Events\TextDelta;
+use Laravel\Ai\Streaming\Events\TextEnd;
 use Throwable;
 
 class StreamingCompactTranslationService
@@ -61,6 +64,7 @@ class StreamingCompactTranslationService
         $translations = [];
         $validIndexes = array_flip(array_map(static fn (array $cue): int => (int) $cue['index'], $cues));
         $buffer = '';
+        $startedAtMs = (int) floor(microtime(true) * 1000);
 
         try {
             app(ProviderAdmission::class)->run($selection->provider, $job, function () use (
@@ -80,7 +84,14 @@ class StreamingCompactTranslationService
                     model: $selection->model,
                 );
 
+                $endedEarly = false;
                 foreach ($stream as $event) {
+                    if ($event instanceof TextEnd || $event instanceof StreamEnd) {
+                        // Stop once output text ends instead of waiting for HTTP keep-alive EOF.
+                        $endedEarly = true;
+                        break;
+                    }
+
                     $delta = $event instanceof TextDelta ? $event->delta : (is_string($event) ? $event : '');
                     if ($delta === '') {
                         continue;
@@ -95,7 +106,7 @@ class StreamingCompactTranslationService
                     }
                 }
 
-                if ($stream->text !== null && $translations === [] && trim($buffer) === '') {
+                if (! $endedEarly && isset($stream->text) && $translations === [] && trim($buffer) === '') {
                     $buffer = $stream->text;
                 }
             });
@@ -110,6 +121,16 @@ class StreamingCompactTranslationService
         foreach (preg_split('/\R/u', trim($buffer)) ?: [] as $remainingLine) {
             $this->consumeLine(trim($remainingLine), $validIndexes, $translations, $onCueTranslated, $includeRomanization, $onCueRomanized);
         }
+
+        Log::info('backend.compact_translation_completed', [
+            'job_id' => $job->public_id,
+            'provider' => $selection->provider,
+            'model' => $selection->model,
+            'cue_count' => count($validIndexes),
+            'received_count' => count($translations),
+            'include_romanization' => $includeRomanization,
+            'duration_ms' => max(0, (int) floor(microtime(true) * 1000) - $startedAtMs),
+        ]);
 
         if (count($translations) < count($validIndexes)) {
             throw SubtitleProcessingException::enrichmentFailed(

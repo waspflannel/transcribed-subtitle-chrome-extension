@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Ai\Agents\CompactTranslationAgent;
 use App\Jobs\AnalyzeSubtitleCueBatch;
+use App\Jobs\MergeSubtitleTranscript;
 use App\Jobs\RefineSubtitleTrackJob;
 use App\Jobs\TranscribeSubtitleAudioChunk;
 use App\Models\CachedVideoTranscript;
@@ -16,6 +17,7 @@ use App\Services\Transcription\TimestampedTranscript;
 use App\Services\Transcription\TimestampedTranscriptSegment;
 use App\Services\Transcription\VideoTranscriptCache;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
@@ -65,11 +67,9 @@ class StreamingHotPathOrchestratorTest extends TestCase
         parent::tearDown();
     }
 
-    public function test_cohere_hot_path_completes_in_one_worker_without_intermediate_queue_jobs(): void
+    public function test_cohere_local_uses_parallel_chunk_pipeline_with_progressive_streaming(): void
     {
         Queue::fake([
-            TranscribeSubtitleAudioChunk::class,
-            AnalyzeSubtitleCueBatch::class,
             RefineSubtitleTrackJob::class,
         ]);
 
@@ -153,8 +153,11 @@ class StreamingHotPathOrchestratorTest extends TestCase
             ->assertJsonPath('refinementStatus', 'refining')
             ->assertJsonPath('track.cues.0.translatedText', 'Hello everyone thank you');
 
-        Queue::assertNotPushed(TranscribeSubtitleAudioChunk::class);
-        Queue::assertNotPushed(AnalyzeSubtitleCueBatch::class);
+        // Parallel chunk pipeline records chunk-level transcription events rather than single-worker hot-path.
+        $this->assertDatabaseHas('subtitle_job_events', [
+            'subtitle_job_id' => $job->id,
+            'event' => 'provider.transcription_chunk_completed',
+        ]);
         Queue::assertPushed(RefineSubtitleTrackJob::class);
 
         $this->assertDatabaseHas('cached_video_transcripts', [
@@ -163,6 +166,54 @@ class StreamingHotPathOrchestratorTest extends TestCase
         ]);
         $cachedEntry = CachedVideoTranscript::query()->where('youtube_video_id', 'dQw4w9WgXcQ')->firstOrFail();
         $this->assertStringContainsString('cohere_local', (string) $cachedEntry->transcription_model);
+    }
+
+    public function test_multi_batch_cached_transcript_hands_off_to_parallel_analysis_batches(): void
+    {
+        Queue::fake([
+            MergeSubtitleTranscript::class,
+            RefineSubtitleTrackJob::class,
+        ]);
+
+        $audioSource = Mockery::mock(YouTubeAudioSource::class);
+        $audioSource->shouldNotReceive('acquire');
+        $this->app->instance(YouTubeAudioSource::class, $audioSource);
+
+        $segments = [];
+        for ($i = 0; $i < 8; $i++) {
+            $start = $i * 6.0;
+            $segments[] = new TimestampedTranscriptSegment($start, $start + 4.0, "Ligne numéro {$i} avec assez de texte.");
+        }
+
+        app(VideoTranscriptCache::class)->store(
+            youtubeVideoId: '9bZkp7q19f0',
+            requestedSourceLanguage: 'fra',
+            transcript: new TimestampedTranscript(
+                language: 'fra',
+                durationSeconds: 48.0,
+                segments: $segments,
+                webVtt: "WEBVTT\n\n00:00:00.000 --> 00:00:04.000\nLigne numéro 0\n",
+            ),
+            audioDurationSeconds: 48,
+            ingestionMode: 'upload',
+            transcriptionProvider: 'cohere_local',
+            transcriptionModel: 'cohere-transcribe-2.0-nano',
+        );
+
+        $this->withHeaders(['X-Extension-Install-Id' => '11111111-1111-4111-8111-111111111111'])
+            ->postJson('/v1/subtitle-jobs', [
+                'youtubeVideoId' => '9bZkp7q19f0',
+                'youtubeUrl' => 'https://www.youtube.com/watch?v=9bZkp7q19f0',
+                'sourceLanguage' => 'fra',
+                'targetLanguage' => 'eng',
+                'transcriptionProvider' => 'cohere_local',
+                'transcriptionModel' => 'cohere-transcribe-2.0-nano',
+                'aiProvider' => 'openai',
+                'includeRomanization' => false,
+                'includeTranslation' => true,
+            ])->assertStatus(202);
+
+        Queue::assertPushed(MergeSubtitleTranscript::class);
     }
 
     public function test_browser_captions_hot_path_and_cached_transcript_reuse_across_target_languages(): void

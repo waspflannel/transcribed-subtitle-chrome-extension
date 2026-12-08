@@ -62,7 +62,7 @@ class SubtitleRefinementPipeline
             if ($job->include_romanization && SubtitleText::hasNonLatinCues([$cue])) {
                 $romanization = is_string($prepared['romanization'] ?? null) && $prepared['romanization'] !== ''
                     ? $prepared['romanization']
-                    : $this->romanizer->romanize($sourceText, $language);
+                    : $this->romanizer->romanize($sourceText, $language, allowSidecar: $prepared === null);
                 if ($romanization !== null) {
                     $cue['romanization'] = $romanization;
                 } else {

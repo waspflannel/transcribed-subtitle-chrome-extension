@@ -677,6 +677,7 @@ class SubtitleGenerationPipeline
             $this->telemetry->recordFirstCueAvailable($job);
             MergeSubtitleTranscript::dispatch($job->id, $job->run_id, $this->telemetry->currentTimeMs())
                 ->onQueue(SubtitleQueue::batchName())->afterCommit();
+            DB::afterCommit(fn () => app(SubtitleJobEventBus::class)->publish($job->public_id));
         }, attempts: 5);
     }
 

@@ -56,7 +56,7 @@ final class ProviderAdmission
             return max(1, (int) config('subtitles.providers.local_transcription_concurrency', 1));
         }
         if ($provider === 'cohere_local') {
-            return max(1, (int) config('subtitles.providers.local_transcription_concurrency', 1));
+            return max(1, (int) config('subtitles.cohere.max_inflight', 4));
         }
 
         return null;
