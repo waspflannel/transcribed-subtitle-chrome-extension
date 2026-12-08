@@ -24,6 +24,9 @@ param(
     [ValidateRange(1, 65535)][int]$LocalFastTranslatorPort = 8788,
     [string]$LocalFastTranslatorBin,
     [string]$LocalFastTranslatorModelPath,
+    [string]$LocalFastTranslatorDraftModelPath,
+    [ValidateRange(1, 16)][int]$LocalFastTranslatorDraftMax = 6,
+    [string]$LocalFastTranslatorTokenizerPath,
     [switch]$DryRun
 )
 
@@ -436,7 +439,7 @@ function Resolve-LocalFastTranslatorConfig {
 
     $modelName = Get-BackendEnvValue -Key 'SUBTITLE_LOCAL_FAST_TRANSLATION_MODEL'
     if (-not $modelName) {
-        $modelName = 'Qwen3-1.7B-Q4_K_M'
+        $modelName = 'Qwen3-14B-Q4_K_M'
     }
     $ggufFileName = if ($modelName.EndsWith('.gguf', [StringComparison]::OrdinalIgnoreCase)) { $modelName } else { "$modelName.gguf" }
 
@@ -446,16 +449,17 @@ function Resolve-LocalFastTranslatorConfig {
         Get-BackendEnvValue -Key 'SUBTITLE_LOCAL_FAST_TRANSLATION_MODEL_PATH'
     }
 
+    $binDir = Split-Path -Parent $bin
+    $engineRoot = $null
+    if ($binDir) {
+        $targetDir = Split-Path -Parent $binDir
+        if ($targetDir) {
+            $engineRoot = Split-Path -Parent $targetDir
+        }
+    }
+
     $candidateHints = @()
     if (-not $modelPath) {
-        $binDir = Split-Path -Parent $bin
-        $engineRoot = $null
-        if ($binDir) {
-            $targetDir = Split-Path -Parent $binDir
-            if ($targetDir) {
-                $engineRoot = Split-Path -Parent $targetDir
-            }
-        }
         if ($engineRoot) {
             $candidateHints += (Join-Path $engineRoot "models\$ggufFileName")
         }
@@ -470,12 +474,66 @@ function Resolve-LocalFastTranslatorConfig {
 
     $modelHint = if ($modelPath) { $modelPath } elseif ($candidateHints.Count -gt 0) { $candidateHints[0] } else { "C:\inference-engine\models\$ggufFileName" }
 
+    $tokenizerPath = if (-not [string]::IsNullOrWhiteSpace($LocalFastTranslatorTokenizerPath)) {
+        $LocalFastTranslatorTokenizerPath.Trim()
+    } else {
+        $fromEnv = Get-BackendEnvValue -Key 'SUBTITLE_LOCAL_FAST_TRANSLATION_TOKENIZER_PATH'
+        if ($fromEnv) {
+            $fromEnv
+        } elseif ($engineRoot -and (Test-Path -LiteralPath (Join-Path $engineRoot 'models\tokenizer.json'))) {
+            Join-Path $engineRoot 'models\tokenizer.json'
+        } elseif ($modelPath) {
+            $siblingTokenizer = Join-Path (Split-Path -Parent $modelPath) 'tokenizer.json'
+            if (Test-Path -LiteralPath $siblingTokenizer) { $siblingTokenizer } else { $null }
+        } else {
+            $null
+        }
+    }
+
+    $draftModelPath = if (-not [string]::IsNullOrWhiteSpace($LocalFastTranslatorDraftModelPath)) {
+        $LocalFastTranslatorDraftModelPath.Trim()
+    } else {
+        $fromEnv = Get-BackendEnvValue -Key 'SUBTITLE_LOCAL_FAST_TRANSLATION_DRAFT_MODEL_PATH'
+        if ($fromEnv) {
+            $fromEnv
+        } elseif ($modelHint -match 'Qwen3-14B') {
+            $defaultDraftCandidates = @()
+            if ($engineRoot) {
+                $defaultDraftCandidates += (Join-Path $engineRoot 'models\dspark-qwen3-14b-block7\model.safetensors')
+            }
+            if ($modelPath) {
+                $defaultDraftCandidates += (Join-Path (Split-Path -Parent $modelPath) 'dspark-qwen3-14b-block7\model.safetensors')
+            }
+            $defaultDraftCandidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+        } else {
+            $null
+        }
+    }
+
+    $draftMax = $LocalFastTranslatorDraftMax
+    if (-not $PSBoundParameters.ContainsKey('LocalFastTranslatorDraftMax')) {
+        $envDraftMax = Get-BackendEnvValue -Key 'SUBTITLE_LOCAL_FAST_TRANSLATION_DRAFT_MAX'
+        if ($envDraftMax -and ($envDraftMax -as [int]) -gt 0) {
+            $draftMax = [int]$envDraftMax
+        }
+    }
+
+    $vramCapMb = $null
+    $envVramCap = Get-BackendEnvValue -Key 'SUBTITLE_LOCAL_FAST_TRANSLATION_VRAM_CAP_MB'
+    if ($envVramCap -and ($envVramCap -as [int]) -gt 0) {
+        $vramCapMb = [int]$envVramCap
+    }
+
     return [pscustomobject]@{
         Port = $resolvedPort
         Bin = $bin
         ModelName = $modelName
         ModelPath = $modelPath
         ModelHint = $modelHint
+        TokenizerPath = $tokenizerPath
+        DraftModelPath = $draftModelPath
+        DraftMax = $draftMax
+        VramCapMb = $vramCapMb
     }
 }
 
@@ -493,7 +551,10 @@ function Start-LocalFastTranslatorServer {
         return $null
     }
 
-    $manualCommand = '& "' + $cfg.Bin + '" --serve --host 127.0.0.1 --port ' + $cfg.Port + ' --model "' + $cfg.ModelHint + '"'
+    $manualCommand = '& "' + $cfg.Bin + '" --serve --host 127.0.0.1 --port ' + $cfg.Port + ' --ctx-size 4096 -ctk q8_0 -ctv q8_0 --model "' + $cfg.ModelHint + '"'
+    if ($cfg.DraftModelPath) {
+        $manualCommand += ' --draft-model "' + $cfg.DraftModelPath + '" --draft-max ' + $cfg.DraftMax
+    }
     if (-not (Test-Path -LiteralPath $cfg.Bin) -or -not $cfg.ModelPath -or -not (Test-Path -LiteralPath $cfg.ModelPath)) {
         if ($WithLocalFastTranslator) {
             throw "Local fast translator binary or model not found (bin: $($cfg.Bin), model: $($cfg.ModelHint)). Start manually with: $manualCommand"
@@ -506,7 +567,24 @@ function Start-LocalFastTranslatorServer {
     $stdout = Join-Path $RuntimeLogDir "local-fast-translator-$Timestamp.log"
     $stderr = Join-Path $RuntimeLogDir "local-fast-translator-$Timestamp.err.log"
     $workingDir = Split-Path -Parent $cfg.Bin
-    $args = @("--serve", "--host", "127.0.0.1", "--port", "$($cfg.Port)", "--ctx-size", "4096", "--model", ('"' + $cfg.ModelPath + '"'))
+    $args = @(
+        "--serve",
+        "--host", "127.0.0.1",
+        "--port", "$($cfg.Port)",
+        "--ctx-size", "4096",
+        "-ctk", "q8_0",
+        "-ctv", "q8_0",
+        "--model", ('"' + $cfg.ModelPath + '"')
+    )
+    if ($cfg.TokenizerPath -and (Test-Path -LiteralPath $cfg.TokenizerPath)) {
+        $args += @("--tokenizer", ('"' + $cfg.TokenizerPath + '"'))
+    }
+    if ($cfg.DraftModelPath -and (Test-Path -LiteralPath $cfg.DraftModelPath)) {
+        $args += @("--draft-model", ('"' + $cfg.DraftModelPath + '"'), "--draft-max", "$($cfg.DraftMax)")
+    }
+    if ($cfg.VramCapMb) {
+        $args += @("--vram-cap", "$($cfg.VramCapMb)")
+    }
 
     $prevPath = $env:PATH
     $torchLib = Join-Path $Root "app\asr-cohere\.venv\Lib\site-packages\torch\lib"

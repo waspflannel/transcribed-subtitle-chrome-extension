@@ -12,6 +12,11 @@ param(
     [switch]$WithLocalAsr,
     [ValidateRange(1, 65535)][int]$LocalAsrPort = 8787,
     [string]$LocalAsrModel = "cohere-transcribe-2.0-nano",
+    [switch]$WithLocalFastTranslator,
+    [ValidateRange(1, 65535)][int]$LocalFastTranslatorPort = 8788,
+    [string]$LocalFastTranslatorModelPath,
+    [string]$LocalFastTranslatorDraftModelPath,
+    [ValidateRange(1, 16)][int]$LocalFastTranslatorDraftMax = 6,
     [switch]$DryRun
 )
 
@@ -201,7 +206,28 @@ if ($DryRun) {
 
 Write-Host "Quick start: $dockerSummary, $backendSummary, $workerSummary."
 
-if ((-not $skipDocker) -or (-not $skipMigrate) -or (-not $skipBackend) -or (-not $skipWorkers) -or $WithLocalAsr) {
+function Test-QuickStartLocalFastTranslatorEnabled {
+    if ($WithLocalFastTranslator) {
+        return $true
+    }
+    $val = $env:SUBTITLE_LOCAL_FAST_TRANSLATION
+    if ([string]::IsNullOrWhiteSpace($val)) {
+        $envFile = Join-Path $Backend ".env"
+        if (Test-Path -LiteralPath $envFile) {
+            foreach ($line in Get-Content -LiteralPath $envFile) {
+                if ($line -match '^\s*SUBTITLE_LOCAL_FAST_TRANSLATION\s*=\s*(.*)\s*$') {
+                    $val = $Matches[1].Trim().Trim('"').Trim("'")
+                    break
+                }
+            }
+        }
+    }
+    return $val -in @('1', 'true', 'yes', 'on')
+}
+
+$needsLocalFastTranslator = $WithLocalFastTranslator -or ((Test-QuickStartLocalFastTranslatorEnabled) -and (-not (Test-LocalTcpPort -HostName '127.0.0.1' -Port $LocalFastTranslatorPort)))
+
+if ((-not $skipDocker) -or (-not $skipMigrate) -or (-not $skipBackend) -or (-not $skipWorkers) -or $WithLocalAsr -or $needsLocalFastTranslator) {
     $launcherArgs = @{
         Port = $Port
         GracefulWorkerShutdownSeconds = 1
@@ -218,6 +244,19 @@ if ((-not $skipDocker) -or (-not $skipMigrate) -or (-not $skipBackend) -or (-not
         $launcherArgs.LocalAsrPort = $LocalAsrPort
         if ($PSBoundParameters.ContainsKey('LocalAsrModel')) {
             $launcherArgs.LocalAsrModel = $LocalAsrModel
+        }
+    }
+    if ($WithLocalFastTranslator -or $needsLocalFastTranslator) {
+        $launcherArgs.WithLocalFastTranslator = $true
+        $launcherArgs.LocalFastTranslatorPort = $LocalFastTranslatorPort
+        if ($PSBoundParameters.ContainsKey('LocalFastTranslatorModelPath')) {
+            $launcherArgs.LocalFastTranslatorModelPath = $LocalFastTranslatorModelPath
+        }
+        if ($PSBoundParameters.ContainsKey('LocalFastTranslatorDraftModelPath')) {
+            $launcherArgs.LocalFastTranslatorDraftModelPath = $LocalFastTranslatorDraftModelPath
+        }
+        if ($PSBoundParameters.ContainsKey('LocalFastTranslatorDraftMax')) {
+            $launcherArgs.LocalFastTranslatorDraftMax = $LocalFastTranslatorDraftMax
         }
     }
     if (-not $FullWorkers) {

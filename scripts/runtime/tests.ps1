@@ -43,6 +43,7 @@ if ($CommandArgs -contains 'subtitles:runtime-check') {
         }
         if ($Name -in @('npm', 'npm.cmd')) { return [pscustomobject]@{ Source = $fakeNpm } }
         if ($Name -eq 'php') { return [pscustomobject]@{ Source = $fakePhp } }
+        if ($Name -eq 'nvrtc64_*.dll') { return $null }
         throw "Unexpected command discovery: $Name"
     }
     function Get-CimInstance {
@@ -257,6 +258,25 @@ if ($CommandArgs -contains 'subtitles:runtime-check') {
     $devCaddyfile = Get-Content -LiteralPath (Join-Path $repoRoot 'app/backend/docker/frankenphp/Caddyfile') -Raw
     Assert-Runtime ($devCaddyfile -match ':8001' -and $devCaddyfile -match 'root \* /app/public' -and $devCaddyfile -match 'php_server') 'Local FrankenPHP Caddyfile must serve /app/public on :8001.'
     Assert-Runtime ($devCaddyfile -match 'not path /v1/subtitle-jobs/\*/events' -and $devCaddyfile -notmatch '(?m)^\s*worker\s+') 'Local FrankenPHP Caddyfile must run classic mode (no worker directive) and exclude SSE events from compression.'
+
+    # 5) Local fast translator defaults to Qwen3-14B-Q4_K_M + DSpark speculative decoding when present.
+    Reset-Fixture
+    $fakeEngineRoot = Join-Path $fixture 'inference-engine'
+    $fakeJinference = Join-Path $fakeEngineRoot 'target/release/jinference.exe'
+    $fakeModel14B = Join-Path $fakeEngineRoot 'models/Qwen3-14B-Q4_K_M.gguf'
+    $fakeTokenizer = Join-Path $fakeEngineRoot 'models/tokenizer.json'
+    $fakeDspark = Join-Path $fakeEngineRoot 'models/dspark-qwen3-14b-block7/model.safetensors'
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $fakeJinference), (Split-Path -Parent $fakeModel14B), (Split-Path -Parent $fakeDspark) | Out-Null
+    'fake-bin' | Set-Content -LiteralPath $fakeJinference
+    'fake-gguf' | Set-Content -LiteralPath $fakeModel14B
+    '{}' | Set-Content -LiteralPath $fakeTokenizer
+    'fake-dspark' | Set-Content -LiteralPath $fakeDspark
+    & (Join-Path $runtime 'start-local-backend-workers.ps1') -Php $fakePhp -SkipDocker -SkipMigrate -SkipBackend -SkipWorkers -WithLocalFastTranslator -LocalFastTranslatorPort 18788 -LocalFastTranslatorBin $fakeJinference
+    Assert-Runtime ($global:StartedIds.Count -eq 1) "Expected 1 local fast translator process, got $($global:StartedIds.Count)."
+    $translatorCmd = $global:FakeProcesses[$global:StartedIds[0]].CommandLine
+    Assert-Runtime ($translatorCmd -match '--serve' -and $translatorCmd -match '--ctx-size 4096' -and $translatorCmd -match '-ctk q8_0' -and $translatorCmd -match '-ctv q8_0') "Local fast translator missing expected serve/KV args: $translatorCmd"
+    Assert-Runtime ($translatorCmd -match 'Qwen3-14B-Q4_K_M\.gguf' -and $translatorCmd -match 'tokenizer\.json') "Local fast translator did not default to Qwen3-14B-Q4_K_M.gguf and tokenizer.json: $translatorCmd"
+    Assert-Runtime ($translatorCmd -match '--draft-model' -and $translatorCmd -match 'dspark-qwen3-14b-block7\\model\.safetensors' -and $translatorCmd -match '--draft-max 6') "Local fast translator did not auto-wire DSpark draft model: $translatorCmd"
 
     Write-Host 'Runtime ownership, skip flags, dry-run, port, worker caps, quick-start, FrankenPHP Docker, and PHP resolver checks passed.'
 } finally {
