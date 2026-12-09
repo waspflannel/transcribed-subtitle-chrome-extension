@@ -716,7 +716,6 @@ function Start-LocalHyTranslatorServer {
         model = $cfg.ModelName
         stdout = $stdout
         stderr = $stderr
-        startedAtUtc = (Get-Date).ToUniversalTime().ToString('o')
     }
 }
 
