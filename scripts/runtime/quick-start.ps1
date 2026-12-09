@@ -17,6 +17,9 @@ param(
     [string]$LocalFastTranslatorModelPath,
     [string]$LocalFastTranslatorDraftModelPath,
     [ValidateRange(1, 16)][int]$LocalFastTranslatorDraftMax = 6,
+    [switch]$WithLocalHyTranslator,
+    [ValidateRange(1, 65535)][int]$LocalHyTranslatorPort = 8789,
+    [string]$LocalHyTranslatorModelPath,
     [switch]$DryRun
 )
 
@@ -227,7 +230,28 @@ function Test-QuickStartLocalFastTranslatorEnabled {
 
 $needsLocalFastTranslator = $WithLocalFastTranslator -or ((Test-QuickStartLocalFastTranslatorEnabled) -and (-not (Test-LocalTcpPort -HostName '127.0.0.1' -Port $LocalFastTranslatorPort)))
 
-if ((-not $skipDocker) -or (-not $skipMigrate) -or (-not $skipBackend) -or (-not $skipWorkers) -or $WithLocalAsr -or $needsLocalFastTranslator) {
+function Test-QuickStartLocalHyTranslatorEnabled {
+    if ($WithLocalHyTranslator) {
+        return $true
+    }
+    $val = $env:SUBTITLE_LOCAL_HY_TRANSLATION
+    if ([string]::IsNullOrWhiteSpace($val)) {
+        $envFile = Join-Path $Backend ".env"
+        if (Test-Path -LiteralPath $envFile) {
+            foreach ($line in Get-Content -LiteralPath $envFile) {
+                if ($line -match '^\s*SUBTITLE_LOCAL_HY_TRANSLATION\s*=\s*(.*)\s*$') {
+                    $val = $Matches[1].Trim().Trim('"').Trim("'")
+                    break
+                }
+            }
+        }
+    }
+    return $val -in @('1', 'true', 'yes', 'on')
+}
+
+$needsLocalHyTranslator = $WithLocalHyTranslator -or ((Test-QuickStartLocalHyTranslatorEnabled) -and (-not (Test-LocalTcpPort -HostName '127.0.0.1' -Port $LocalHyTranslatorPort)))
+
+if ((-not $skipDocker) -or (-not $skipMigrate) -or (-not $skipBackend) -or (-not $skipWorkers) -or $WithLocalAsr -or $needsLocalFastTranslator -or $needsLocalHyTranslator) {
     $launcherArgs = @{
         Port = $Port
         GracefulWorkerShutdownSeconds = 1
@@ -257,6 +281,13 @@ if ((-not $skipDocker) -or (-not $skipMigrate) -or (-not $skipBackend) -or (-not
         }
         if ($PSBoundParameters.ContainsKey('LocalFastTranslatorDraftMax')) {
             $launcherArgs.LocalFastTranslatorDraftMax = $LocalFastTranslatorDraftMax
+        }
+    }
+    if ($WithLocalHyTranslator -or $needsLocalHyTranslator) {
+        $launcherArgs.WithLocalHyTranslator = $true
+        $launcherArgs.LocalHyTranslatorPort = $LocalHyTranslatorPort
+        if ($PSBoundParameters.ContainsKey('LocalHyTranslatorModelPath')) {
+            $launcherArgs.LocalHyTranslatorModelPath = $LocalHyTranslatorModelPath
         }
     }
     if (-not $FullWorkers) {

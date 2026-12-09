@@ -27,6 +27,9 @@ param(
     [string]$LocalFastTranslatorDraftModelPath,
     [ValidateRange(1, 16)][int]$LocalFastTranslatorDraftMax = 6,
     [string]$LocalFastTranslatorTokenizerPath,
+    [switch]$WithLocalHyTranslator,
+    [ValidateRange(1, 65535)][int]$LocalHyTranslatorPort = 8789,
+    [string]$LocalHyTranslatorModelPath,
     [switch]$DryRun
 )
 
@@ -572,16 +575,18 @@ function Test-LocalHyTranslatorEnabled {
 }
 
 function Resolve-LocalHyTranslatorConfig {
-    $resolvedPort = 8789
-    $configuredUrl = Get-BackendEnvValue -Key 'SUBTITLE_LOCAL_HY_TRANSLATION_URL'
-    if ($configuredUrl) {
-        try {
-            $uri = [Uri]$configuredUrl
-            if ($uri.Host -in @('127.0.0.1', 'localhost', '::1') -and $uri.Port -gt 0) {
-                $resolvedPort = $uri.Port
+    $resolvedPort = $LocalHyTranslatorPort
+    if ($LocalHyTranslatorPort -eq 8789) {
+        $configuredUrl = Get-BackendEnvValue -Key 'SUBTITLE_LOCAL_HY_TRANSLATION_URL'
+        if ($configuredUrl) {
+            try {
+                $uri = [Uri]$configuredUrl
+                if ($uri.Host -in @('127.0.0.1', 'localhost', '::1') -and $uri.Port -gt 0) {
+                    $resolvedPort = $uri.Port
+                }
+            } catch {
+                # Fall back to default port.
             }
-        } catch {
-            # Fall back to default port.
         }
     }
 
@@ -599,7 +604,11 @@ function Resolve-LocalHyTranslatorConfig {
     }
     $ggufFileName = if ($modelName.EndsWith('.gguf', [StringComparison]::OrdinalIgnoreCase)) { $modelName } else { "$modelName.gguf" }
 
-    $modelPath = Get-BackendEnvValue -Key 'SUBTITLE_LOCAL_HY_TRANSLATION_MODEL_PATH'
+    $modelPath = if (-not [string]::IsNullOrWhiteSpace($LocalHyTranslatorModelPath)) {
+        $LocalHyTranslatorModelPath.Trim()
+    } else {
+        Get-BackendEnvValue -Key 'SUBTITLE_LOCAL_HY_TRANSLATION_MODEL_PATH'
+    }
     $candidateHints = @(
         (Join-Path $Backend "models\Hy-MT3-1.8B\$ggufFileName"),
         (Join-Path $Backend "models\$ggufFileName")
@@ -939,7 +948,7 @@ $stopAsr = $WithLocalAsr -or (-not $SkipBackend -and -not $SkipWorkers)
 $localTranslatorEnabled = Test-LocalFastTranslatorEnabled
 $manageLocalTranslator = $WithLocalFastTranslator -or ($localTranslatorEnabled -and -not $SkipBackend -and -not $SkipWorkers)
 $localHyTranslatorEnabled = Test-LocalHyTranslatorEnabled
-$manageLocalHyTranslator = $localHyTranslatorEnabled -and -not $SkipBackend -and -not $SkipWorkers
+$manageLocalHyTranslator = $WithLocalHyTranslator -or ($localHyTranslatorEnabled -and -not $SkipBackend -and -not $SkipWorkers)
 $existing = @(Get-ExistingRuntimeProcesses | Where-Object {
     ($_.Kind -eq 'backend' -and -not $SkipBackend) -or
     ($_.Kind -eq 'worker' -and -not $SkipWorkers) -or
