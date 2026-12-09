@@ -83,6 +83,9 @@
     const localFastRow = app.querySelector('[data-local-fast-translator-row]');
     const localFastSummary = app.querySelector('[data-local-fast-translator-summary]');
     const localFastBadge = app.querySelector('[data-local-fast-translator-badge]');
+    const localHyRow = app.querySelector('[data-local-hy-translator-row]');
+    const localHySummary = app.querySelector('[data-local-hy-translator-summary]');
+    const localHyBadge = app.querySelector('[data-local-hy-translator-badge]');
 
     const claudeForm = app.querySelector('[data-provider-form="claude"]');
     const claudeKeyInput = app.querySelector('#claudeKey');
@@ -607,25 +610,27 @@
         configuredTxList.render(latestSettings);
         configuredAnalysisList.render(latestSettings);
 
-        const localFast = latestSettings.localFastTranslator;
-        localFastRow.hidden = !(localFast?.enabled || localFast?.available);
-        if (localFast) {
-            const summaryParts = [localFast.model, localFast.url].filter(Boolean);
-            if (localFast.configured && localFast.loaded === false) {
+        const renderLocalTranslatorRow = (info, row, summaryEl, badgeEl) => {
+            row.hidden = !(info?.enabled || info?.available);
+            if (!info) return;
+            const summaryParts = [info.model, info.url].filter(Boolean);
+            if (info.configured && info.loaded === false) {
                 summaryParts.push('Standby (loads on generate)');
-            } else if (localFast.configured && localFast.loaded === true && (localFast.cpuLayers || 0) > 0) {
-                summaryParts.push(`GPU+CPU (${localFast.gpuLayers || 0}/${localFast.cpuLayers || 0})`);
+            } else if (info.configured && info.loaded === true && (info.cpuLayers || 0) > 0) {
+                summaryParts.push(`GPU+CPU (${info.gpuLayers || 0}/${info.cpuLayers || 0})`);
             }
-            localFastSummary.textContent = summaryParts.join(' · ');
-            localFastBadge.classList.toggle('ok', Boolean(localFast.configured));
-            localFastBadge.textContent = !localFast.configured
+            summaryEl.textContent = summaryParts.join(' · ');
+            badgeEl.classList.toggle('ok', Boolean(info.configured));
+            badgeEl.textContent = !info.configured
                 ? '✕ Offline'
-                : localFast.loaded === false
+                : info.loaded === false
                     ? '✓ Standby'
-                    : localFast.loaded === true
+                    : info.loaded === true
                         ? '✓ Loaded'
                         : '✓ Ready';
-        }
+        };
+        renderLocalTranslatorRow(latestSettings.localFastTranslator, localFastRow, localFastSummary, localFastBadge);
+        renderLocalTranslatorRow(latestSettings.localHyTranslator, localHyRow, localHySummary, localHyBadge);
 
         claudeRemoveBtn.hidden = !latestSettings.providers?.claude?.configured;
         claudeCliMissing.hidden = Boolean(latestSettings.providers?.claude?.available);

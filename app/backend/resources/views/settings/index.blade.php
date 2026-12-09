@@ -102,6 +102,14 @@
                     <span class="settings-badge" data-local-fast-translator-badge>—</span>
                 </div>
 
+                <div class="settings-static-row" data-local-hy-translator-row hidden>
+                    <span class="settings-row-key">
+                        <b>Local Hy-MT3 model</b>
+                        <small data-local-hy-translator-summary></small>
+                    </span>
+                    <span class="settings-badge" data-local-hy-translator-badge>—</span>
+                </div>
+
                 <details class="settings-row-disclosure add-disclosure" data-add-provider-disclosure>
                     <summary class="settings-row-summary">
                         <span class="settings-add-title">+ Add API key</span>
