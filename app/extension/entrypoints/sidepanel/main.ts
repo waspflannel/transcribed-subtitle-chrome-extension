@@ -417,7 +417,7 @@ const generationAi = bindGenerationAnalysisPicker(generationAiPicker, {
     void updateSettings(patch);
   },
   onRefinementChange(next) {
-    if (next.aiProvider === 'local_fast_translator') return;
+    if (next.aiProvider === 'local_fast_translator' || next.aiProvider === 'local_hy_translator') return;
     const patch: Partial<ExtensionSettings> = { aiProvider: next.aiProvider };
     if (next.aiProvider === 'codex') {
       patch.codexModel = next.aiModel;
@@ -1412,6 +1412,13 @@ function currentInitialSelection(state: PanelState): AiPickerSelection {
       aiFastMode: false,
     };
   }
+  if (effectiveProvider === 'local_hy_translator') {
+    return {
+      aiProvider: 'local_hy_translator',
+      aiModel: state.instanceSettings?.localHyTranslator?.model ?? '',
+      aiFastMode: false,
+    };
+  }
   if (settings.initialAiProvider === 'auto') {
     return currentRefinementSelection(state);
   }
@@ -1462,7 +1469,7 @@ function renderAiOptions(state: PanelState): void {
   watchTranscriptionSummary.textContent = transcriptionSummaryLabel(state);
 
   const txProvider = state.instanceSettings?.transcriptionProvider ?? 'elevenlabs';
-  const usesLocalOnly = initial.aiProvider === 'local_fast_translator' && !refinementEnabled;
+  const usesLocalOnly = (initial.aiProvider === 'local_fast_translator' || initial.aiProvider === 'local_hy_translator') && !refinementEnabled;
   aiBilling.textContent = usesLocalOnly && txProvider === 'cohere_local'
     ? t('Running locally with no cloud API billing.')
     : txProvider !== 'elevenlabs'
@@ -1490,7 +1497,8 @@ function renderProviderSettingsSummary(state: PanelState): void {
   const analysisCount = API_PROVIDERS.filter(item => inst.providers[item.id]?.configured).length
     + (inst.providers.claude.configured || state.claudeAccount?.connected ? 1 : 0)
     + (state.codexAccount?.connected ? 1 : 0)
-    + (inst.localFastTranslator?.configured ? 1 : 0);
+    + (inst.localFastTranslator?.configured ? 1 : 0)
+    + (inst.localHyTranslator?.configured ? 1 : 0);
   const txLabel = transcriptionSummaryLabel(state);
   providerSettingsSummary.textContent = analysisCount > 0
     ? t('{count} analysis ready · {transcription}', { count: analysisCount, transcription: txLabel })
@@ -1503,6 +1511,10 @@ function selectionSummaryLabel(state: PanelState, selection: AiPickerSelection):
   if (selection.aiProvider === 'local_fast_translator') {
     const model = selection.aiModel || state.instanceSettings?.localFastTranslator?.model || '';
     return model ? `${t('Local')} · ${model}` : t('Local fast model');
+  }
+  if (selection.aiProvider === 'local_hy_translator') {
+    const model = selection.aiModel || state.instanceSettings?.localHyTranslator?.model || '';
+    return model ? `${t('Local')} · ${model}` : t('Local Hy-MT3 model');
   }
   switch (selection.aiProvider) {
     case 'codex':
