@@ -11,8 +11,6 @@ use App\Services\ClaudeCode\ClaudeCodeService;
 use App\Services\Codex\CodexService;
 use App\Services\Transcription\CohereLanguageSupport;
 use App\Services\Transcription\CohereLocalTranscriptionService;
-use App\Services\TranslationAnalysis\LocalFastTranslationService;
-use App\Services\TranslationAnalysis\LocalHyTranslationService;
 use App\Support\ProviderEndpointUrl;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -206,8 +204,6 @@ class InstanceSettings
             'providers' => $providers,
             'transcriptionProvider' => $this->transcriptionProvider(),
             'cohereLocal' => app(CohereLocalTranscriptionService::class)->healthSummary(),
-            'localFastTranslator' => app(LocalFastTranslationService::class)->healthSummary(),
-            'localHyTranslator' => app(LocalHyTranslationService::class)->healthSummary(),
             'retentionDays' => $this->retentionDays(),
         ];
     }
@@ -304,15 +300,7 @@ class InstanceSettings
             $this->requireProviderKey($effectiveTranscription);
         }
 
-        if ($initialAiProvider === LocalFastTranslationService::PROVIDER_ID) {
-            if (! app(LocalFastTranslationService::class)->isAvailable()) {
-                throw new SubtitleProcessingException('provider_unavailable', 'Local fast model is not ready. Start the local server or choose another Initial analysis provider.', 503);
-            }
-        } elseif ($initialAiProvider === LocalHyTranslationService::PROVIDER_ID) {
-            if (! app(LocalHyTranslationService::class)->isAvailable()) {
-                throw new SubtitleProcessingException('provider_unavailable', 'Local Hy-MT3 model is not ready. Start the local server or choose another Initial analysis provider.', 503);
-            }
-        } elseif ($initialAiProvider !== null) {
+        if ($initialAiProvider !== null) {
             $this->requireProviderKey($initialAiProvider);
         }
 

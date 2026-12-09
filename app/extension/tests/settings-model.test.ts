@@ -127,10 +127,10 @@ describe('settings model', () => {
 
   it('persists and validates two-stage initial analysis and refinement preferences', () => {
     expect(createExtensionSettingsFromPartial({
-      initialAiProvider: 'local_fast_translator',
+      initialAiProvider: 'openai_compatible',
       refinementEnabled: false,
     })).toMatchObject({
-      initialAiProvider: 'local_fast_translator',
+      initialAiProvider: 'openai_compatible',
       refinementEnabled: false,
     });
     expect(createExtensionSettingsFromPartial({

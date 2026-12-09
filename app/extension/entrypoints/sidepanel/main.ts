@@ -417,7 +417,6 @@ const generationAi = bindGenerationAnalysisPicker(generationAiPicker, {
     void updateSettings(patch);
   },
   onRefinementChange(next) {
-    if (next.aiProvider === 'local_fast_translator' || next.aiProvider === 'local_hy_translator') return;
     const patch: Partial<ExtensionSettings> = { aiProvider: next.aiProvider };
     if (next.aiProvider === 'codex') {
       patch.codexModel = next.aiModel;
@@ -1401,27 +1400,10 @@ function currentRefinementSelection(state: PanelState): AiPickerSelection {
 
 function currentInitialSelection(state: PanelState): AiPickerSelection {
   const settings = state.settings;
-  const local = state.instanceSettings?.localFastTranslator;
-  const effectiveProvider = settings.initialAiProvider === 'auto'
-    ? (local?.configured ? 'local_fast_translator' : settings.aiProvider)
-    : settings.initialAiProvider;
-  if (effectiveProvider === 'local_fast_translator') {
-    return {
-      aiProvider: 'local_fast_translator',
-      aiModel: local?.model ?? '',
-      aiFastMode: false,
-    };
-  }
-  if (effectiveProvider === 'local_hy_translator') {
-    return {
-      aiProvider: 'local_hy_translator',
-      aiModel: state.instanceSettings?.localHyTranslator?.model ?? '',
-      aiFastMode: false,
-    };
-  }
   if (settings.initialAiProvider === 'auto') {
     return currentRefinementSelection(state);
   }
+  const effectiveProvider = settings.initialAiProvider;
   switch (effectiveProvider) {
     case 'codex':
       return { aiProvider: 'codex', aiModel: settings.initialCodexModel || settings.codexModel, aiFastMode: settings.initialCodexFastMode };
@@ -1469,17 +1451,14 @@ function renderAiOptions(state: PanelState): void {
   watchTranscriptionSummary.textContent = transcriptionSummaryLabel(state);
 
   const txProvider = state.instanceSettings?.transcriptionProvider ?? 'elevenlabs';
-  const usesLocalOnly = (initial.aiProvider === 'local_fast_translator' || initial.aiProvider === 'local_hy_translator') && !refinementEnabled;
-  aiBilling.textContent = usesLocalOnly && txProvider === 'cohere_local'
-    ? t('Running locally with no cloud API billing.')
-    : txProvider !== 'elevenlabs'
-      ? t('Text analysis and audio transcription use your configured providers.')
-      : state.settings.aiProvider === 'codex'
-        ? t('Text analysis uses Codex credits. Audio transcription uses your ElevenLabs API key.')
-        : state.settings.aiProvider === 'claude' ? t('Text analysis uses your Claude subscription. Audio transcription uses your ElevenLabs API key.')
-        : state.settings.aiProvider === 'anthropic' ? t('Text analysis uses your Claude API key. Audio transcription uses your ElevenLabs API key.')
-        : state.settings.aiProvider === 'openai_compatible' ? t('Text analysis and audio transcription use your configured providers.')
-        : t('Text analysis and audio transcription use your API keys.');
+  aiBilling.textContent = txProvider !== 'elevenlabs'
+    ? t('Text analysis and audio transcription use your configured providers.')
+    : state.settings.aiProvider === 'codex'
+      ? t('Text analysis uses Codex credits. Audio transcription uses your ElevenLabs API key.')
+      : state.settings.aiProvider === 'claude' ? t('Text analysis uses your Claude subscription. Audio transcription uses your ElevenLabs API key.')
+      : state.settings.aiProvider === 'anthropic' ? t('Text analysis uses your Claude API key. Audio transcription uses your ElevenLabs API key.')
+      : state.settings.aiProvider === 'openai_compatible' ? t('Text analysis and audio transcription use your configured providers.')
+      : t('Text analysis and audio transcription use your API keys.');
 }
 
 function renderLanguagePair(settings: ExtensionSettings | null): void {
@@ -1496,26 +1475,16 @@ function renderProviderSettingsSummary(state: PanelState): void {
   }
   const analysisCount = API_PROVIDERS.filter(item => inst.providers[item.id]?.configured).length
     + (inst.providers.claude.configured || state.claudeAccount?.connected ? 1 : 0)
-    + (state.codexAccount?.connected ? 1 : 0)
-    + (inst.localFastTranslator?.configured ? 1 : 0)
-    + (inst.localHyTranslator?.configured ? 1 : 0);
+    + (state.codexAccount?.connected ? 1 : 0);
   const txLabel = transcriptionSummaryLabel(state);
   providerSettingsSummary.textContent = analysisCount > 0
     ? t('{count} analysis ready · {transcription}', { count: analysisCount, transcription: txLabel })
     : t('No analysis providers configured yet · {transcription}', { transcription: txLabel });
 }
 
-/** "Local · Qwen3-14B", "OpenAI API · gpt-6-luna", etc. */
+/** "OpenAI API · gpt-6-luna", "Custom · Qwen3-14B", etc. */
 function selectionSummaryLabel(state: PanelState, selection: AiPickerSelection): string {
   const fast = (on: boolean): string => on ? ` · ${t('Fast mode')}` : '';
-  if (selection.aiProvider === 'local_fast_translator') {
-    const model = selection.aiModel || state.instanceSettings?.localFastTranslator?.model || '';
-    return model ? `${t('Local')} · ${model}` : t('Local fast model');
-  }
-  if (selection.aiProvider === 'local_hy_translator') {
-    const model = selection.aiModel || state.instanceSettings?.localHyTranslator?.model || '';
-    return model ? `${t('Local')} · ${model}` : t('Local Hy-MT3 model');
-  }
   switch (selection.aiProvider) {
     case 'codex':
       return selection.aiModel ? `${aiSelectionLabel('codex', selection.aiModel)}${fast(selection.aiFastMode)}` : t('Codex credits');

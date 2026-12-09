@@ -45,8 +45,6 @@ services:
       REDIS_QUEUE_HOST: redis
       REDIS_QUEUE_PORT: 6379
       COHERE_ASR_URL: "http://host.docker.internal:${COHERE_ASR_PORT:-8787}"
-      SUBTITLE_LOCAL_FAST_TRANSLATION_URL: "http://host.docker.internal:${SUBTITLE_LOCAL_FAST_TRANSLATION_PORT:-8788}/v1"
-      SUBTITLE_LOCAL_HY_TRANSLATION_URL: "http://host.docker.internal:${SUBTITLE_LOCAL_HY_TRANSLATION_PORT:-8789}/v1"
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:

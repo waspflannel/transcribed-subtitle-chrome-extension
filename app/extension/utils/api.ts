@@ -542,8 +542,6 @@ function parsePrefetchStatusResponse(value: unknown): PrefetchStatusResponse | n
 export interface SyncLocalModelsRequest {
   cohereSelected: boolean;
   cohereModel?: string | null;
-  localFastTranslatorSelected: boolean;
-  localHyTranslatorSelected?: boolean;
 }
 
 export interface SyncLocalModelsResponse {

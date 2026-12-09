@@ -96,26 +96,6 @@ export interface InstanceSettings {
     device?: string;
     languages: string[];
   };
-  localFastTranslator?: {
-    enabled: boolean;
-    available: boolean;
-    configured: boolean;
-    loaded?: boolean;
-    gpuLayers?: number;
-    cpuLayers?: number;
-    model: string;
-    url: string;
-  };
-  localHyTranslator?: {
-    enabled: boolean;
-    available: boolean;
-    configured: boolean;
-    loaded?: boolean;
-    gpuLayers?: number;
-    cpuLayers?: number;
-    model: string;
-    url: string;
-  };
   retentionDays: number | null;
 }
 
@@ -404,8 +384,6 @@ export type CreateSubtitleJobRequest = {
    * Optional Speed 1 initial analysis provider pinned for this generation.
    */
   initialAiProvider?:
-    | 'local_fast_translator'
-    | 'local_hy_translator'
     | 'openai'
     | 'cerebras'
     | 'gemini'

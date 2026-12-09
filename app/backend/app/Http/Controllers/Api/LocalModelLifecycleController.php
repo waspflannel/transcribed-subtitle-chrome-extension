@@ -18,8 +18,6 @@ class LocalModelLifecycleController extends Controller
         return response()->json($lifecycle->sync(
             cohereSelected: (bool) $validated['cohereSelected'],
             cohereModel: is_string($validated['cohereModel'] ?? null) ? $validated['cohereModel'] : null,
-            localFastTranslatorSelected: (bool) $validated['localFastTranslatorSelected'],
-            localHyTranslatorSelected: (bool) ($validated['localHyTranslatorSelected'] ?? false),
         ));
     }
 }

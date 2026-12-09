@@ -4,95 +4,37 @@ namespace App\Services;
 
 use App\Models\SubtitleJob;
 use App\Services\Transcription\CohereLocalTranscriptionService;
-use App\Services\TranslationAnalysis\LocalFastTranslationService;
-use App\Services\TranslationAnalysis\LocalHyTranslationService;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Throwable;
 
 /**
- * Coordinates on-demand model residency for the local Cohere ASR (:8787) and
- * local fast translator (`jinference`, :8788) sidecars so unused models release
- * VRAM/RAM promptly without interrupting active subtitle jobs.
+ * Coordinates on-demand model residency for the local Cohere ASR (:8787)
+ * sidecar so unused models release VRAM/RAM promptly without interrupting
+ * active subtitle jobs.
  */
 class LocalModelLifecycleService
 {
     public const DEFERRED_COHERE_KEY = 'local_model_deferred_unload:cohere_local';
 
-    public const DEFERRED_LOCAL_FAST_KEY = 'local_model_deferred_unload:local_fast_translator';
-
-    public const DEFERRED_LOCAL_HY_KEY = 'local_model_deferred_unload:local_hy_translator';
-
     private const DEFERRED_TTL_MINUTES = 30;
 
     public function __construct(
         private readonly CohereLocalTranscriptionService $cohere,
-        private readonly LocalFastTranslationService $localFastTranslator,
         private readonly InstanceSettings $instanceSettings,
-        private readonly ?LocalHyTranslationService $localHyTranslator = null,
     ) {}
 
     /**
-     * Synchronize local sidecar model residency with the user's current provider selections.
+     * Synchronize local Cohere ASR residency with the user's current selection.
      * Never eagerly loads a standby model — loading happens lazily on generation/preload.
      *
      * @return array{ok: true, actions: list<string>, settings: array<string, mixed>}
      */
     public function sync(
         bool $cohereSelected,
-        ?string $cohereModel,
-        bool $localFastTranslatorSelected,
-        bool $localHyTranslatorSelected = false,
+        ?string $cohereModel = null,
     ): array {
-        $actions = [];
-
-        if (! $localFastTranslatorSelected) {
-            $qwenHealth = $this->localFastTranslator->liveHealth();
-            if ($qwenHealth['loaded']) {
-                if ($this->hasActiveLocalFastTranslatorJob()) {
-                    $this->setDeferredUnload(self::DEFERRED_LOCAL_FAST_KEY);
-                    $actions[] = 'deferred_unload_local_fast_translator';
-                } else {
-                    $this->clearDeferredUnload(self::DEFERRED_LOCAL_FAST_KEY);
-                    if ($this->localFastTranslator->unload()) {
-                        $actions[] = 'unloaded_local_fast_translator';
-                    }
-                }
-            } else {
-                $this->clearDeferredUnload(self::DEFERRED_LOCAL_FAST_KEY);
-            }
-        } else {
-            $this->clearDeferredUnload(self::DEFERRED_LOCAL_FAST_KEY);
-        }
-
-        $hyTranslator = $this->localHyTranslator();
-        if (! $localHyTranslatorSelected) {
-            $hyHealth = $hyTranslator->liveHealth();
-            if ($hyHealth['loaded']) {
-                if ($this->hasActiveLocalHyTranslatorJob()) {
-                    $this->setDeferredUnload(self::DEFERRED_LOCAL_HY_KEY);
-                    $actions[] = 'deferred_unload_local_hy_translator';
-                } else {
-                    $this->clearDeferredUnload(self::DEFERRED_LOCAL_HY_KEY);
-                    if ($hyTranslator->unload()) {
-                        $actions[] = 'unloaded_local_hy_translator';
-                    }
-                }
-            } else {
-                $this->clearDeferredUnload(self::DEFERRED_LOCAL_HY_KEY);
-            }
-        } else {
-            $this->clearDeferredUnload(self::DEFERRED_LOCAL_HY_KEY);
-        }
-
-        $cohereActions = $this->reconcileCohere($cohereSelected, $cohereModel);
-        $actions = [...$actions, ...$cohereActions];
-
-        if (in_array('unloaded_cohere', $actions, true) && $localFastTranslatorSelected) {
-            if ($this->maybeReloadLocalFastTranslatorForVram()) {
-                $actions[] = 'reloaded_local_fast_translator_for_vram';
-            }
-        }
+        $actions = $this->reconcileCohere($cohereSelected, $cohereModel);
 
         return [
             'ok' => true,
@@ -109,61 +51,26 @@ class LocalModelLifecycleService
      */
     public function syncCoherePreference(bool $cohereSelected, ?string $cohereModel = null): array
     {
-        $actions = $this->reconcileCohere($cohereSelected, $cohereModel);
-
-        if (
-            in_array('unloaded_cohere', $actions, true)
-            && ! $this->isDeferredUnload(self::DEFERRED_LOCAL_FAST_KEY)
-            && $this->maybeReloadLocalFastTranslatorForVram()
-        ) {
-            $actions[] = 'reloaded_local_fast_translator_for_vram';
-        }
-
-        return $actions;
+        return $this->reconcileCohere($cohereSelected, $cohereModel);
     }
 
     /**
-     * Drain any deferred local-model unloads once no active subtitle jobs need them.
+     * Drain any deferred Cohere unload once no active subtitle jobs need it.
      * Runs on job completion, failure, and cancellation; exits immediately with zero
-     * DB/HTTP work when no deferred-unload flags are set.
+     * DB/HTTP work when no deferred-unload flag is set.
      */
     public function handleJobFinished(): void
     {
         try {
-            $deferredLocalFast = $this->isDeferredUnload(self::DEFERRED_LOCAL_FAST_KEY);
-            $deferredLocalHy = $this->isDeferredUnload(self::DEFERRED_LOCAL_HY_KEY);
-            $deferredCohere = $this->isDeferredUnload(self::DEFERRED_COHERE_KEY);
-
-            if (! $deferredLocalFast && ! $deferredLocalHy && ! $deferredCohere) {
+            if (! $this->isDeferredUnload(self::DEFERRED_COHERE_KEY)) {
                 return;
             }
 
-            if ($deferredLocalFast && ! $this->hasActiveLocalFastTranslatorJob()) {
-                $this->clearDeferredUnload(self::DEFERRED_LOCAL_FAST_KEY);
-                $deferredLocalFast = false;
-                if ($this->localFastTranslator->liveHealth()['loaded']) {
-                    $this->localFastTranslator->unload();
-                }
-            }
-
-            if ($deferredLocalHy && ! $this->hasActiveLocalHyTranslatorJob()) {
-                $this->clearDeferredUnload(self::DEFERRED_LOCAL_HY_KEY);
-                $hyTranslator = $this->localHyTranslator();
-                if ($hyTranslator->liveHealth()['loaded']) {
-                    $hyTranslator->unload();
-                }
-            }
-
-            $unloadedCohere = false;
-            if ($deferredCohere && ! $this->hasActiveCohereJob()) {
+            if (! $this->hasActiveCohereJob()) {
                 $this->clearDeferredUnload(self::DEFERRED_COHERE_KEY);
                 if ($this->cohere->liveHealth()['loaded']) {
-                    $unloadedCohere = $this->cohere->unload();
+                    $this->cohere->unload();
                 }
-            }
-
-            if ($unloadedCohere && ! $deferredLocalFast) {
-                $this->maybeReloadLocalFastTranslatorForVram();
             }
         } catch (Throwable $exception) {
             Log::warning('backend.local_model_deferred_unload_failed', [
@@ -179,36 +86,6 @@ class LocalModelLifecycleService
             ->whereIn('status', ['queued', 'running'])
             ->where('transcription_provider', 'cohere_local')
             ->exists();
-    }
-
-    public function hasActiveLocalFastTranslatorJob(): bool
-    {
-        return SubtitleJob::query()
-            ->whereIn('status', ['queued', 'running'])
-            ->where(function ($query): void {
-                $query->where('initial_ai_provider', LocalFastTranslationService::PROVIDER_ID);
-
-                if ($this->localFastTranslator->isEnabled()) {
-                    $query->orWhere(function ($autoQuery): void {
-                        $autoQuery->whereNull('initial_ai_provider')
-                            ->whereNotIn('ai_provider', ['codex', 'claude']);
-                    });
-                }
-            })
-            ->exists();
-    }
-
-    public function hasActiveLocalHyTranslatorJob(): bool
-    {
-        return SubtitleJob::query()
-            ->whereIn('status', ['queued', 'running'])
-            ->where('initial_ai_provider', LocalHyTranslationService::PROVIDER_ID)
-            ->exists();
-    }
-
-    private function localHyTranslator(): LocalHyTranslationService
-    {
-        return $this->localHyTranslator ?? app(LocalHyTranslationService::class);
     }
 
     /**
@@ -257,28 +134,6 @@ class LocalModelLifecycleService
         }
 
         return $actions;
-    }
-
-    /**
-     * When Cohere frees VRAM while Qwen is loaded with CPU spillover, reload Qwen
-     * so jinference re-plans layers into the newly available GPU memory.
-     */
-    private function maybeReloadLocalFastTranslatorForVram(): bool
-    {
-        if (! $this->localFastTranslator->isEnabled() || $this->hasActiveLocalFastTranslatorJob()) {
-            return false;
-        }
-
-        $qwenHealth = $this->localFastTranslator->liveHealth();
-        if (! $qwenHealth['loaded'] || ($qwenHealth['cpuLayers'] ?? 0) <= 0) {
-            return false;
-        }
-
-        if (! $this->localFastTranslator->unload()) {
-            return false;
-        }
-
-        return $this->localFastTranslator->load();
     }
 
     private function isDeferredUnload(string $key): bool

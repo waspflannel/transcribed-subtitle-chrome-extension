@@ -137,15 +137,7 @@ export async function generateSubtitlesFromPanel(youtubeVideoId: string, tabId: 
                     throw new SubtitleApiError('provider_not_configured', 'Add the required provider keys in Settings before generating subtitles.', 422);
                 }
             };
-            if (settings.initialAiProvider === 'local_fast_translator') {
-                if (!instanceSettings.localFastTranslator?.configured) {
-                    throw new SubtitleApiError('provider_unavailable', 'Local fast model is not ready. Start the local server or choose another Initial analysis provider.', 503);
-                }
-            } else if (settings.initialAiProvider === 'local_hy_translator') {
-                if (!instanceSettings.localHyTranslator?.configured) {
-                    throw new SubtitleApiError('provider_unavailable', 'Local Hy-MT3 model is not ready. Start the local server or choose another Initial analysis provider.', 503);
-                }
-            } else if (settings.initialAiProvider !== 'auto') {
+            if (settings.initialAiProvider !== 'auto') {
                 await checkAnalysisProvider(settings.initialAiProvider, settings.initialCodexModel, settings.initialCodexFastMode);
             }
             if (settings.refinementEnabled || settings.initialAiProvider === 'auto') {
@@ -790,14 +782,10 @@ export function aiSelectionPayload(settings: ExtensionSettings): Pick<CreateSubt
 
 export function initialAiSelectionPayload(
     settings: ExtensionSettings,
-    instanceSettings?: import('../contracts').InstanceSettings,
+    _instanceSettings?: import('../contracts').InstanceSettings,
 ): Pick<CreateSubtitleJobRequest, 'initialAiProvider' | 'initialAiModel' | 'initialAiFastMode' | 'refinementEnabled'> {
     const payload: Pick<CreateSubtitleJobRequest, 'initialAiProvider' | 'initialAiModel' | 'initialAiFastMode' | 'refinementEnabled'> = {};
-    if (settings.initialAiProvider === 'auto') {
-        if (instanceSettings?.localFastTranslator?.configured) {
-            payload.initialAiProvider = 'local_fast_translator';
-        }
-    } else {
+    if (settings.initialAiProvider !== 'auto') {
         payload.initialAiProvider = settings.initialAiProvider;
         if (settings.initialAiProvider === 'codex') {
             payload.initialAiModel = settings.initialCodexModel;

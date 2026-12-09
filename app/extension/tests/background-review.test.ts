@@ -1797,7 +1797,7 @@ describe('speculative prefetch debounce', () => {
     expect(clearedState.audioCacheState?.cached).toBe(false);
   });
 
-  it('syncs local models when switching Qwen -> API or Cohere -> ElevenLabs and updates cached settings', async () => {
+  it('syncs local Cohere ASR when switching Cohere -> ElevenLabs and updates cached settings', async () => {
     seedBaseState();
     browserMock.tabs.set(1, { id: 1, windowId: 1, active: true, url: `https://www.youtube.com/watch?v=${VIDEO_A}` });
     const baseSettings = await apiMock.getInstanceSettings();
@@ -1812,16 +1812,6 @@ describe('speculative prefetch debounce', () => {
         backend: 'transformers',
         device: 'cuda',
         languages: ['eng', 'jpn'],
-      },
-      localFastTranslator: {
-        enabled: true,
-        available: true,
-        configured: true,
-        loaded: true,
-        gpuLayers: 28,
-        cpuLayers: 12,
-        model: 'Qwen3-14B-Q4_K_M',
-        url: 'http://127.0.0.1:8788/v1',
       },
     };
     apiMock.getInstanceSettings.mockResolvedValue(initialInstance);
@@ -1839,70 +1829,17 @@ describe('speculative prefetch debounce', () => {
     // Warm cachedInstanceSettings via panel.getState.
     await dispatch(listener, { type: 'panel.getState', syncBackend: true, windowId: 1 }, {});
 
-    // 1. Switch Watch Initial analysis from auto (local Qwen) -> Cerebras API:
-    const afterQwenUnload = {
-      ...initialInstance,
-      localFastTranslator: { ...initialInstance.localFastTranslator, loaded: false, gpuLayers: 0, cpuLayers: 0 },
-    };
-    apiMock.syncLocalModels.mockResolvedValueOnce({
-      ok: true,
-      actions: ['unloaded:local_fast_translator'],
-      settings: afterQwenUnload,
-    });
-
-    await dispatch(listener, {
-      type: 'panel.updateSettings',
-      patch: { initialAiProvider: 'cerebras' },
-      windowId: 1,
-    }, {});
-    await waitFor(() => apiMock.syncLocalModels.mock.calls.length === 1);
-    expect(apiMock.syncLocalModels).toHaveBeenLastCalledWith(expect.any(String), {
-      cohereSelected: true,
-      cohereModel: 'cohere-transcribe-2.0-nano',
-      localFastTranslatorSelected: false,
-    });
-    await waitFor(() => portMessages.some((msg: any) => msg?.type === 'background.instanceSettingsChanged'));
-    expect(portMessages).toContainEqual({
-      type: 'background.instanceSettingsChanged',
-      instanceSettings: afterQwenUnload,
-    });
-
-    // Cached instanceSettings should reflect the returned standby state immediately on local read.
-    const cachedAfterQwen = await dispatch(listener, { type: 'panel.getState', syncBackend: false, windowId: 1 }, {});
-    expect(cachedAfterQwen.instanceSettings.localFastTranslator.loaded).toBe(false);
-
-    // 2. Switch back to local Qwen, then switch Cohere -> ElevenLabs via panel.saveInstanceSettings:
-    apiMock.syncLocalModels.mockResolvedValueOnce({
-      ok: true,
-      actions: [],
-      settings: afterQwenUnload,
-    });
-    await dispatch(listener, {
-      type: 'panel.updateSettings',
-      patch: { initialAiProvider: 'local_fast_translator' },
-      windowId: 1,
-    }, {});
-    await waitFor(() => apiMock.syncLocalModels.mock.calls.length === 2);
-    expect(apiMock.syncLocalModels).toHaveBeenLastCalledWith(expect.any(String), {
-      cohereSelected: true,
-      cohereModel: 'cohere-transcribe-2.0-nano',
-      localFastTranslatorSelected: true,
-    });
-
-    const elevenLabsInstance = {
-      ...afterQwenUnload,
-      transcriptionProvider: 'elevenlabs' as const,
-    };
+    // 1. Switch Cohere -> ElevenLabs via panel.saveInstanceSettings:
     const afterCohereUnload = {
-      ...elevenLabsInstance,
-      cohereLocal: { ...elevenLabsInstance.cohereLocal, loaded: false },
-      localFastTranslator: { ...elevenLabsInstance.localFastTranslator, loaded: true, gpuLayers: 40, cpuLayers: 0 },
+      ...initialInstance,
+      transcriptionProvider: 'elevenlabs' as const,
+      cohereLocal: { ...initialInstance.cohereLocal, loaded: false },
     };
-    apiMock.updateInstanceSettings.mockResolvedValueOnce(elevenLabsInstance);
-    apiMock.getInstanceSettings.mockResolvedValueOnce(elevenLabsInstance);
+    apiMock.updateInstanceSettings.mockResolvedValueOnce(afterCohereUnload);
+    apiMock.getInstanceSettings.mockResolvedValueOnce(afterCohereUnload);
     apiMock.syncLocalModels.mockResolvedValueOnce({
       ok: true,
-      actions: ['unloaded:cohere_local', 'reloaded:local_fast_translator'],
+      actions: ['unloaded_cohere'],
       settings: afterCohereUnload,
     });
 
@@ -1911,30 +1848,48 @@ describe('speculative prefetch debounce', () => {
       patch: { transcriptionProvider: 'elevenlabs' },
       windowId: 1,
     }, {});
-    await waitFor(() => apiMock.syncLocalModels.mock.calls.length === 3);
+    await waitFor(() => apiMock.syncLocalModels.mock.calls.length === 1);
     expect(apiMock.syncLocalModels).toHaveBeenLastCalledWith(expect.any(String), {
       cohereSelected: false,
       cohereModel: null,
-      localFastTranslatorSelected: true,
+    });
+    await waitFor(() => portMessages.some((msg: any) => msg?.type === 'background.instanceSettingsChanged'));
+    expect(portMessages).toContainEqual({
+      type: 'background.instanceSettingsChanged',
+      instanceSettings: afterCohereUnload,
     });
 
-    // 3. Failures in syncLocalModels must never break settings updates.
+    const cachedAfterUnload = await dispatch(listener, { type: 'panel.getState', syncBackend: false, windowId: 1 }, {});
+    expect(cachedAfterUnload.instanceSettings.cohereLocal.loaded).toBe(false);
+
+    // 2. Failures in syncLocalModels must never break settings updates.
+    apiMock.updateInstanceSettings.mockResolvedValueOnce(initialInstance);
+    apiMock.getInstanceSettings.mockResolvedValueOnce(initialInstance);
     apiMock.syncLocalModels.mockRejectedValueOnce(new TypeError('network offline'));
     const safeResult = await dispatch(listener, {
-      type: 'panel.updateSettings',
-      patch: { initialAiProvider: 'openai' },
+      type: 'panel.saveInstanceSettings',
+      patch: { transcriptionProvider: 'cohere_local' },
       windowId: 1,
     }, {});
-    expect(safeResult.settings.initialAiProvider).toBe('openai');
-    await waitFor(() => apiMock.syncLocalModels.mock.calls.length === 4);
+    expect(safeResult.instanceSettings.transcriptionProvider).toBe('cohere_local');
+    await waitFor(() => apiMock.syncLocalModels.mock.calls.length === 2);
   });
 
-  it('allows generating subtitles when local Cohere and Qwen models are configured in standby (loaded: false)', async () => {
+  it('allows generating subtitles when local Cohere is in standby and custom OpenAI-compatible provider is selected', async () => {
     seedBaseState();
     browserMock.tabs.set(1, { id: 1, windowId: 1, active: true, url: `https://www.youtube.com/watch?v=${VIDEO_A}` });
     const baseSettings = await apiMock.getInstanceSettings();
     const standbySettings = {
       ...baseSettings,
+      providers: {
+        ...baseSettings.providers,
+        openai_compatible: {
+          configured: true,
+          model: 'Qwen3-14B-Q4_K_M',
+          baseUrl: 'http://127.0.0.1:8788/v1',
+          label: 'jinference',
+        },
+      },
       transcriptionProvider: 'cohere_local' as const,
       cohereLocal: {
         available: true,
@@ -1945,27 +1900,17 @@ describe('speculative prefetch debounce', () => {
         device: 'cuda',
         languages: ['eng', 'jpn'],
       },
-      localFastTranslator: {
-        enabled: true,
-        available: true,
-        configured: true,
-        loaded: false,
-        gpuLayers: 0,
-        cpuLayers: 0,
-        model: 'Qwen3-14B-Q4_K_M',
-        url: 'http://127.0.0.1:8788/v1',
-      },
     };
     apiMock.getInstanceSettings.mockResolvedValue(standbySettings);
     apiMock.createSubtitleJob.mockResolvedValue({ ...job(VIDEO_A, 'standby-job'), status: 'completed', track: track(VIDEO_A, 'standby-job') });
 
     const listener = await loadBackground();
-    await dispatch(listener, { type: 'panel.updateSettings', patch: { initialAiProvider: 'local_fast_translator' }, windowId: 1 }, {});
+    await dispatch(listener, { type: 'panel.updateSettings', patch: { initialAiProvider: 'openai_compatible' }, windowId: 1 }, {});
     const res = await dispatch(listener, generationRequest(), {});
     expect(res).not.toMatchObject({ ok: false });
     await waitFor(() => apiMock.createSubtitleJob.mock.calls.length === 1);
     expect(apiMock.createSubtitleJob.mock.calls[0]?.[1]).toMatchObject({
-      initialAiProvider: 'local_fast_translator',
+      initialAiProvider: 'openai_compatible',
     });
   });
 });

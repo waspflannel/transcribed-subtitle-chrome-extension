@@ -533,26 +533,15 @@ describe('SubtitleApiClient', () => {
         device: 'cuda',
         languages: ['eng', 'jpn'],
       },
-      localFastTranslator: {
-        enabled: true,
-        available: true,
-        configured: true,
-        loaded: true,
-        gpuLayers: 40,
-        cpuLayers: 0,
-        model: 'Qwen3-14B-Q4_K_M',
-        url: 'http://127.0.0.1:8788/v1',
-      },
       retentionDays: null,
     };
-    const syncResponse = { ok: true as const, actions: ['unloaded:cohere_local', 'reloaded:local_fast_translator'], settings: syncedSettings };
+    const syncResponse = { ok: true as const, actions: ['unloaded:cohere_local'], settings: syncedSettings };
     const fetchMock = vi.fn(async () => jsonResponse(syncResponse, 200));
     const client = new SubtitleApiClient('http://localhost:8000/v1', fetchMock as typeof fetch);
 
     await expect(client.syncLocalModels(installId, {
       cohereSelected: false,
       cohereModel: null,
-      localFastTranslatorSelected: true,
     })).resolves.toEqual(syncResponse);
 
     expect(fetchMock).toHaveBeenCalledWith(
@@ -566,7 +555,6 @@ describe('SubtitleApiClient', () => {
         body: JSON.stringify({
           cohereSelected: false,
           cohereModel: null,
-          localFastTranslatorSelected: true,
         }),
       }),
     );
@@ -575,7 +563,6 @@ describe('SubtitleApiClient', () => {
     await expect(invalidClient.syncLocalModels(installId, {
       cohereSelected: false,
       cohereModel: null,
-      localFastTranslatorSelected: false,
     })).rejects.toBeInstanceOf(SubtitleContractError);
   });
 

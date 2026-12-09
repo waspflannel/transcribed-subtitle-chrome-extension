@@ -12,7 +12,7 @@ import { resetLyricsCorrectionStatesForSession,syncLyricsCorrection } from './co
 import { ensureRecoveredGenerationMonitor,isCurrentGenerationRecovery,isGenerationInFlight,resolveCompletedSubtitleJob } from './generation';
 import { isPendingDelete } from './pending-deletes';
 import { runtime } from './runtime';
-import { applyPrefetchStatusResponse,clearAllPrefetchTracking,getActiveTab,getPageSnapshotFromTab,getSubtitleStateForPage,isCurrentSession,isSubtitleStateForVideo,publishSubtitleState,savedTrackRecoveryJobs,sendTabMessage,syncLocalModelsInBackground,triggerPrefetchIfEligible } from './state';
+import { applyPrefetchStatusResponse,clearAllPrefetchTracking,getActiveTab,getPageSnapshotFromTab,getSubtitleStateForPage,isCurrentSession,isSubtitleStateForVideo,publishSubtitleState,savedTrackRecoveryJobs,sendTabMessage,triggerPrefetchIfEligible } from './state';
 
 export // Content scripts watch the settings storage, so every YouTube tab follows a save.
 async function updateSettingsFromPanel(patch: Partial<ExtensionSettings>, windowId?: number): Promise<PanelState> {
@@ -20,10 +20,6 @@ async function updateSettingsFromPanel(patch: Partial<ExtensionSettings>, window
     const updated = await updateExtensionSettings(patch);
     if (patch.sourceLanguage !== undefined) {
         runtime.videoAudioCacheStates.clear();
-    }
-    if (patch.initialAiProvider !== undefined && updated.initialAiProvider !== previous.initialAiProvider) {
-        const installId = await getOrCreateInstallId();
-        syncLocalModelsInBackground(installId, updated, runtime.cachedInstanceSettings);
     }
     if (patch.speculativePrefetchEnabled === false) {
         clearAllPrefetchTracking();

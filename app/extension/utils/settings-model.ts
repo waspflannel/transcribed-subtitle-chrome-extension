@@ -16,11 +16,9 @@ export type CaptionDensity = 'compact' | 'comfortable';
 export type CaptionContrastTheme = 'default' | 'high';
 
 export type AiProviderId = NonNullable<CreateSubtitleJobRequest['aiProvider']>;
-export type InitialAiProviderId = 'auto' | 'local_fast_translator' | 'local_hy_translator' | AiProviderId;
+export type InitialAiProviderId = 'auto' | AiProviderId;
 export const ALL_INITIAL_AI_PROVIDERS: readonly InitialAiProviderId[] = [
   'auto',
-  'local_fast_translator',
-  'local_hy_translator',
   'openai',
   'anthropic',
   'gemini',

@@ -11,7 +11,7 @@ import {
 } from '../../utils/settings-model';
 
 export type { AiProviderId };
-export type AiPickerProviderId = AiProviderId | 'local_fast_translator' | 'local_hy_translator';
+export type AiPickerProviderId = AiProviderId;
 
 export interface AiPickerSelection {
   aiProvider: AiPickerProviderId;
@@ -38,28 +38,6 @@ export function analysisReadiness(
 ): ReadinessResult {
   if (!selection) return { message: '', needsSettings: false };
   const suffix = mode === 'lyrics' ? 'before replacing lyrics.' : 'before generating subtitles.';
-
-  if (selection.aiProvider === 'local_fast_translator') {
-    const local = state?.instanceSettings?.localFastTranslator;
-    if (local && !local.configured) {
-      return {
-        message: t('Local fast model is offline. Start the local server or pick another provider.'),
-        needsSettings: false,
-      };
-    }
-    return { message: '', needsSettings: false };
-  }
-
-  if (selection.aiProvider === 'local_hy_translator') {
-    const local = state?.instanceSettings?.localHyTranslator;
-    if (local && !local.configured) {
-      return {
-        message: t('Local Hy-MT3 model is offline. Start the local server or pick another provider.'),
-        needsSettings: false,
-      };
-    }
-    return { message: '', needsSettings: false };
-  }
 
   if (selection.aiProvider === 'claude') {
     if (state?.instanceSettings?.providers.claude.available === false) {
@@ -119,19 +97,8 @@ const DEFAULT_FALLBACK_IDS: readonly AiProviderId[] = ['openai', 'cerebras', 'an
 function visibleProvidersForState(
   state: PanelState | null,
   selection: AiPickerSelection | null,
-  allowLocalFastTranslator: boolean,
 ): VisibleProvider[] {
   const specs = new Map<AiPickerProviderId, VisibleProvider>();
-  specs.set('local_fast_translator', {
-    id: 'local_fast_translator',
-    label: 'Local fast model',
-    hint: 'Local fast translation server',
-  });
-  specs.set('local_hy_translator', {
-    id: 'local_hy_translator',
-    label: 'Local Hy-MT3 model',
-    hint: 'Local Hy-MT3 translation server',
-  });
   for (const item of API_PROVIDERS) {
     specs.set(item.id, { id: item.id, label: item.label, hint: item.hint });
   }
@@ -142,17 +109,6 @@ function visibleProvidersForState(
   const push = (id: AiPickerProviderId | undefined): void => {
     if (id && specs.has(id) && !ids.includes(id)) ids.push(id);
   };
-
-  if (allowLocalFastTranslator) {
-    const local = state?.instanceSettings?.localFastTranslator;
-    if (local?.enabled || local?.available || selection?.aiProvider === 'local_fast_translator') {
-      push('local_fast_translator');
-    }
-    const localHy = state?.instanceSettings?.localHyTranslator;
-    if (localHy?.enabled || localHy?.available || selection?.aiProvider === 'local_hy_translator') {
-      push('local_hy_translator');
-    }
-  }
 
   if (!state?.instanceSettings) {
     for (const id of DEFAULT_FALLBACK_IDS) push(id);
@@ -178,7 +134,7 @@ export function bindAiPicker(
     mode: 'generate' | 'lyrics';
     sectionLabel?: string;
     sectionHint?: string;
-    allowLocalFastTranslator?: boolean;
+    isInitialStage?: boolean;
     showAddProviderLink?: boolean;
     onChange: (next: AiPickerSelection) => void;
     onOpenSettings?: () => void;
@@ -187,7 +143,7 @@ export function bindAiPicker(
   const doc = root.ownerDocument;
   const prefix = options.radioName;
   const sectionLabel = options.sectionLabel ?? 'Text analysis';
-  const allowLocalFastTranslator = options.allowLocalFastTranslator ?? false;
+  const isInitialStage = options.isInitialStage ?? false;
   const showAddProviderLink = options.showAddProviderLink ?? Boolean(options.onOpenSettings);
 
   root.innerHTML = `
@@ -256,26 +212,12 @@ export function bindAiPicker(
   let radios: HTMLInputElement[] = [];
 
   const defaultForProvider = (provider: AiPickerProviderId): AiPickerSelection => {
-    if (provider === 'local_fast_translator') {
-      return {
-        aiProvider: 'local_fast_translator',
-        aiModel: latestState?.instanceSettings?.localFastTranslator?.model ?? '',
-        aiFastMode: false,
-      };
-    }
-    if (provider === 'local_hy_translator') {
-      return {
-        aiProvider: 'local_hy_translator',
-        aiModel: latestState?.instanceSettings?.localHyTranslator?.model ?? '',
-        aiFastMode: false,
-      };
-    }
     switch (provider) {
       case 'anthropic': {
         const model = latestState?.instanceSettings?.providers.anthropic?.model
-          || (allowLocalFastTranslator ? latestState?.settings.initialClaudeApiModel : latestState?.settings.claudeApiModel)
+          || (isInitialStage ? latestState?.settings.initialClaudeApiModel : latestState?.settings.claudeApiModel)
           || 'claude-opus-5-5';
-        const fast = allowLocalFastTranslator
+        const fast = isInitialStage
           ? latestState?.settings.initialClaudeApiFastMode
           : latestState?.settings.claudeApiFastMode;
         return {
@@ -287,17 +229,17 @@ export function bindAiPicker(
       case 'claude':
         return {
           aiProvider: 'claude',
-          aiModel: (allowLocalFastTranslator ? latestState?.settings.initialClaudeModel : latestState?.settings.claudeModel) ?? 'sonnet',
+          aiModel: (isInitialStage ? latestState?.settings.initialClaudeModel : latestState?.settings.claudeModel) ?? 'sonnet',
           aiFastMode: false,
         };
       case 'codex': {
-        const saved = (allowLocalFastTranslator ? latestState?.settings.initialCodexModel : latestState?.settings.codexModel)
+        const saved = (isInitialStage ? latestState?.settings.initialCodexModel : latestState?.settings.codexModel)
           || latestState?.settings.codexModel
           || '';
         const models = latestState?.codexAccount?.models ?? [];
         const model = (saved && models.some(m => m.id === saved) ? saved : models[0]?.id) ?? saved;
         const supportsFast = Boolean(models.find(m => m.id === model)?.supportsFastMode);
-        const fast = allowLocalFastTranslator ? latestState?.settings.initialCodexFastMode : latestState?.settings.codexFastMode;
+        const fast = isInitialStage ? latestState?.settings.initialCodexFastMode : latestState?.settings.codexFastMode;
         return { aiProvider: 'codex', aiModel: model, aiFastMode: Boolean(fast && supportsFast) };
       }
       default: {
@@ -361,16 +303,6 @@ export function bindAiPicker(
 
   const badgeText = (provider: AiPickerProviderId, state: PanelState | null): { text: string; ok: boolean } => {
     if (!state) return { text: '—', ok: false };
-    if (provider === 'local_fast_translator' || provider === 'local_hy_translator') {
-      const local = provider === 'local_hy_translator'
-        ? state.instanceSettings?.localHyTranslator
-        : state.instanceSettings?.localFastTranslator;
-      if (!local) return { text: '—', ok: false };
-      if (!local.configured) return { text: t('Offline'), ok: false };
-      if (local.loaded === false) return { text: `✓ ${t('Standby')}`, ok: true };
-      if (local.loaded === true) return { text: `✓ ${t('Loaded')}`, ok: true };
-      return { text: `✓ ${t('Ready')}`, ok: true };
-    }
     if (provider === 'codex') {
       if (!state.codexAccount) return { text: '—', ok: false };
       if (!state.codexAccount.available) return { text: t('Unavailable'), ok: false };
@@ -391,7 +323,7 @@ export function bindAiPicker(
   };
 
   const syncProviderCards = (state: PanelState | null, selection: AiPickerSelection | null): void => {
-    const visible = visibleProvidersForState(state, selection, allowLocalFastTranslator);
+    const visible = visibleProvidersForState(state, selection);
     const nextKey = JSON.stringify([interfaceLocale(), visible.map(item => item.id)]);
     if (nextKey === renderedProvidersKey) return;
     renderedProvidersKey = nextKey;
@@ -435,29 +367,6 @@ export function bindAiPicker(
         const titleEl = radio.closest('.provider-option')?.querySelector<HTMLElement>('.provider-main > b');
         const hint = root.querySelector<HTMLElement>(`[data-provider-hint="${id}"]`);
 
-        if (id === 'local_fast_translator' || id === 'local_hy_translator') {
-          const isHy = id === 'local_hy_translator';
-          const local = isHy
-            ? state?.instanceSettings?.localHyTranslator
-            : state?.instanceSettings?.localFastTranslator;
-          if (titleEl) titleEl.textContent = t(isHy ? 'Local Hy-MT3 model' : 'Local fast model');
-          if (hint) {
-            const parts: string[] = [];
-            if (local?.model) parts.push(local.model);
-            if (local?.configured && local.loaded === false) {
-              parts.push(t('Standby (loads on generate)'));
-            } else if (local?.configured && local.loaded === true && (local.cpuLayers ?? 0) > 0) {
-              parts.push(t('GPU+CPU ({gpu}/{cpu})', { gpu: local.gpuLayers ?? 0, cpu: local.cpuLayers ?? 0 }));
-            } else if (local?.url) {
-              parts.push(local.url);
-            }
-            hint.textContent = parts.length > 0
-              ? parts.join(' · ')
-              : t(isHy ? 'Local Hy-MT3 translation server' : 'Local fast translation server');
-          }
-          continue;
-        }
-
         const spec = API_PROVIDERS.find(item => item.id === id);
         const providerState = id !== 'codex' && id !== 'claude' ? state?.instanceSettings?.providers[id] : undefined;
         if (titleEl && id === 'openai_compatible') {
@@ -487,8 +396,6 @@ export function bindAiPicker(
       const provider = selection?.aiProvider;
       const isConfigurableApi = Boolean(
         provider
-        && provider !== 'local_fast_translator'
-        && provider !== 'local_hy_translator'
         && provider !== 'codex'
         && provider !== 'claude'
         && provider !== 'anthropic',
@@ -577,7 +484,7 @@ export function bindGenerationAnalysisPicker(
     mode: 'generate',
     sectionLabel: 'Initial analysis',
     sectionHint: 'Fast first pass for immediate subtitles.',
-    allowLocalFastTranslator: true,
+    isInitialStage: true,
     showAddProviderLink: Boolean(options.onOpenSettings),
     onChange: options.onInitialChange,
     onOpenSettings: options.onOpenSettings,
@@ -587,7 +494,7 @@ export function bindGenerationAnalysisPicker(
     radioName: 'generationAiProvider',
     mode: 'generate',
     sectionLabel: '',
-    allowLocalFastTranslator: false,
+    isInitialStage: false,
     showAddProviderLink: Boolean(options.onOpenSettings),
     onChange: options.onRefinementChange,
     onOpenSettings: options.onOpenSettings,

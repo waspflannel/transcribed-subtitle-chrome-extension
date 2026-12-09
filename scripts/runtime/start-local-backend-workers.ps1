@@ -20,16 +20,6 @@ param(
     [switch]$WithLocalAsr,
     [ValidateRange(1, 65535)][int]$LocalAsrPort = 8787,
     [string]$LocalAsrModel = "cohere-transcribe-2.0-nano",
-    [switch]$WithLocalFastTranslator,
-    [ValidateRange(1, 65535)][int]$LocalFastTranslatorPort = 8788,
-    [string]$LocalFastTranslatorBin,
-    [string]$LocalFastTranslatorModelPath,
-    [string]$LocalFastTranslatorDraftModelPath,
-    [ValidateRange(1, 16)][int]$LocalFastTranslatorDraftMax = 6,
-    [string]$LocalFastTranslatorTokenizerPath,
-    [switch]$WithLocalHyTranslator,
-    [ValidateRange(1, 65535)][int]$LocalHyTranslatorPort = 8789,
-    [string]$LocalHyTranslatorModelPath,
     [switch]$DryRun
 )
 
@@ -131,7 +121,7 @@ function Get-ExistingRuntimeProcesses {
         if ([int]$process.ProcessId -eq $PID) { continue }
         $kind = $null
         $record = $records[[int]$process.ProcessId]
-        if ((Test-RecordedProcess $process $record) -and $record.kind -in @('backend', 'worker', 'asr', 'local-translator')) {
+        if ((Test-RecordedProcess $process $record) -and $record.kind -in @('backend', 'worker', 'asr')) {
             $kind = $record.kind
         } elseif ($process.ExecutablePath -eq $script:PhpBinary -and
             "$($process.CommandLine)".Replace('\', '/') -match $pattern) {
@@ -237,21 +227,13 @@ function Stop-DockerBackendServer {
 function Start-DockerBackendServer {
     $previousBackendPort = $env:SUBTITLE_BACKEND_PORT
     $previousAsrPort = $env:COHERE_ASR_PORT
-    $previousLocalTranslatorPort = $env:SUBTITLE_LOCAL_FAST_TRANSLATION_PORT
-    $previousLocalHyTranslatorPort = $env:SUBTITLE_LOCAL_HY_TRANSLATION_PORT
-    $resolvedLocalTranslatorPort = (Resolve-LocalFastTranslatorConfig).Port
-    $resolvedLocalHyTranslatorPort = (Resolve-LocalHyTranslatorConfig).Port
     try {
         $env:SUBTITLE_BACKEND_PORT = "$Port"
         $env:COHERE_ASR_PORT = "$LocalAsrPort"
-        $env:SUBTITLE_LOCAL_FAST_TRANSLATION_PORT = "$resolvedLocalTranslatorPort"
-        $env:SUBTITLE_LOCAL_HY_TRANSLATION_PORT = "$resolvedLocalHyTranslatorPort"
         Invoke-DockerCompose -ComposeArgs @("up", "-d", "--wait", "--force-recreate", "backend")
     } finally {
         $env:SUBTITLE_BACKEND_PORT = $previousBackendPort
         $env:COHERE_ASR_PORT = $previousAsrPort
-        $env:SUBTITLE_LOCAL_FAST_TRANSLATION_PORT = $previousLocalTranslatorPort
-        $env:SUBTITLE_LOCAL_HY_TRANSLATION_PORT = $previousLocalHyTranslatorPort
     }
 
     return [pscustomobject]@{
@@ -406,407 +388,6 @@ function Get-BackendEnvValue {
     return $null
 }
 
-function Test-LocalFastTranslatorEnabled {
-    if ($WithLocalFastTranslator) {
-        return $true
-    }
-
-    $raw = Get-BackendEnvValue -Key 'SUBTITLE_LOCAL_FAST_TRANSLATION'
-    return [bool]($raw -and $raw.ToLowerInvariant() -in @('1', 'true', 'yes', 'on'))
-}
-
-function Test-LoopbackPortListening {
-    param(
-        [int]$TargetPort,
-        [int]$TimeoutMs = 150
-    )
-
-    $client = [System.Net.Sockets.TcpClient]::new()
-    try {
-        $async = $client.BeginConnect('127.0.0.1', $TargetPort, $null, $null)
-        if (-not $async.AsyncWaitHandle.WaitOne($TimeoutMs, $false)) {
-            return $false
-        }
-        $client.EndConnect($async)
-        return $true
-    } catch {
-        return $false
-    } finally {
-        $client.Dispose()
-    }
-}
-
-function Resolve-LocalFastTranslatorConfig {
-    $resolvedPort = $LocalFastTranslatorPort
-    if ($LocalFastTranslatorPort -eq 8788) {
-        $configuredUrl = Get-BackendEnvValue -Key 'SUBTITLE_LOCAL_FAST_TRANSLATION_URL'
-        if ($configuredUrl) {
-            try {
-                $uri = [Uri]$configuredUrl
-                if ($uri.Host -in @('127.0.0.1', 'localhost', '::1') -and $uri.Port -gt 0) {
-                    $resolvedPort = $uri.Port
-                }
-            } catch {
-                # Fall back to default port.
-            }
-        }
-    }
-
-    $bin = if (-not [string]::IsNullOrWhiteSpace($LocalFastTranslatorBin)) {
-        $LocalFastTranslatorBin.Trim()
-    } else {
-        $fromEnv = Get-BackendEnvValue -Key 'SUBTITLE_LOCAL_FAST_TRANSLATION_BIN'
-        if ($fromEnv) { $fromEnv } else { 'C:\inference-engine\target\release\jinference.exe' }
-    }
-
-    $modelName = Get-BackendEnvValue -Key 'SUBTITLE_LOCAL_FAST_TRANSLATION_MODEL'
-    if (-not $modelName) {
-        $modelName = 'Qwen3-14B-Q4_K_M'
-    }
-    $ggufFileName = if ($modelName.EndsWith('.gguf', [StringComparison]::OrdinalIgnoreCase)) { $modelName } else { "$modelName.gguf" }
-
-    $modelPath = if (-not [string]::IsNullOrWhiteSpace($LocalFastTranslatorModelPath)) {
-        $LocalFastTranslatorModelPath.Trim()
-    } else {
-        Get-BackendEnvValue -Key 'SUBTITLE_LOCAL_FAST_TRANSLATION_MODEL_PATH'
-    }
-
-    $binDir = Split-Path -Parent $bin
-    $engineRoot = $null
-    if ($binDir) {
-        $targetDir = Split-Path -Parent $binDir
-        if ($targetDir) {
-            $engineRoot = Split-Path -Parent $targetDir
-        }
-    }
-
-    $candidateHints = @()
-    if (-not $modelPath) {
-        if ($engineRoot) {
-            $candidateHints += (Join-Path $engineRoot "models\$ggufFileName")
-        }
-        $candidateHints += (Join-Path $Backend "models\$ggufFileName")
-        foreach ($candidate in $candidateHints) {
-            if (Test-Path -LiteralPath $candidate) {
-                $modelPath = $candidate
-                break
-            }
-        }
-    }
-
-    $modelHint = if ($modelPath) { $modelPath } elseif ($candidateHints.Count -gt 0) { $candidateHints[0] } else { "C:\inference-engine\models\$ggufFileName" }
-
-    $tokenizerPath = if (-not [string]::IsNullOrWhiteSpace($LocalFastTranslatorTokenizerPath)) {
-        $LocalFastTranslatorTokenizerPath.Trim()
-    } else {
-        $fromEnv = Get-BackendEnvValue -Key 'SUBTITLE_LOCAL_FAST_TRANSLATION_TOKENIZER_PATH'
-        if ($fromEnv) {
-            $fromEnv
-        } elseif ($engineRoot -and (Test-Path -LiteralPath (Join-Path $engineRoot 'models\tokenizer.json'))) {
-            Join-Path $engineRoot 'models\tokenizer.json'
-        } elseif ($modelPath) {
-            $siblingTokenizer = Join-Path (Split-Path -Parent $modelPath) 'tokenizer.json'
-            if (Test-Path -LiteralPath $siblingTokenizer) { $siblingTokenizer } else { $null }
-        } else {
-            $null
-        }
-    }
-
-    $draftModelPath = if (-not [string]::IsNullOrWhiteSpace($LocalFastTranslatorDraftModelPath)) {
-        $LocalFastTranslatorDraftModelPath.Trim()
-    } else {
-        $fromEnv = Get-BackendEnvValue -Key 'SUBTITLE_LOCAL_FAST_TRANSLATION_DRAFT_MODEL_PATH'
-        if ($fromEnv) {
-            $fromEnv
-        } elseif ($modelHint -match 'Qwen3-14B') {
-            $defaultDraftCandidates = @()
-            if ($engineRoot) {
-                $defaultDraftCandidates += (Join-Path $engineRoot 'models\dspark-qwen3-14b-block7\model.safetensors')
-            }
-            if ($modelPath) {
-                $defaultDraftCandidates += (Join-Path (Split-Path -Parent $modelPath) 'dspark-qwen3-14b-block7\model.safetensors')
-            }
-            $defaultDraftCandidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
-        } else {
-            $null
-        }
-    }
-
-    $draftMax = $LocalFastTranslatorDraftMax
-    if (-not $PSBoundParameters.ContainsKey('LocalFastTranslatorDraftMax')) {
-        $envDraftMax = Get-BackendEnvValue -Key 'SUBTITLE_LOCAL_FAST_TRANSLATION_DRAFT_MAX'
-        if ($envDraftMax -and ($envDraftMax -as [int]) -gt 0) {
-            $draftMax = [int]$envDraftMax
-        }
-    }
-
-    $vramCapMb = $null
-    $envVramCap = Get-BackendEnvValue -Key 'SUBTITLE_LOCAL_FAST_TRANSLATION_VRAM_CAP_MB'
-    if ($envVramCap -and ($envVramCap -as [int]) -gt 0) {
-        $vramCapMb = [int]$envVramCap
-    }
-
-    $idleUnloadSecs = 600
-    $envIdleUnload = Get-BackendEnvValue -Key 'SUBTITLE_LOCAL_FAST_TRANSLATION_IDLE_UNLOAD_SECONDS'
-    if ($null -ne $envIdleUnload -and $envIdleUnload -match '^\d+$') {
-        $idleUnloadSecs = [int]$envIdleUnload
-    }
-
-    return [pscustomobject]@{
-        Port = $resolvedPort
-        Bin = $bin
-        ModelName = $modelName
-        ModelPath = $modelPath
-        ModelHint = $modelHint
-        TokenizerPath = $tokenizerPath
-        DraftModelPath = $draftModelPath
-        DraftMax = $draftMax
-        VramCapMb = $vramCapMb
-        IdleUnloadSecs = $idleUnloadSecs
-    }
-}
-
-function Test-LocalHyTranslatorEnabled {
-    $raw = Get-BackendEnvValue -Key 'SUBTITLE_LOCAL_HY_TRANSLATION'
-    if (-not $raw) {
-        return $false
-    }
-    return $raw.ToLowerInvariant() -in @('1', 'true', 'yes', 'on')
-}
-
-function Resolve-LocalHyTranslatorConfig {
-    $resolvedPort = $LocalHyTranslatorPort
-    if ($LocalHyTranslatorPort -eq 8789) {
-        $configuredUrl = Get-BackendEnvValue -Key 'SUBTITLE_LOCAL_HY_TRANSLATION_URL'
-        if ($configuredUrl) {
-            try {
-                $uri = [Uri]$configuredUrl
-                if ($uri.Host -in @('127.0.0.1', 'localhost', '::1') -and $uri.Port -gt 0) {
-                    $resolvedPort = $uri.Port
-                }
-            } catch {
-                # Fall back to default port.
-            }
-        }
-    }
-
-    $bin = if (-not [string]::IsNullOrWhiteSpace($LocalFastTranslatorBin)) {
-        $LocalFastTranslatorBin.Trim()
-    } else {
-        $fromEnv = Get-BackendEnvValue -Key 'SUBTITLE_LOCAL_HY_TRANSLATION_BIN'
-        if (-not $fromEnv) { $fromEnv = Get-BackendEnvValue -Key 'SUBTITLE_LOCAL_FAST_TRANSLATION_BIN' }
-        if ($fromEnv) { $fromEnv } else { 'C:\inference-engine\target\release\jinference.exe' }
-    }
-
-    $modelName = Get-BackendEnvValue -Key 'SUBTITLE_LOCAL_HY_TRANSLATION_MODEL'
-    if (-not $modelName) {
-        $modelName = 'Hy-MT3-1.8B-Q4_K_M'
-    }
-    $ggufFileName = if ($modelName.EndsWith('.gguf', [StringComparison]::OrdinalIgnoreCase)) { $modelName } else { "$modelName.gguf" }
-
-    $modelPath = if (-not [string]::IsNullOrWhiteSpace($LocalHyTranslatorModelPath)) {
-        $LocalHyTranslatorModelPath.Trim()
-    } else {
-        Get-BackendEnvValue -Key 'SUBTITLE_LOCAL_HY_TRANSLATION_MODEL_PATH'
-    }
-    $candidateHints = @(
-        (Join-Path $Backend "models\Hy-MT3-1.8B\$ggufFileName"),
-        (Join-Path $Backend "models\$ggufFileName")
-    )
-    if (-not $modelPath) {
-        foreach ($candidate in $candidateHints) {
-            if (Test-Path -LiteralPath $candidate) {
-                $modelPath = $candidate
-                break
-            }
-        }
-    }
-    $modelHint = if ($modelPath) { $modelPath } else { $candidateHints[0] }
-
-    $tokenizerPath = Get-BackendEnvValue -Key 'SUBTITLE_LOCAL_HY_TRANSLATION_TOKENIZER_PATH'
-    if (-not $tokenizerPath -and $modelPath) {
-        $siblingTokenizer = Join-Path (Split-Path -Parent $modelPath) 'tokenizer.json'
-        if (Test-Path -LiteralPath $siblingTokenizer) { $tokenizerPath = $siblingTokenizer }
-    }
-
-    $vramCapMb = $null
-    $envVramCap = Get-BackendEnvValue -Key 'SUBTITLE_LOCAL_HY_TRANSLATION_VRAM_CAP_MB'
-    if (-not $envVramCap) { $envVramCap = Get-BackendEnvValue -Key 'SUBTITLE_LOCAL_FAST_TRANSLATION_VRAM_CAP_MB' }
-    if ($envVramCap -and ($envVramCap -as [int]) -gt 0) {
-        $vramCapMb = [int]$envVramCap
-    }
-
-    $idleUnloadSecs = 600
-    $envIdleUnload = Get-BackendEnvValue -Key 'SUBTITLE_LOCAL_HY_TRANSLATION_IDLE_UNLOAD_SECONDS'
-    if (-not $envIdleUnload) { $envIdleUnload = Get-BackendEnvValue -Key 'SUBTITLE_LOCAL_FAST_TRANSLATION_IDLE_UNLOAD_SECONDS' }
-    if ($null -ne $envIdleUnload -and $envIdleUnload -match '^\d+$') {
-        $idleUnloadSecs = [int]$envIdleUnload
-    }
-
-    return [pscustomobject]@{
-        Port = $resolvedPort
-        Bin = $bin
-        ModelName = $modelName
-        ModelPath = $modelPath
-        ModelHint = $modelHint
-        TokenizerPath = $tokenizerPath
-        VramCapMb = $vramCapMb
-        IdleUnloadSecs = $idleUnloadSecs
-    }
-}
-
-function Start-LocalHyTranslatorServer {
-    param([bool]$ShouldManage)
-
-    if (-not $ShouldManage) {
-        return $null
-    }
-
-    $cfg = Resolve-LocalHyTranslatorConfig
-
-    if (Test-LoopbackPortListening -TargetPort $cfg.Port) {
-        Write-Host "Reusing running local Hy-MT3 translator on http://127.0.0.1:$($cfg.Port)."
-        return $null
-    }
-
-    $manualCommand = '& "' + $cfg.Bin + '" --serve --host 127.0.0.1 --port ' + $cfg.Port + ' --lazy --idle-unload-secs ' + $cfg.IdleUnloadSecs + ' --ctx-size 4096 -ctk q8_0 -ctv q8_0 --model "' + $cfg.ModelHint + '"'
-    if (-not (Test-Path -LiteralPath $cfg.Bin) -or -not $cfg.ModelPath -or -not (Test-Path -LiteralPath $cfg.ModelPath)) {
-        Write-Host "Local Hy-MT3 translator enabled, but binary or model was not found. Start manually with: $manualCommand"
-        return $null
-    }
-
-    New-Item -ItemType Directory -Force -Path $RuntimeLogDir | Out-Null
-    $stdout = Join-Path $RuntimeLogDir "local-hy-translator-$Timestamp.log"
-    $stderr = Join-Path $RuntimeLogDir "local-hy-translator-$Timestamp.err.log"
-    $workingDir = Split-Path -Parent $cfg.Bin
-    $args = @(
-        "--serve",
-        "--host", "127.0.0.1",
-        "--port", "$($cfg.Port)",
-        "--lazy",
-        "--idle-unload-secs", "$($cfg.IdleUnloadSecs)",
-        "--ctx-size", "4096",
-        "-ctk", "q8_0",
-        "-ctv", "q8_0",
-        "--model", ('"' + $cfg.ModelPath + '"')
-    )
-    if ($cfg.TokenizerPath -and (Test-Path -LiteralPath $cfg.TokenizerPath)) {
-        $args += @("--tokenizer", ('"' + $cfg.TokenizerPath + '"'))
-    }
-    if ($cfg.VramCapMb) {
-        $args += @("--vram-cap", "$($cfg.VramCapMb)")
-    }
-
-    $prevPath = $env:PATH
-    $torchLib = Join-Path $Root "app\asr-cohere\.venv\Lib\site-packages\torch\lib"
-    try {
-        if (-not (Get-Command "nvrtc64_*.dll" -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath $torchLib)) {
-            $env:PATH = $torchLib + ";" + $env:PATH
-        }
-
-        $process = Start-Process `
-            -FilePath $cfg.Bin `
-            -ArgumentList $args `
-            -WorkingDirectory $workingDir `
-            -WindowStyle Hidden `
-            -RedirectStandardOutput $stdout `
-            -RedirectStandardError $stderr `
-            -PassThru
-    } finally {
-        $env:PATH = $prevPath
-    }
-
-    Write-Host "Started local Hy-MT3 translator (PID $($process.Id)) on http://127.0.0.1:$($cfg.Port) using $($cfg.ModelPath) (lazy standby, idle unload $($cfg.IdleUnloadSecs)s)"
-    return [pscustomobject]@{
-        kind = "local-hy-translator"
-        pid = $process.Id
-        port = $cfg.Port
-        url = "http://127.0.0.1:$($cfg.Port)/v1"
-        model = $cfg.ModelName
-        stdout = $stdout
-        stderr = $stderr
-    }
-}
-
-function Start-LocalFastTranslatorServer {
-    param([bool]$ShouldManage)
-
-    if (-not $ShouldManage) {
-        return $null
-    }
-
-    $cfg = Resolve-LocalFastTranslatorConfig
-
-    if (Test-LoopbackPortListening -TargetPort $cfg.Port) {
-        Write-Host "Reusing running local fast translator on http://127.0.0.1:$($cfg.Port)."
-        return $null
-    }
-
-    $manualCommand = '& "' + $cfg.Bin + '" --serve --host 127.0.0.1 --port ' + $cfg.Port + ' --lazy --idle-unload-secs ' + $cfg.IdleUnloadSecs + ' --ctx-size 4096 -ctk q8_0 -ctv q8_0 --model "' + $cfg.ModelHint + '"'
-    if ($cfg.DraftModelPath) {
-        $manualCommand += ' --draft-model "' + $cfg.DraftModelPath + '" --draft-max ' + $cfg.DraftMax
-    }
-    if (-not (Test-Path -LiteralPath $cfg.Bin) -or -not $cfg.ModelPath -or -not (Test-Path -LiteralPath $cfg.ModelPath)) {
-        if ($WithLocalFastTranslator) {
-            throw "Local fast translator binary or model not found (bin: $($cfg.Bin), model: $($cfg.ModelHint)). Start manually with: $manualCommand"
-        }
-        Write-Host "Local fast translator enabled, but binary or model was not found. Start manually with: $manualCommand"
-        return $null
-    }
-
-    New-Item -ItemType Directory -Force -Path $RuntimeLogDir | Out-Null
-    $stdout = Join-Path $RuntimeLogDir "local-fast-translator-$Timestamp.log"
-    $stderr = Join-Path $RuntimeLogDir "local-fast-translator-$Timestamp.err.log"
-    $workingDir = Split-Path -Parent $cfg.Bin
-    $args = @(
-        "--serve",
-        "--host", "127.0.0.1",
-        "--port", "$($cfg.Port)",
-        "--lazy",
-        "--idle-unload-secs", "$($cfg.IdleUnloadSecs)",
-        "--ctx-size", "4096",
-        "-ctk", "q8_0",
-        "-ctv", "q8_0",
-        "--model", ('"' + $cfg.ModelPath + '"')
-    )
-    if ($cfg.TokenizerPath -and (Test-Path -LiteralPath $cfg.TokenizerPath)) {
-        $args += @("--tokenizer", ('"' + $cfg.TokenizerPath + '"'))
-    }
-    if ($cfg.DraftModelPath -and (Test-Path -LiteralPath $cfg.DraftModelPath)) {
-        $args += @("--draft-model", ('"' + $cfg.DraftModelPath + '"'), "--draft-max", "$($cfg.DraftMax)")
-    }
-    if ($cfg.VramCapMb) {
-        $args += @("--vram-cap", "$($cfg.VramCapMb)")
-    }
-
-    $prevPath = $env:PATH
-    $torchLib = Join-Path $Root "app\asr-cohere\.venv\Lib\site-packages\torch\lib"
-    try {
-        if (-not (Get-Command "nvrtc64_*.dll" -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath $torchLib)) {
-            $env:PATH = $torchLib + ";" + $env:PATH
-        }
-
-        $process = Start-Process `
-            -FilePath $cfg.Bin `
-            -ArgumentList $args `
-            -WorkingDirectory $workingDir `
-            -WindowStyle Hidden `
-            -RedirectStandardOutput $stdout `
-            -RedirectStandardError $stderr `
-            -PassThru
-    } finally {
-        $env:PATH = $prevPath
-    }
-
-    return [pscustomobject]@{
-        kind = "local-translator"
-        name = "local-fast-translator"
-        pid = $process.Id
-        stdout = $stdout
-        stderr = $stderr
-    }
-}
-
 function Start-WorkerProcesses {
     param([object[]]$WorkerGroups)
 
@@ -905,7 +486,7 @@ function Test-StartedProcesses {
 if ($DryRun) {
     $backendMode = if ($SkipBackend) { "skipped" } elseif ($UseDockerBackend) { "docker-frankenphp" } else { "php-serve" }
     Write-Host "Dry run: would select the local Postgres/Redis profile with APP_URL=http://${HostName}:$Port."
-    Write-Host "Docker startup: $(!$SkipDocker); migrations: $(!$SkipMigrate); restart backend: $(!$SkipBackend) ($backendMode); restart workers: $(!$SkipWorkers); local ASR: $WithLocalAsr (port $LocalAsrPort); local fast translator: $(Test-LocalFastTranslatorEnabled) (port $LocalFastTranslatorPort)."
+    Write-Host "Docker startup: $(!$SkipDocker); migrations: $(!$SkipMigrate); restart backend: $(!$SkipBackend) ($backendMode); restart workers: $(!$SkipWorkers); local ASR: $WithLocalAsr (port $LocalAsrPort)."
     return
 }
 
@@ -945,23 +526,15 @@ Write-Host "Queue connection: $queueConnection"
 Write-Host "Planned workers: $plannedWorkerCount"
 
 $stopAsr = $WithLocalAsr -or (-not $SkipBackend -and -not $SkipWorkers)
-$localTranslatorEnabled = Test-LocalFastTranslatorEnabled
-$manageLocalTranslator = $WithLocalFastTranslator -or ($localTranslatorEnabled -and -not $SkipBackend -and -not $SkipWorkers)
-$localHyTranslatorEnabled = Test-LocalHyTranslatorEnabled
-$manageLocalHyTranslator = $WithLocalHyTranslator -or ($localHyTranslatorEnabled -and -not $SkipBackend -and -not $SkipWorkers)
 $existing = @(Get-ExistingRuntimeProcesses | Where-Object {
     ($_.Kind -eq 'backend' -and -not $SkipBackend) -or
     ($_.Kind -eq 'worker' -and -not $SkipWorkers) -or
-    ($_.Kind -eq 'asr' -and $stopAsr) -or
-    ($_.Kind -eq 'local-translator' -and $manageLocalTranslator) -or
-    ($_.Kind -eq 'local-hy-translator' -and $manageLocalHyTranslator)
+    ($_.Kind -eq 'asr' -and $stopAsr)
 })
 $preservedRecords = @(Get-RecordedRuntimeProcesses | Where-Object {
     ($_.kind -eq 'backend' -and $SkipBackend) -or
     ($_.kind -eq 'worker' -and $SkipWorkers) -or
-    ($_.kind -eq 'asr' -and -not $stopAsr) -or
-    ($_.kind -eq 'local-translator' -and -not $manageLocalTranslator) -or
-    ($_.kind -eq 'local-hy-translator' -and -not $manageLocalHyTranslator)
+    ($_.kind -eq 'asr' -and -not $stopAsr)
 })
 Stop-ExistingProcesses -Processes $existing -RestartQueueWorkersFirst:(!$SkipWorkers)
 
@@ -978,14 +551,6 @@ try {
     $asrProcess = Start-LocalAsrServer
     if ($asrProcess -ne $null) {
         $startedProcesses.Add($asrProcess) | Out-Null
-    }
-    $localTranslatorProcess = Start-LocalFastTranslatorServer -ShouldManage $manageLocalTranslator
-    if ($localTranslatorProcess -ne $null) {
-        $startedProcesses.Add($localTranslatorProcess) | Out-Null
-    }
-    $localHyTranslatorProcess = Start-LocalHyTranslatorServer -ShouldManage $manageLocalHyTranslator
-    if ($localHyTranslatorProcess -ne $null) {
-        $startedProcesses.Add($localHyTranslatorProcess) | Out-Null
     }
 
     foreach ($workerProcess in (Start-WorkerProcesses -WorkerGroups $workerGroups)) {

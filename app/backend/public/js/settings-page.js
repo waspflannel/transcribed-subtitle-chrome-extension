@@ -80,12 +80,6 @@
     const configuredHost = app.querySelector('[data-configured-providers]');
     const addDisclosure = app.querySelector('[data-add-provider-disclosure]');
     const addForm = app.querySelector('[data-add-provider-form]');
-    const localFastRow = app.querySelector('[data-local-fast-translator-row]');
-    const localFastSummary = app.querySelector('[data-local-fast-translator-summary]');
-    const localFastBadge = app.querySelector('[data-local-fast-translator-badge]');
-    const localHyRow = app.querySelector('[data-local-hy-translator-row]');
-    const localHySummary = app.querySelector('[data-local-hy-translator-summary]');
-    const localHyBadge = app.querySelector('[data-local-hy-translator-badge]');
 
     const claudeForm = app.querySelector('[data-provider-form="claude"]');
     const claudeKeyInput = app.querySelector('#claudeKey');
@@ -609,28 +603,6 @@
 
         configuredTxList.render(latestSettings);
         configuredAnalysisList.render(latestSettings);
-
-        const renderLocalTranslatorRow = (info, row, summaryEl, badgeEl) => {
-            row.hidden = !(info?.enabled || info?.available);
-            if (!info) return;
-            const summaryParts = [info.model, info.url].filter(Boolean);
-            if (info.configured && info.loaded === false) {
-                summaryParts.push('Standby (loads on generate)');
-            } else if (info.configured && info.loaded === true && (info.cpuLayers || 0) > 0) {
-                summaryParts.push(`GPU+CPU (${info.gpuLayers || 0}/${info.cpuLayers || 0})`);
-            }
-            summaryEl.textContent = summaryParts.join(' · ');
-            badgeEl.classList.toggle('ok', Boolean(info.configured));
-            badgeEl.textContent = !info.configured
-                ? '✕ Offline'
-                : info.loaded === false
-                    ? '✓ Standby'
-                    : info.loaded === true
-                        ? '✓ Loaded'
-                        : '✓ Ready';
-        };
-        renderLocalTranslatorRow(latestSettings.localFastTranslator, localFastRow, localFastSummary, localFastBadge);
-        renderLocalTranslatorRow(latestSettings.localHyTranslator, localHyRow, localHySummary, localHyBadge);
 
         claudeRemoveBtn.hidden = !latestSettings.providers?.claude?.configured;
         claudeCliMissing.hidden = Boolean(latestSettings.providers?.claude?.available);

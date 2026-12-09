@@ -46,7 +46,7 @@ it('accepts Claude sign-in links only on Claude hosts', () => {
   expect(() => guardClaudeAccount({ ...account, token: 'secret' })).toThrow();
 });
 
-it('accepts standby and loaded local model lifecycle fields on instance settings', () => {
+it('accepts standby Cohere local lifecycle fields on instance settings', () => {
   const withLocalLifecycle: InstanceSettings = {
     ...settings,
     transcriptionProvider: 'cohere_local',
@@ -59,20 +59,7 @@ it('accepts standby and loaded local model lifecycle fields on instance settings
       device: 'cuda',
       languages: ['eng', 'jpn'],
     },
-    localFastTranslator: {
-      enabled: true,
-      available: true,
-      configured: true,
-      loaded: true,
-      gpuLayers: 28,
-      cpuLayers: 12,
-      model: 'Qwen3-14B-Q4_K_M',
-      url: 'http://127.0.0.1:8788/v1',
-    },
   };
   const parsed = guardInstanceSettings(withLocalLifecycle);
   expect(parsed.cohereLocal?.loaded).toBe(false);
-  expect(parsed.localFastTranslator?.loaded).toBe(true);
-  expect(parsed.localFastTranslator?.gpuLayers).toBe(28);
-  expect(parsed.localFastTranslator?.cpuLayers).toBe(12);
 });

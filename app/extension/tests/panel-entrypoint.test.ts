@@ -575,7 +575,7 @@ it('shows Watch Analysis (Initial analysis + Refinement) and Transcription picke
         whisper_compatible: { configured: false, model: 'whisper-1', baseUrl: 'https://api.openai.com/v1', label: 'OpenAI Whisper' },
         claude: { configured: false, available: false },
         anthropic: { configured: false, model: 'claude-sonnet-5-5' },
-        openai_compatible: { configured: false, model: '', baseUrl: null, label: 'Custom' },
+        openai_compatible: { configured: true, model: 'Qwen3-14B-Q4_K_M', baseUrl: 'http://127.0.0.1:8788/v1', label: 'jinference' },
       },
       transcriptionProvider: 'cohere_local',
       cohereLocal: {
@@ -585,13 +585,6 @@ it('shows Watch Analysis (Initial analysis + Refinement) and Transcription picke
         backend: 'transformers',
         device: 'cuda',
         languages: ['eng', 'jpn'],
-      },
-      localFastTranslator: {
-        enabled: true,
-        available: true,
-        configured: true,
-        model: 'Qwen3-14B-Q4_K_M',
-        url: 'http://127.0.0.1:8788/v1',
       },
       retentionDays: null,
     },
@@ -623,24 +616,24 @@ it('shows Watch Analysis (Initial analysis + Refinement) and Transcription picke
   await vi.advanceTimersByTimeAsync(0);
 
   const doc = dom.window.document;
-  // Watch setup clearly shows Initial (local Qwen) + Refinement (OpenAI) and Transcription (Cohere 2.0 Nano).
+  // Watch setup clearly shows Initial (defaults to refinement provider when auto) + Refinement (OpenAI) and Transcription (Cohere 2.0 Nano).
   expect(doc.querySelector('[data-sheet="ai"] .row-key')?.textContent).toBe('Analysis');
   expect(doc.querySelector('[data-sheet="transcription"] .row-key')?.textContent).toBe('Transcription');
-  expect(doc.querySelector('[data-ai-initial-summary]')?.textContent).toBe('Initial: Local · Qwen3-14B-Q4_K_M');
+  expect(doc.querySelector('[data-ai-initial-summary]')?.textContent).toBe('Initial: OpenAI API · gpt-6-luna');
   expect(doc.querySelector('[data-ai-refinement-summary]')?.textContent).toBe('Refinement: OpenAI API · gpt-6-luna');
   expect(doc.querySelector('[data-watch-transcription-summary]')?.textContent).toBe('Cohere 2.0 Nano');
 
   // Settings summarizes configured backend providers and links out to /settings.
   expect(doc.querySelector('[data-provider-settings-summary]')?.textContent).toBe('3 analysis ready · Cohere 2.0 Nano');
 
-  // Switching Initial analysis to Cerebras updates initialAiProvider without changing Refinement.
-  const cerebrasInitial = doc.querySelector<HTMLInputElement>('input[name="generationInitialAiProvider"][value="cerebras"]')!;
-  expect(cerebrasInitial).not.toBeNull();
-  cerebrasInitial.click();
+  // Switching Initial analysis to custom local endpoint updates initialAiProvider without changing Refinement.
+  const localEndpointInitial = doc.querySelector<HTMLInputElement>('input[name="generationInitialAiProvider"][value="openai_compatible"]')!;
+  expect(localEndpointInitial).not.toBeNull();
+  localEndpointInitial.click();
   await vi.advanceTimersByTimeAsync(0);
-  expect(state.settings.initialAiProvider).toBe('cerebras');
+  expect(state.settings.initialAiProvider).toBe('openai_compatible');
   expect(state.settings.aiProvider).toBe('openai');
-  expect(doc.querySelector('[data-ai-initial-summary]')?.textContent).toBe('Initial: Cerebras API · gpt-oss-120b');
+  expect(doc.querySelector('[data-ai-initial-summary]')?.textContent).toBe('Initial: jinference · Qwen3-14B-Q4_K_M');
   expect(doc.querySelector('[data-ai-refinement-summary]')?.textContent).toBe('Refinement: OpenAI API · gpt-6-luna');
 
   // Turning Refinement off updates the summary and hides the refinement picker.
@@ -810,7 +803,7 @@ it('keeps standby local models selectable with clear Standby/Loaded/GPU+CPU labe
   });
   let state: PanelState = {
     installId: 'install_test',
-    settings: { ...DEFAULT_EXTENSION_SETTINGS, initialAiProvider: 'local_fast_translator' },
+    settings: { ...DEFAULT_EXTENSION_SETTINGS, initialAiProvider: 'openai_compatible' },
     activeTabId: 1,
     pageStatus: {
       supported: true,
@@ -835,7 +828,7 @@ it('keeps standby local models selectable with clear Standby/Loaded/GPU+CPU labe
         whisper_compatible: { configured: false, model: 'whisper-1', baseUrl: 'https://api.openai.com/v1', label: 'OpenAI Whisper' },
         claude: { configured: false, available: false },
         anthropic: { configured: false, model: 'claude-sonnet-5-5' },
-        openai_compatible: { configured: false, model: '', baseUrl: null, label: 'Custom' },
+        openai_compatible: { configured: true, model: 'Qwen3-14B-Q4_K_M', baseUrl: 'http://127.0.0.1:8788/v1', label: 'jinference' },
       },
       transcriptionProvider: 'cohere_local',
       cohereLocal: {
@@ -846,16 +839,6 @@ it('keeps standby local models selectable with clear Standby/Loaded/GPU+CPU labe
         backend: 'transformers',
         device: 'cuda',
         languages: ['eng', 'jpn'],
-      },
-      localFastTranslator: {
-        enabled: true,
-        available: true,
-        configured: true,
-        loaded: false,
-        gpuLayers: 0,
-        cpuLayers: 0,
-        model: 'Qwen3-14B-Q4_K_M',
-        url: 'http://127.0.0.1:8788/v1',
       },
       retentionDays: null,
     },
@@ -869,20 +852,18 @@ it('keeps standby local models selectable with clear Standby/Loaded/GPU+CPU labe
   await vi.advanceTimersByTimeAsync(0);
 
   const doc = dom.window.document;
-  const localFastRadio = doc.querySelector<HTMLInputElement>('input[name="generationInitialAiProvider"][value="local_fast_translator"]')!;
-  const localFastBadge = doc.querySelector<HTMLElement>('[data-initial-ai-picker] [data-picker-status="local_fast_translator"]')!;
-  const localFastHint = doc.querySelector<HTMLElement>('[data-initial-ai-picker] [data-provider-hint="local_fast_translator"]')!;
+  const customRadio = doc.querySelector<HTMLInputElement>('input[name="generationInitialAiProvider"][value="openai_compatible"]')!;
+  const customBadge = doc.querySelector<HTMLElement>('[data-initial-ai-picker] [data-picker-status="openai_compatible"]')!;
   const cohereRadio = doc.querySelector<HTMLInputElement>('input[name="generationTranscriptionProvider"][value="cohere_local"]')!;
   const cohereBadge = doc.querySelector<HTMLElement>('[data-transcription-status="cohere_local"]')!;
   const cohereHint = doc.querySelector<HTMLElement>('[data-transcription-hint="cohere_local"]')!;
   const cohereStatus = doc.querySelector<HTMLElement>('[data-picker-cohere-status]')!;
 
-  // Standby models remain selectable with green ok badge and clear standby copy.
-  expect(localFastRadio.disabled).toBe(false);
-  expect(localFastRadio.checked).toBe(true);
-  expect(localFastBadge.textContent).toBe('✓ Standby');
-  expect(localFastBadge.classList.contains('ok')).toBe(true);
-  expect(localFastHint.textContent).toContain('Standby (loads on generate)');
+  // Custom local endpoint and standby Cohere remain selectable with green ok badges.
+  expect(customRadio.disabled).toBe(false);
+  expect(customRadio.checked).toBe(true);
+  expect(customBadge.textContent).toBe('✓ Ready');
+  expect(customBadge.classList.contains('ok')).toBe(true);
   expect(doc.querySelector<HTMLElement>('[data-initial-ai-picker] [data-picker-readiness]')!.hidden).toBe(true);
 
   expect(cohereRadio.disabled).toBe(false);
@@ -893,17 +874,14 @@ it('keeps standby local models selectable with clear Standby/Loaded/GPU+CPU labe
   expect(cohereStatus.textContent).toContain('Local sidecar in standby (transformers/cuda) · loads on generate');
   expect(doc.querySelector<HTMLElement>('[data-transcription-readiness]')!.hidden).toBe(true);
 
-  // Port push from background local-models sync updates badges and GPU+CPU hint live.
+  // Port push from background local-models sync updates Cohere badge and status live.
   portListener?.({
     type: 'background.instanceSettingsChanged',
     instanceSettings: {
       ...state.instanceSettings!,
       cohereLocal: { ...state.instanceSettings!.cohereLocal!, loaded: true },
-      localFastTranslator: { ...state.instanceSettings!.localFastTranslator!, loaded: true, gpuLayers: 28, cpuLayers: 12 },
     },
   });
-  expect(localFastBadge.textContent).toBe('✓ Loaded');
-  expect(localFastHint.textContent).toBe('Qwen3-14B-Q4_K_M · GPU+CPU (28/12)');
   expect(cohereBadge.textContent).toBe('✓ Loaded');
   expect(cohereStatus.textContent).toContain('Local sidecar ready (transformers/cuda)');
 

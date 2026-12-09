@@ -6,12 +6,8 @@ $backend = Join-Path $fixture 'app/backend'
 $extension = Join-Path $fixture 'app/extension'
 $previousApiUrl = $env:WXT_BACKEND_API_BASE_URL
 $previousFullGroups = $env:TEST_FULL_WORKER_GROUPS
-$previousLocalFastTranslation = $env:SUBTITLE_LOCAL_FAST_TRANSLATION
-$previousLocalFastIdleUnload = $env:SUBTITLE_LOCAL_FAST_TRANSLATION_IDLE_UNLOAD_SECONDS
 $previousCoherePreload = $env:COHERE_ASR_PRELOAD
 $previousCohereIdleUnload = $env:COHERE_ASR_IDLE_UNLOAD_SECONDS
-$env:SUBTITLE_LOCAL_FAST_TRANSLATION = $null
-$env:SUBTITLE_LOCAL_FAST_TRANSLATION_IDLE_UNLOAD_SECONDS = $null
 $env:COHERE_ASR_PRELOAD = $null
 $env:COHERE_ASR_IDLE_UNLOAD_SECONDS = $null
 function Assert-Runtime([bool]$Condition, [string]$Message) { if (-not $Condition) { throw $Message } }
@@ -198,14 +194,12 @@ if ($CommandArgs -contains 'subtitles:runtime-check') {
     $global:DockerCalls = @()
     $global:DockerBackendPortEnv = $null
     $global:DockerAsrPortEnv = $null
-    $global:DockerLocalTranslatorPortEnv = $null
     function docker {
         param([Parameter(ValueFromRemainingArguments = $true)][string[]]$DockerArgs)
         $global:DockerCalls += ($DockerArgs -join ' ')
         if ($DockerArgs -contains 'backend' -and $DockerArgs -contains 'up') {
             $global:DockerBackendPortEnv = $env:SUBTITLE_BACKEND_PORT
             $global:DockerAsrPortEnv = $env:COHERE_ASR_PORT
-            $global:DockerLocalTranslatorPortEnv = $env:SUBTITLE_LOCAL_FAST_TRANSLATION_PORT
         }
         $global:LASTEXITCODE = 0
     }
@@ -215,15 +209,13 @@ if ($CommandArgs -contains 'subtitles:runtime-check') {
     $global:DockerCalls = @()
     $global:DockerBackendPortEnv = $null
     $global:DockerAsrPortEnv = $null
-    $global:DockerLocalTranslatorPortEnv = $null
     $env:TEST_FULL_WORKER_GROUPS = '1'
-    & (Join-Path $runtime 'start-local-backend-workers.ps1') -Php $fakePhp -SkipMigrate -Port 8001 -LocalAsrPort 8788 -LocalFastTranslatorPort 18789 -GenerationWorkers 2 -BatchWorkers 3
+    & (Join-Path $runtime 'start-local-backend-workers.ps1') -Php $fakePhp -SkipMigrate -Port 8001 -LocalAsrPort 8788 -GenerationWorkers 2 -BatchWorkers 3
     $env:TEST_FULL_WORKER_GROUPS = $null
     Assert-Runtime ($global:DockerCalls -contains 'compose up --wait postgres redis') 'Docker-active launch must ensure postgres and redis are up.'
     Assert-Runtime ($global:DockerCalls -contains 'compose up -d --wait --force-recreate backend') 'Docker-active launch must start the FrankenPHP backend service.'
     Assert-Runtime ($global:DockerBackendPortEnv -eq '8001') "Expected SUBTITLE_BACKEND_PORT=8001 for FrankenPHP container, got '$global:DockerBackendPortEnv'."
     Assert-Runtime ($global:DockerAsrPortEnv -eq '8788') "Expected COHERE_ASR_PORT=8788 for FrankenPHP container, got '$global:DockerAsrPortEnv'."
-    Assert-Runtime ($global:DockerLocalTranslatorPortEnv -eq '18789') "Expected SUBTITLE_LOCAL_FAST_TRANSLATION_PORT=18789 for FrankenPHP container, got '$global:DockerLocalTranslatorPortEnv'."
     Assert-Runtime ($global:StartedIds.Count -eq 5) "FrankenPHP mode should start only 5 native host workers (2 gen + 3 batch), got $($global:StartedIds.Count)."
     $savedDocker = Get-Content -LiteralPath $recordsPath -Raw | ConvertFrom-Json
     Assert-Runtime (@($savedDocker | Where-Object { $_.kind -eq 'backend' -and $_.mode -eq 'docker-frankenphp' -and $_.service -eq 'backend' -and [int]$_.port -eq 8001 -and $null -eq $_.pid }).Count -eq 1) 'FrankenPHP backend metadata was not recorded cleanly in local-runtime-pids.json.'
@@ -261,7 +253,7 @@ if ($CommandArgs -contains 'subtitles:runtime-check') {
     $repoRoot = Resolve-Path (Join-Path $source '../..')
     $composeRaw = Get-Content -LiteralPath (Join-Path $repoRoot 'compose.yaml') -Raw
     Assert-Runtime ($composeRaw -match '127\.0\.0\.1:\$\{SUBTITLE_BACKEND_PORT:-8001\}:8001') 'compose.yaml backend must bind loopback port 8001.'
-    Assert-Runtime ($composeRaw -match 'host\.docker\.internal:host-gateway' -and $composeRaw -match 'COHERE_ASR_URL:.*host\.docker\.internal' -and $composeRaw -match 'SUBTITLE_LOCAL_FAST_TRANSLATION_URL:.*host\.docker\.internal') 'compose.yaml backend must route COHERE_ASR_URL and SUBTITLE_LOCAL_FAST_TRANSLATION_URL via host.docker.internal.'
+    Assert-Runtime ($composeRaw -match 'host\.docker\.internal:host-gateway' -and $composeRaw -match 'COHERE_ASR_URL:.*host\.docker\.internal') 'compose.yaml backend must route COHERE_ASR_URL via host.docker.internal.'
     Assert-Runtime ($composeRaw -match 'DB_HOST:\s*postgres' -and $composeRaw -match 'REDIS_HOST:\s*redis' -and $composeRaw -match 'REDIS_QUEUE_HOST:\s*redis') 'compose.yaml backend must target Docker postgres and redis.'
     Assert-Runtime ($composeRaw -match '\./app/backend:/app' -and $composeRaw -match '\./packages/contracts:/packages/contracts:ro' -and $composeRaw -match '\./packages/localization:/packages/localization:ro') 'compose.yaml backend must mount app/backend and read-only packages.'
     Assert-Runtime ($composeRaw -match 'http://127\.0\.0\.1:8001/up') 'compose.yaml backend must healthcheck /up.'
@@ -271,26 +263,7 @@ if ($CommandArgs -contains 'subtitles:runtime-check') {
     Assert-Runtime ($devCaddyfile -match ':8001' -and $devCaddyfile -match 'root \* /app/public' -and $devCaddyfile -match 'php_server') 'Local FrankenPHP Caddyfile must serve /app/public on :8001.'
     Assert-Runtime ($devCaddyfile -match 'not path /v1/subtitle-jobs/\*/events' -and $devCaddyfile -notmatch '(?m)^\s*worker\s+') 'Local FrankenPHP Caddyfile must run classic mode (no worker directive) and exclude SSE events from compression.'
 
-    # 5) Local fast translator defaults to Qwen3-14B-Q4_K_M + DSpark speculative decoding when present.
-    Reset-Fixture
-    $fakeEngineRoot = Join-Path $fixture 'inference-engine'
-    $fakeJinference = Join-Path $fakeEngineRoot 'target/release/jinference.exe'
-    $fakeModel14B = Join-Path $fakeEngineRoot 'models/Qwen3-14B-Q4_K_M.gguf'
-    $fakeTokenizer = Join-Path $fakeEngineRoot 'models/tokenizer.json'
-    $fakeDspark = Join-Path $fakeEngineRoot 'models/dspark-qwen3-14b-block7/model.safetensors'
-    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $fakeJinference), (Split-Path -Parent $fakeModel14B), (Split-Path -Parent $fakeDspark) | Out-Null
-    'fake-bin' | Set-Content -LiteralPath $fakeJinference
-    'fake-gguf' | Set-Content -LiteralPath $fakeModel14B
-    '{}' | Set-Content -LiteralPath $fakeTokenizer
-    'fake-dspark' | Set-Content -LiteralPath $fakeDspark
-    & (Join-Path $runtime 'start-local-backend-workers.ps1') -Php $fakePhp -SkipDocker -SkipMigrate -SkipBackend -SkipWorkers -WithLocalFastTranslator -LocalFastTranslatorPort 18788 -LocalFastTranslatorBin $fakeJinference
-    Assert-Runtime ($global:StartedIds.Count -eq 1) "Expected 1 local fast translator process, got $($global:StartedIds.Count)."
-    $translatorCmd = $global:FakeProcesses[$global:StartedIds[0]].CommandLine
-    Assert-Runtime ($translatorCmd -match '--serve' -and $translatorCmd -match '--lazy' -and $translatorCmd -match '--idle-unload-secs 600' -and $translatorCmd -match '--ctx-size 4096' -and $translatorCmd -match '-ctk q8_0' -and $translatorCmd -match '-ctv q8_0') "Local fast translator missing expected serve/lazy/idle-unload/KV args: $translatorCmd"
-    Assert-Runtime ($translatorCmd -match 'Qwen3-14B-Q4_K_M\.gguf' -and $translatorCmd -match 'tokenizer\.json') "Local fast translator did not default to Qwen3-14B-Q4_K_M.gguf and tokenizer.json: $translatorCmd"
-    Assert-Runtime ($translatorCmd -match '--draft-model' -and $translatorCmd -match 'dspark-qwen3-14b-block7\\model\.safetensors' -and $translatorCmd -match '--draft-max 6') "Local fast translator did not auto-wire DSpark draft model: $translatorCmd"
-
-    # 6) Local Cohere ASR defaults to standby preload=false and idle-unload=600s, and respects env overrides.
+    # 5) Local Cohere ASR defaults to standby preload=false and idle-unload=600s, and respects env overrides.
     Reset-Fixture
     $fakeAsrPython = Join-Path $fixture 'app/asr-cohere/.venv/Scripts/python.exe'
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $fakeAsrPython) | Out-Null
@@ -304,8 +277,6 @@ if ($CommandArgs -contains 'subtitles:runtime-check') {
 } finally {
     $env:WXT_BACKEND_API_BASE_URL = $previousApiUrl
     $env:TEST_FULL_WORKER_GROUPS = $previousFullGroups
-    $env:SUBTITLE_LOCAL_FAST_TRANSLATION = $previousLocalFastTranslation
-    $env:SUBTITLE_LOCAL_FAST_TRANSLATION_IDLE_UNLOAD_SECONDS = $previousLocalFastIdleUnload
     $env:COHERE_ASR_PRELOAD = $previousCoherePreload
     $env:COHERE_ASR_IDLE_UNLOAD_SECONDS = $previousCohereIdleUnload
     $resolvedFixture = [IO.Path]::GetFullPath($fixture)

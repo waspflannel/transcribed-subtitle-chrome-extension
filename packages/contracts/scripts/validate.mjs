@@ -97,7 +97,7 @@ for (const aiProvider of ['auto', 'hybrid', 'invalid', null, 1]) {
   if (generationRequest({ ...generationFixture, aiProvider })) throw new Error('Invalid AI provider accepted.');
 }
 if (!generationRequest({ ...generationFixture, aiProvider: 'codex', aiModel: 'test-model', aiFastMode: true })) throw new Error('Valid Codex request rejected.');
-if (!generationRequest({ ...generationFixture, aiProvider: 'openai', initialAiProvider: 'local_fast_translator', refinementEnabled: true })) throw new Error('Valid two-stage local initial analysis request rejected.');
+if (!generationRequest({ ...generationFixture, aiProvider: 'openai', initialAiProvider: 'openai_compatible', refinementEnabled: true })) throw new Error('Valid two-stage custom endpoint initial analysis request rejected.');
 if (!generationRequest({ ...generationFixture, aiProvider: 'openai', initialAiProvider: 'cerebras', refinementEnabled: false })) throw new Error('Valid two-stage cloud initial analysis without refinement rejected.');
 assertInvalid(generationRequest, { ...generationFixture, initialAiProvider: 'invalid' }, 'invalid initialAiProvider');
 assertInvalid(generationRequest, { ...generationFixture, aiProvider: 'codex' }, 'Codex request without a model');
@@ -177,12 +177,7 @@ if (!instanceSettings(settings)) throw new Error('Rejected valid instance settin
 if (!instanceSettings({
   ...settings,
   cohereLocal: { available: true, configured: true, loaded: false, model: 'cohere-transcribe-2.0-nano', languages: ['eng'] },
-  localFastTranslator: { enabled: true, available: true, configured: true, loaded: true, gpuLayers: 32, cpuLayers: 4, model: 'qwen-4b', url: 'http://127.0.0.1:8788' },
-})) throw new Error('Rejected valid instance settings with local model residency fields');
-assertInvalid(instanceSettings, {
-  ...settings,
-  localFastTranslator: { enabled: true, available: true, configured: true, loaded: true, gpuLayers: 32, cpuLayers: -1, model: 'qwen-4b', url: 'http://127.0.0.1:8788' },
-}, 'negative localFastTranslator cpuLayers');
+})) throw new Error('Rejected valid instance settings with Cohere local residency fields');
 assertInvalid(instanceSettings, { ...settings, providers: { ...settings.providers, claude: { ...settings.providers.claude, apiKey: 'secret' } } }, 'Claude token leak');
 if (!updateSettings({ providers: { claude: { apiKey: 'tok' } } })) throw new Error('Rejected Claude token update');
 if (!updateSettings({ providers: { openrouter: { apiKey: 'or-key', model: 'anthropic/claude-sonnet-4' }, anthropic: { model: 'claude-sonnet-4-6' }, openai: { model: null }, openai_compatible: { label: 'Ollama', baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen2.5:7b', apiKey: null }, whisper_compatible: { label: 'Groq Whisper', baseUrl: 'https://api.groq.com/openai/v1', model: 'whisper-large-v3', apiKey: 'gsk-1' } }, transcriptionProvider: 'whisper_compatible' })) throw new Error('Rejected custom endpoint update');

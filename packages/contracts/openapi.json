@@ -732,8 +732,7 @@
                 "type": "object",
                 "additionalProperties": false,
                 "required": [
-                  "cohereSelected",
-                  "localFastTranslatorSelected"
+                  "cohereSelected"
                 ],
                 "properties": {
                   "cohereSelected": {
@@ -749,12 +748,6 @@
                       "cohere-transcribe-2.0",
                       null
                     ]
-                  },
-                  "localFastTranslatorSelected": {
-                    "type": "boolean"
-                  },
-                  "localHyTranslatorSelected": {
-                    "type": "boolean"
                   }
                 }
               }
