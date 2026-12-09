@@ -82,17 +82,24 @@ class StreamingCompactTranslationService
             $localProviderId = $explicitInitial === LocalHyTranslationService::PROVIDER_ID
                 ? LocalHyTranslationService::PROVIDER_ID
                 : LocalFastTranslationService::PROVIDER_ID;
-            $localTranslations = $this->tryLocalTranslation(
-                job: $job,
-                instructions: (string) $agent->instructions(),
-                prompt: $prompt,
-                validIndexes: $validIndexes,
-                onCueTranslated: $onCueTranslated,
-                includeRomanization: $includeRomanization,
-                onCueRomanized: $onCueRomanized,
-                startedAtMs: $startedAtMs,
-                localProviderId: $localProviderId,
-            );
+            $localTranslations = $localProviderId === LocalHyTranslationService::PROVIDER_ID
+                ? $this->tryLocalHyTranslation(
+                    job: $job,
+                    cues: $cues,
+                    onCueTranslated: $onCueTranslated,
+                    startedAtMs: $startedAtMs,
+                )
+                : $this->tryLocalTranslation(
+                    job: $job,
+                    instructions: (string) $agent->instructions(),
+                    prompt: $prompt,
+                    validIndexes: $validIndexes,
+                    onCueTranslated: $onCueTranslated,
+                    includeRomanization: $includeRomanization,
+                    onCueRomanized: $onCueRomanized,
+                    startedAtMs: $startedAtMs,
+                    localProviderId: $localProviderId,
+                );
             if ($localTranslations !== null) {
                 return $localTranslations;
             }
@@ -186,6 +193,88 @@ class StreamingCompactTranslationService
                 ],
             );
         }
+
+        return $translations;
+    }
+
+    /**
+     * Translate cues one-by-one using Hy-MT3's native translation prompt.
+     *
+     * @param  array<int, array<string, mixed>>  $cues
+     * @param  (callable(int, string): void)|null  $onCueTranslated
+     * @return array<int, string>|null
+     */
+    private function tryLocalHyTranslation(
+        SubtitleJob $job,
+        array $cues,
+        ?callable $onCueTranslated,
+        int $startedAtMs,
+    ): ?array {
+        $hyTranslator = $this->localHyTranslator ?? app(LocalHyTranslationService::class);
+        if (! $hyTranslator->isAvailable()) {
+            return null;
+        }
+
+        $translations = [];
+        try {
+            foreach ($cues as $cue) {
+                $index = (int) $cue['index'];
+                $source = SubtitleText::collapseWhitespace((string) $cue['sourceText']);
+                if ($source === '') {
+                    continue;
+                }
+                $translated = $hyTranslator->translateCue($job, $job->target_language, $source);
+                if ($translated === '') {
+                    continue;
+                }
+                $translations[$index] = $translated;
+                if ($onCueTranslated !== null) {
+                    $onCueTranslated($index, $translated);
+                }
+            }
+        } catch (SubtitleProcessingException $exception) {
+            if ($exception->publicCode === 'generation_cancelled') {
+                throw $exception;
+            }
+            if (($exception->context['reason'] ?? null) !== 'provider_admission') {
+                $hyTranslator->tripCircuit();
+            }
+            Log::warning('backend.local_fast_translation_fallback', [
+                'job_id' => $job->public_id,
+                'model' => $hyTranslator->model(),
+                'reason' => $exception->context['reason'] ?? $exception->publicCode,
+                'status' => $exception->context['status'] ?? null,
+                'exception' => $exception::class,
+            ]);
+
+            return null;
+        } catch (Throwable $exception) {
+            $hyTranslator->tripCircuit();
+            Log::warning('backend.local_fast_translation_fallback', [
+                'job_id' => $job->public_id,
+                'model' => $hyTranslator->model(),
+                'reason' => 'transport_error',
+                'exception' => $exception::class,
+            ]);
+
+            return null;
+        }
+
+        if ($translations === []) {
+            $hyTranslator->tripCircuit();
+
+            return null;
+        }
+
+        Log::info('backend.compact_translation_completed', [
+            'job_id' => $job->public_id,
+            'provider' => LocalHyTranslationService::PROVIDER_ID,
+            'model' => $hyTranslator->model(),
+            'cue_count' => count($cues),
+            'received_count' => count($translations),
+            'include_romanization' => false,
+            'duration_ms' => max(0, (int) floor(microtime(true) * 1000) - $startedAtMs),
+        ]);
 
         return $translations;
     }
