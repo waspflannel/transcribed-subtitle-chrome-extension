@@ -11,7 +11,7 @@ import {
 } from '../../utils/settings-model';
 
 export type { AiProviderId };
-export type AiPickerProviderId = AiProviderId | 'local_fast_translator';
+export type AiPickerProviderId = AiProviderId | 'local_fast_translator' | 'local_hy_translator';
 
 export interface AiPickerSelection {
   aiProvider: AiPickerProviderId;
@@ -44,6 +44,17 @@ export function analysisReadiness(
     if (local && !local.configured) {
       return {
         message: t('Local fast model is offline. Start the local server or pick another provider.'),
+        needsSettings: false,
+      };
+    }
+    return { message: '', needsSettings: false };
+  }
+
+  if (selection.aiProvider === 'local_hy_translator') {
+    const local = state?.instanceSettings?.localHyTranslator;
+    if (local && !local.configured) {
+      return {
+        message: t('Local Hy-MT3 model is offline. Start the local server or pick another provider.'),
         needsSettings: false,
       };
     }
@@ -116,6 +127,11 @@ function visibleProvidersForState(
     label: 'Local fast model',
     hint: 'Local fast translation server',
   });
+  specs.set('local_hy_translator', {
+    id: 'local_hy_translator',
+    label: 'Local Hy-MT3 model',
+    hint: 'Local Hy-MT3 translation server',
+  });
   for (const item of API_PROVIDERS) {
     specs.set(item.id, { id: item.id, label: item.label, hint: item.hint });
   }
@@ -131,6 +147,10 @@ function visibleProvidersForState(
     const local = state?.instanceSettings?.localFastTranslator;
     if (local?.enabled || local?.available || selection?.aiProvider === 'local_fast_translator') {
       push('local_fast_translator');
+    }
+    const localHy = state?.instanceSettings?.localHyTranslator;
+    if (localHy?.enabled || localHy?.available || selection?.aiProvider === 'local_hy_translator') {
+      push('local_hy_translator');
     }
   }
 
@@ -243,6 +263,13 @@ export function bindAiPicker(
         aiFastMode: false,
       };
     }
+    if (provider === 'local_hy_translator') {
+      return {
+        aiProvider: 'local_hy_translator',
+        aiModel: latestState?.instanceSettings?.localHyTranslator?.model ?? '',
+        aiFastMode: false,
+      };
+    }
     switch (provider) {
       case 'anthropic': {
         const model = latestState?.instanceSettings?.providers.anthropic?.model
@@ -334,8 +361,10 @@ export function bindAiPicker(
 
   const badgeText = (provider: AiPickerProviderId, state: PanelState | null): { text: string; ok: boolean } => {
     if (!state) return { text: '—', ok: false };
-    if (provider === 'local_fast_translator') {
-      const local = state.instanceSettings?.localFastTranslator;
+    if (provider === 'local_fast_translator' || provider === 'local_hy_translator') {
+      const local = provider === 'local_hy_translator'
+        ? state.instanceSettings?.localHyTranslator
+        : state.instanceSettings?.localFastTranslator;
       if (!local) return { text: '—', ok: false };
       if (!local.configured) return { text: t('Offline'), ok: false };
       if (local.loaded === false) return { text: `✓ ${t('Standby')}`, ok: true };
@@ -406,9 +435,12 @@ export function bindAiPicker(
         const titleEl = radio.closest('.provider-option')?.querySelector<HTMLElement>('.provider-main > b');
         const hint = root.querySelector<HTMLElement>(`[data-provider-hint="${id}"]`);
 
-        if (id === 'local_fast_translator') {
-          const local = state?.instanceSettings?.localFastTranslator;
-          if (titleEl) titleEl.textContent = t('Local fast model');
+        if (id === 'local_fast_translator' || id === 'local_hy_translator') {
+          const isHy = id === 'local_hy_translator';
+          const local = isHy
+            ? state?.instanceSettings?.localHyTranslator
+            : state?.instanceSettings?.localFastTranslator;
+          if (titleEl) titleEl.textContent = t(isHy ? 'Local Hy-MT3 model' : 'Local fast model');
           if (hint) {
             const parts: string[] = [];
             if (local?.model) parts.push(local.model);
@@ -419,7 +451,9 @@ export function bindAiPicker(
             } else if (local?.url) {
               parts.push(local.url);
             }
-            hint.textContent = parts.length > 0 ? parts.join(' · ') : t('Local fast translation server');
+            hint.textContent = parts.length > 0
+              ? parts.join(' · ')
+              : t(isHy ? 'Local Hy-MT3 translation server' : 'Local fast translation server');
           }
           continue;
         }
@@ -454,6 +488,7 @@ export function bindAiPicker(
       const isConfigurableApi = Boolean(
         provider
         && provider !== 'local_fast_translator'
+        && provider !== 'local_hy_translator'
         && provider !== 'codex'
         && provider !== 'claude'
         && provider !== 'anthropic',

@@ -13,6 +13,7 @@ use App\Services\Languages\LanguageCatalog;
 use App\Services\LocalModelLifecycleService;
 use App\Services\Transcription\TranscriptionProviderResolver;
 use App\Services\TranslationAnalysis\LocalFastTranslationService;
+use App\Services\TranslationAnalysis\LocalHyTranslationService;
 use App\Support\PostgresErrors;
 use App\Support\SubtitleProcessingVersion;
 use Illuminate\Database\Eloquent\Builder;
@@ -94,6 +95,10 @@ class SubtitleJobService
         if ($rawInitialProvider === LocalFastTranslationService::PROVIDER_ID) {
             $payload['initialAiProvider'] = LocalFastTranslationService::PROVIDER_ID;
             $payload['initialAiModel'] = app(LocalFastTranslationService::class)->model();
+            $payload['initialAiFastMode'] = false;
+        } elseif ($rawInitialProvider === LocalHyTranslationService::PROVIDER_ID) {
+            $payload['initialAiProvider'] = LocalHyTranslationService::PROVIDER_ID;
+            $payload['initialAiModel'] = app(LocalHyTranslationService::class)->model();
             $payload['initialAiFastMode'] = false;
         } elseif (is_string($rawInitialProvider) && $rawInitialProvider !== '') {
             $initialSelection = SubtitleModel::configured($rawInitialProvider, $payload['initialAiModel'] ?? null, $payload['initialAiFastMode'] ?? false);

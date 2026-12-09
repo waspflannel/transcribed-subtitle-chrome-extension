@@ -141,6 +141,10 @@ export async function generateSubtitlesFromPanel(youtubeVideoId: string, tabId: 
                 if (!instanceSettings.localFastTranslator?.configured) {
                     throw new SubtitleApiError('provider_unavailable', 'Local fast model is not ready. Start the local server or choose another Initial analysis provider.', 503);
                 }
+            } else if (settings.initialAiProvider === 'local_hy_translator') {
+                if (!instanceSettings.localHyTranslator?.configured) {
+                    throw new SubtitleApiError('provider_unavailable', 'Local Hy-MT3 model is not ready. Start the local server or choose another Initial analysis provider.', 503);
+                }
             } else if (settings.initialAiProvider !== 'auto') {
                 await checkAnalysisProvider(settings.initialAiProvider, settings.initialCodexModel, settings.initialCodexFastMode);
             }

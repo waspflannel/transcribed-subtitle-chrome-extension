@@ -23,6 +23,7 @@ class SyncLocalModelsRequest extends FormRequest
             'cohereSelected' => ['required', 'boolean'],
             'cohereModel' => ['sometimes', 'nullable', 'string', Rule::in(CohereLanguageSupport::MODELS)],
             'localFastTranslatorSelected' => ['required', 'boolean'],
+            'localHyTranslatorSelected' => ['sometimes', 'boolean'],
         ];
     }
 }

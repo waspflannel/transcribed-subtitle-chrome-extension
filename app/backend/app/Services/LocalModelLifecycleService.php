@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\SubtitleJob;
 use App\Services\Transcription\CohereLocalTranscriptionService;
 use App\Services\TranslationAnalysis\LocalFastTranslationService;
+use App\Services\TranslationAnalysis\LocalHyTranslationService;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Throwable;
@@ -20,12 +21,15 @@ class LocalModelLifecycleService
 
     public const DEFERRED_LOCAL_FAST_KEY = 'local_model_deferred_unload:local_fast_translator';
 
+    public const DEFERRED_LOCAL_HY_KEY = 'local_model_deferred_unload:local_hy_translator';
+
     private const DEFERRED_TTL_MINUTES = 30;
 
     public function __construct(
         private readonly CohereLocalTranscriptionService $cohere,
         private readonly LocalFastTranslationService $localFastTranslator,
         private readonly InstanceSettings $instanceSettings,
+        private readonly ?LocalHyTranslationService $localHyTranslator = null,
     ) {}
 
     /**
@@ -38,6 +42,7 @@ class LocalModelLifecycleService
         bool $cohereSelected,
         ?string $cohereModel,
         bool $localFastTranslatorSelected,
+        bool $localHyTranslatorSelected = false,
     ): array {
         $actions = [];
 
@@ -58,6 +63,26 @@ class LocalModelLifecycleService
             }
         } else {
             $this->clearDeferredUnload(self::DEFERRED_LOCAL_FAST_KEY);
+        }
+
+        $hyTranslator = $this->localHyTranslator();
+        if (! $localHyTranslatorSelected) {
+            $hyHealth = $hyTranslator->liveHealth();
+            if ($hyHealth['loaded']) {
+                if ($this->hasActiveLocalHyTranslatorJob()) {
+                    $this->setDeferredUnload(self::DEFERRED_LOCAL_HY_KEY);
+                    $actions[] = 'deferred_unload_local_hy_translator';
+                } else {
+                    $this->clearDeferredUnload(self::DEFERRED_LOCAL_HY_KEY);
+                    if ($hyTranslator->unload()) {
+                        $actions[] = 'unloaded_local_hy_translator';
+                    }
+                }
+            } else {
+                $this->clearDeferredUnload(self::DEFERRED_LOCAL_HY_KEY);
+            }
+        } else {
+            $this->clearDeferredUnload(self::DEFERRED_LOCAL_HY_KEY);
         }
 
         $cohereActions = $this->reconcileCohere($cohereSelected, $cohereModel);
@@ -106,9 +131,10 @@ class LocalModelLifecycleService
     {
         try {
             $deferredLocalFast = $this->isDeferredUnload(self::DEFERRED_LOCAL_FAST_KEY);
+            $deferredLocalHy = $this->isDeferredUnload(self::DEFERRED_LOCAL_HY_KEY);
             $deferredCohere = $this->isDeferredUnload(self::DEFERRED_COHERE_KEY);
 
-            if (! $deferredLocalFast && ! $deferredCohere) {
+            if (! $deferredLocalFast && ! $deferredLocalHy && ! $deferredCohere) {
                 return;
             }
 
@@ -117,6 +143,14 @@ class LocalModelLifecycleService
                 $deferredLocalFast = false;
                 if ($this->localFastTranslator->liveHealth()['loaded']) {
                     $this->localFastTranslator->unload();
+                }
+            }
+
+            if ($deferredLocalHy && ! $this->hasActiveLocalHyTranslatorJob()) {
+                $this->clearDeferredUnload(self::DEFERRED_LOCAL_HY_KEY);
+                $hyTranslator = $this->localHyTranslator();
+                if ($hyTranslator->liveHealth()['loaded']) {
+                    $hyTranslator->unload();
                 }
             }
 
@@ -162,6 +196,19 @@ class LocalModelLifecycleService
                 }
             })
             ->exists();
+    }
+
+    public function hasActiveLocalHyTranslatorJob(): bool
+    {
+        return SubtitleJob::query()
+            ->whereIn('status', ['queued', 'running'])
+            ->where('initial_ai_provider', LocalHyTranslationService::PROVIDER_ID)
+            ->exists();
+    }
+
+    private function localHyTranslator(): LocalHyTranslationService
+    {
+        return $this->localHyTranslator ?? app(LocalHyTranslationService::class);
     }
 
     /**

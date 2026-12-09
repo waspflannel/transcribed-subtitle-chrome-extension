@@ -27,21 +27,46 @@ class LocalFastTranslationService
 
     private const CIRCUIT_TTL_SECONDS = 15;
 
+    protected function providerId(): string
+    {
+        return static::PROVIDER_ID;
+    }
+
+    protected function configPrefix(): string
+    {
+        return 'subtitles.two_speed.local_translator';
+    }
+
+    protected function defaultUrl(): string
+    {
+        return 'http://127.0.0.1:8788/v1';
+    }
+
+    protected function defaultModel(): string
+    {
+        return 'Qwen3-1.7B-Q4_K_M';
+    }
+
+    protected function defaultDisableThinking(): bool
+    {
+        return true;
+    }
+
     public function isEnabled(): bool
     {
-        return (bool) config('subtitles.two_speed.local_translator.enabled', false);
+        return (bool) config($this->configPrefix().'.enabled', false);
     }
 
     public function url(): string
     {
-        return rtrim(trim((string) config('subtitles.two_speed.local_translator.url', 'http://127.0.0.1:8788/v1')), '/');
+        return rtrim(trim((string) config($this->configPrefix().'.url', $this->defaultUrl())), '/');
     }
 
     public function model(): string
     {
-        $configured = trim((string) config('subtitles.two_speed.local_translator.model', 'Qwen3-1.7B-Q4_K_M'));
+        $configured = trim((string) config($this->configPrefix().'.model', $this->defaultModel()));
 
-        return $configured !== '' ? $configured : 'Qwen3-1.7B-Q4_K_M';
+        return $configured !== '' ? $configured : $this->defaultModel();
     }
 
     public function hasValidLoopbackUrl(): bool
@@ -269,7 +294,7 @@ class LocalFastTranslationService
             return false;
         }
 
-        $timeout = max(10, (int) config('subtitles.two_speed.local_translator.timeout_seconds', 30));
+        $timeout = max(10, (int) config($this->configPrefix().'.timeout_seconds', 30));
 
         try {
             $response = Http::acceptJson()
@@ -380,12 +405,12 @@ class LocalFastTranslationService
         if (! $this->hasValidLoopbackUrl()) {
             throw SubtitleProcessingException::providerUnavailable(
                 'Local fast translator URL failed loopback validation.',
-                ['provider' => self::PROVIDER_ID, 'adapter' => self::ADAPTER, 'reason' => 'invalid_loopback_url'],
+                ['provider' => $this->providerId(), 'adapter' => self::ADAPTER, 'reason' => 'invalid_loopback_url'],
             );
         }
 
         $model = $this->model();
-        $timeout = max(2, (int) config('subtitles.two_speed.local_translator.timeout_seconds', 30));
+        $timeout = max(2, (int) config($this->configPrefix().'.timeout_seconds', 30));
         $payload = [
             'model' => $model,
             'messages' => [
@@ -396,12 +421,12 @@ class LocalFastTranslationService
             'stream' => false,
         ];
 
-        if ((bool) config('subtitles.two_speed.local_translator.disable_thinking', true)) {
+        if ((bool) config($this->configPrefix().'.disable_thinking', $this->defaultDisableThinking())) {
             $payload['chat_template_kwargs'] = ['enable_thinking' => false];
         }
 
         try {
-            $response = app(ProviderAdmission::class)->run(self::PROVIDER_ID, $job, function () use ($payload, $timeout): Response {
+            $response = app(ProviderAdmission::class)->run($this->providerId(), $job, function () use ($payload, $timeout): Response {
                 return Http::acceptJson()
                     ->connectTimeout(2)
                     ->timeout($timeout)
@@ -412,7 +437,7 @@ class LocalFastTranslationService
             throw SubtitleProcessingException::providerUnavailable(
                 'Local fast translator is unavailable.',
                 [
-                    'provider' => self::PROVIDER_ID,
+                    'provider' => $this->providerId(),
                     'adapter' => self::ADAPTER,
                     'model' => $model,
                     'reason' => 'connection_failure',
@@ -425,7 +450,7 @@ class LocalFastTranslationService
             throw SubtitleProcessingException::providerUnavailable(
                 'Local fast translator request failed.',
                 [
-                    'provider' => self::PROVIDER_ID,
+                    'provider' => $this->providerId(),
                     'adapter' => self::ADAPTER,
                     'model' => $model,
                     'status' => $response->status(),
@@ -439,7 +464,7 @@ class LocalFastTranslationService
             throw SubtitleProcessingException::providerUnavailable(
                 'Local fast translator returned an empty or invalid response.',
                 [
-                    'provider' => self::PROVIDER_ID,
+                    'provider' => $this->providerId(),
                     'adapter' => self::ADAPTER,
                     'model' => $model,
                     'reason' => 'invalid_response',
@@ -482,16 +507,16 @@ class LocalFastTranslationService
 
     private function healthCacheKey(): string
     {
-        return 'local_fast_translator_health:'.md5($this->url());
+        return $this->providerId().'_health:'.md5($this->url());
     }
 
     private function healthSummaryCacheKey(): string
     {
-        return 'local_fast_translator_health_summary:'.md5($this->url());
+        return $this->providerId().'_health_summary:'.md5($this->url());
     }
 
     private function circuitKey(): string
     {
-        return 'local_fast_translator_circuit_open:'.md5($this->url());
+        return $this->providerId().'_circuit_open:'.md5($this->url());
     }
 }

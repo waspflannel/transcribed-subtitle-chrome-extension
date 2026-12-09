@@ -226,10 +226,12 @@ export function computeLocalModelSelection(
     const cohereModel = cohereSelected ? (instanceSettings?.cohereLocal?.model ?? null) : null;
     const localFastTranslatorSelected = settings.initialAiProvider === 'local_fast_translator'
         || (settings.initialAiProvider === 'auto' && Boolean(instanceSettings?.localFastTranslator?.configured));
+    const localHyTranslatorSelected = settings.initialAiProvider === 'local_hy_translator';
     return {
         cohereSelected,
         cohereModel,
         localFastTranslatorSelected,
+        ...(localHyTranslatorSelected ? { localHyTranslatorSelected: true } : {}),
     };
 }
 
@@ -295,6 +297,7 @@ async function fallbackRemovedActiveAiProvider(instanceSettings: InstanceSetting
     if (
         settings.initialAiProvider !== 'auto'
         && settings.initialAiProvider !== 'local_fast_translator'
+        && settings.initialAiProvider !== 'local_hy_translator'
         && !isConfigured(settings.initialAiProvider)
     ) {
         patch.initialAiProvider = 'auto';

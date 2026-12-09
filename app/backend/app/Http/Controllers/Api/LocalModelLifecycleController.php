@@ -19,6 +19,7 @@ class LocalModelLifecycleController extends Controller
             cohereSelected: (bool) $validated['cohereSelected'],
             cohereModel: is_string($validated['cohereModel'] ?? null) ? $validated['cohereModel'] : null,
             localFastTranslatorSelected: (bool) $validated['localFastTranslatorSelected'],
+            localHyTranslatorSelected: (bool) ($validated['localHyTranslatorSelected'] ?? false),
         ));
     }
 }

@@ -13,6 +13,7 @@ class FastTranslationModelSelector
             is_string($job->initial_ai_provider)
             && $job->initial_ai_provider !== ''
             && $job->initial_ai_provider !== LocalFastTranslationService::PROVIDER_ID
+            && $job->initial_ai_provider !== LocalHyTranslationService::PROVIDER_ID
         ) {
             $model = is_string($job->initial_ai_model) && $job->initial_ai_model !== ''
                 ? $job->initial_ai_model

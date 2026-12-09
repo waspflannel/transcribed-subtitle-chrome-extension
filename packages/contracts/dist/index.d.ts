@@ -106,6 +106,16 @@ export interface InstanceSettings {
     model: string;
     url: string;
   };
+  localHyTranslator?: {
+    enabled: boolean;
+    available: boolean;
+    configured: boolean;
+    loaded?: boolean;
+    gpuLayers?: number;
+    cpuLayers?: number;
+    model: string;
+    url: string;
+  };
   retentionDays: number | null;
 }
 
@@ -395,6 +405,7 @@ export type CreateSubtitleJobRequest = {
    */
   initialAiProvider?:
     | 'local_fast_translator'
+    | 'local_hy_translator'
     | 'openai'
     | 'cerebras'
     | 'gemini'

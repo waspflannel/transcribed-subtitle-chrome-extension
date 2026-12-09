@@ -77,6 +77,14 @@ return [
             'max_inflight' => (int) env('SUBTITLE_LOCAL_FAST_TRANSLATION_MAX_INFLIGHT', 2),
             'disable_thinking' => (bool) env('SUBTITLE_LOCAL_FAST_TRANSLATION_DISABLE_THINKING', true),
         ],
+        'local_hy_translator' => [
+            'enabled' => (bool) env('SUBTITLE_LOCAL_HY_TRANSLATION', false),
+            'url' => env('SUBTITLE_LOCAL_HY_TRANSLATION_URL', 'http://127.0.0.1:8789/v1'),
+            'model' => env('SUBTITLE_LOCAL_HY_TRANSLATION_MODEL', 'Hy-MT3-1.8B-Q4_K_M'),
+            'timeout_seconds' => (int) env('SUBTITLE_LOCAL_HY_TRANSLATION_TIMEOUT_SECONDS', 30),
+            'max_inflight' => (int) env('SUBTITLE_LOCAL_HY_TRANSLATION_MAX_INFLIGHT', 2),
+            'disable_thinking' => (bool) env('SUBTITLE_LOCAL_HY_TRANSLATION_DISABLE_THINKING', false),
+        ],
     ],
 
     'hot_path' => [

@@ -166,7 +166,7 @@ final class SubtitleModel
         }
 
         return [
-            'initialAiProvider' => ['sometimes', 'string', Rule::in(['local_fast_translator', ...self::PROVIDERS])],
+            'initialAiProvider' => ['sometimes', 'string', Rule::in(['local_fast_translator', 'local_hy_translator', ...self::PROVIDERS])],
             'initialAiModel' => $modelRules,
             'initialAiFastMode' => [
                 'sometimes',

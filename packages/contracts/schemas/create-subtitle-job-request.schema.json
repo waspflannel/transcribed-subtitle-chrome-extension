@@ -305,6 +305,7 @@
       "type": "string",
       "enum": [
         "local_fast_translator",
+        "local_hy_translator",
         "openai",
         "cerebras",
         "gemini",
