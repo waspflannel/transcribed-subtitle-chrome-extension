@@ -90,10 +90,21 @@ export interface InstanceSettings {
   cohereLocal?: {
     available: boolean;
     configured: boolean;
+    loaded?: boolean;
     model: string;
     backend?: string;
     device?: string;
     languages: string[];
+  };
+  localFastTranslator?: {
+    enabled: boolean;
+    available: boolean;
+    configured: boolean;
+    loaded?: boolean;
+    gpuLayers?: number;
+    cpuLayers?: number;
+    model: string;
+    url: string;
   };
   retentionDays: number | null;
 }
@@ -379,6 +390,35 @@ export type CreateSubtitleJobRequest = {
    * Codex fast service tier, or Claude API fast mode on Opus 5.5, Opus 5 and Opus 4.8. Omitted for other providers.
    */
   aiFastMode?: boolean;
+  /**
+   * Optional Speed 1 initial analysis provider pinned for this generation.
+   */
+  initialAiProvider?:
+    | 'local_fast_translator'
+    | 'openai'
+    | 'cerebras'
+    | 'gemini'
+    | 'openrouter'
+    | 'groq'
+    | 'deepseek'
+    | 'mistral'
+    | 'xai'
+    | 'openai_compatible'
+    | 'codex'
+    | 'claude'
+    | 'anthropic';
+  /**
+   * Required when initialAiProvider is Codex or Claude subscription; optional custom slug for Claude API; omitted for other providers.
+   */
+  initialAiModel?: string;
+  /**
+   * Fast service tier when initialAiProvider is Codex or Claude API.
+   */
+  initialAiFastMode?: boolean;
+  /**
+   * When false, keeps Speed 1 initial analysis without running background Speed 2 refinement.
+   */
+  refinementEnabled?: boolean;
   /**
    * Preferred speech-to-text provider for this job.
    */

@@ -52,6 +52,7 @@ export interface PanelDom {
   sourceLanguageList: HTMLElement;
   targetLanguageList: HTMLElement;
   generationAiPicker: HTMLElement;
+  generationTranscriptionPicker: HTMLElement;
   overlayVisibleInput: HTMLInputElement;
   overlayAttachedToVideoInput: HTMLInputElement;
   showRomanizationInput: HTMLInputElement;
@@ -74,6 +75,11 @@ export interface PanelDom {
   progressLabel: HTMLElement;
   jobsList: HTMLElement;
   jobsError: HTMLElement;
+  openProviderSettingsButton: HTMLButtonElement;
+  refreshProviderSettingsButton: HTMLButtonElement;
+  providerSettingsSummary: HTMLElement;
+  instanceSettingsStatus: HTMLElement;
+  backendUrlValue: HTMLElement;
   settingsLanguageSummary: HTMLElement;
   shortcutHelpList: HTMLElement;
   statusBanner: HTMLElement;
@@ -81,6 +87,9 @@ export interface PanelDom {
   screenTitle: HTMLElement;
   languageSummary: HTMLElement;
   aiSummary: HTMLElement;
+  aiInitialSummary: HTMLElement;
+  aiRefinementSummary: HTMLElement;
+  watchTranscriptionSummary: HTMLElement;
   trackButton: HTMLButtonElement;
   trackPair: HTMLElement;
   trackModel: HTMLElement;
@@ -113,6 +122,7 @@ export interface PanelDom {
   history: HTMLElement;
   sheetLanguages: HTMLElement;
   sheetAi: HTMLElement;
+  sheetTranscription: HTMLElement;
   sheetLyricsAi: HTMLElement;
 }
 
@@ -170,6 +180,7 @@ export function getPanelDom(root: ParentNode = document): PanelDom {
     sourceLanguageList: query(root, '[data-source-language-list]', HTMLElement),
     targetLanguageList: query(root, '[data-target-language-list]', HTMLElement),
     generationAiPicker: query(root, '[data-generation-ai-picker]', HTMLElement),
+    generationTranscriptionPicker: query(root, '[data-generation-transcription-picker]', HTMLElement),
     overlayVisibleInput: query(root, 'input[name="overlayVisible"]', HTMLInputElement),
     overlayAttachedToVideoInput: query(root, 'input[name="overlayAttachedToVideo"]', HTMLInputElement),
     showRomanizationInput: query(root, 'input[name="showRomanization"]', HTMLInputElement),
@@ -193,6 +204,11 @@ export function getPanelDom(root: ParentNode = document): PanelDom {
     progressCopy: query(root, '[data-progress-copy]', HTMLElement),
     jobsList: query(root, '[data-jobs-list]', HTMLElement),
     jobsError: query(root, '[data-jobs-error]', HTMLElement),
+    openProviderSettingsButton: query(root, '[data-action="open-provider-settings"]', HTMLButtonElement),
+    refreshProviderSettingsButton: query(root, '[data-action="refresh-provider-settings"]', HTMLButtonElement),
+    providerSettingsSummary: query(root, '[data-provider-settings-summary]', HTMLElement),
+    instanceSettingsStatus: query(root, '[data-instance-settings-status]', HTMLElement),
+    backendUrlValue: query(root, '[data-backend-url]', HTMLElement),
     settingsLanguageSummary: query(root, '[data-settings-language-summary]', HTMLElement),
     shortcutHelpList: query(root, '[data-shortcut-help]', HTMLElement),
     statusBanner: query(root, '[data-status]', HTMLElement),
@@ -200,6 +216,9 @@ export function getPanelDom(root: ParentNode = document): PanelDom {
     screenTitle: query(root, '[data-screen-title]', HTMLElement),
     languageSummary: query(root, '[data-language-summary]', HTMLElement),
     aiSummary: query(root, '[data-ai-summary]', HTMLElement),
+    aiInitialSummary: query(root, '[data-ai-initial-summary]', HTMLElement),
+    aiRefinementSummary: query(root, '[data-ai-refinement-summary]', HTMLElement),
+    watchTranscriptionSummary: query(root, '[data-watch-transcription-summary]', HTMLElement),
     trackButton: query(root, '[data-action="track-menu"]', HTMLButtonElement),
     trackPair: query(root, '[data-track-pair]', HTMLElement),
     trackModel: query(root, '[data-track-model]', HTMLElement),
@@ -232,6 +251,7 @@ export function getPanelDom(root: ParentNode = document): PanelDom {
     history: query(root, '[data-history]', HTMLElement),
     sheetLanguages: query(root, '[data-sheet-panel="languages"]', HTMLElement),
     sheetAi: query(root, '[data-sheet-panel="ai"]', HTMLElement),
+    sheetTranscription: query(root, '[data-sheet-panel="transcription"]', HTMLElement),
     sheetLyricsAi: query(root, '[data-sheet-panel="lyrics-ai"]', HTMLElement),
   };
 }

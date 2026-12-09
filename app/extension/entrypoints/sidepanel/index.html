@@ -64,8 +64,16 @@
                 </span>
               </div>
               <button type="button" class="row link-row" data-action="open-sheet" data-sheet="ai">
-                <span class="row-key" data-i18n="AI">AI</span>
-                <span class="row-value" data-ai-summary>—</span>
+                <span class="row-key" data-i18n="Analysis">Analysis</span>
+                <span class="row-value row-value-stack" data-ai-summary>
+                  <span class="row-value-line" data-ai-initial-summary>—</span>
+                  <span class="row-value-sub" data-ai-refinement-summary></span>
+                </span>
+                <span class="chev" data-icon="chevron" aria-hidden="true"></span>
+              </button>
+              <button type="button" class="row link-row" data-action="open-sheet" data-sheet="transcription">
+                <span class="row-key" data-i18n="Transcription">Transcription</span>
+                <span class="row-value" data-watch-transcription-summary>—</span>
                 <span class="chev" data-icon="chevron" aria-hidden="true"></span>
               </button>
             </div>
@@ -187,29 +195,25 @@
         <!-- ============================ SETTINGS =========================== -->
         <section class="view" data-panel="settings" id="panel-settings" role="tabpanel" aria-labelledby="tab-settings" tabindex="-1" hidden="">
           <div class="group">
-            <h2 class="group-label" data-i18n="Audio transcription">Audio transcription</h2>
-            <div class="rows" data-transcription-providers></div>
-            <div class="rows rows-continuation">
-              <details class="prow" data-transcription-engine>
-                <summary class="row">
-                  <span class="row-key"><b data-i18n="Transcription engine">Transcription engine</b><small data-transcription-summary data-i18n="ElevenLabs Scribe">ElevenLabs Scribe</small></span>
-                  <span class="spacer"></span>
-                  <span class="row-status" data-transcription-badge></span>
-                  <span class="chev" data-icon="chevron" aria-hidden="true"></span>
-                </summary>
-                <div class="prow-body stack">
-                  <div class="seg" role="group" aria-label="Transcription engine" data-i18n-aria-label="Transcription engine" data-transcription-provider-group>
-                    <button type="button" data-transcription-choice="elevenlabs" aria-pressed="true" data-i18n="ElevenLabs">ElevenLabs</button>
-                    <button type="button" data-transcription-choice="whisper_compatible" aria-pressed="false" data-i18n="Whisper">Whisper</button>
-                    <button type="button" data-transcription-choice="cohere_local" aria-pressed="false" data-i18n="Cohere 2 (Local)">Cohere 2 (Local)</button>
-                  </div>
-                  <div class="seg" role="group" aria-label="Cohere model" data-i18n-aria-label="Cohere model" data-cohere-model-group hidden>
-                    <button type="button" data-cohere-model="cohere-transcribe-2.0-nano" aria-pressed="true" data-i18n="2.0 Nano (Fast)">2.0 Nano (Fast)</button>
-                    <button type="button" data-cohere-model="cohere-transcribe-2.0" aria-pressed="false" data-i18n="2.0 (2B)">2.0 (2B)</button>
-                  </div>
-                  <p class="microcopy" data-cohere-status></p>
-                </div>
-              </details>
+            <h2 class="group-label" data-i18n="Models & API keys">Models &amp; API keys</h2>
+            <div class="rows">
+              <button type="button" class="row link-row" data-action="open-provider-settings">
+                <span class="row-key grow">
+                  <b data-i18n="Open provider settings">Open provider settings</b>
+                  <small data-provider-settings-summary data-i18n="Configure API keys, models, subscriptions, and storage on your backend.">Configure API keys, models, subscriptions, and storage on your backend.</small>
+                </span>
+                <span class="chev" data-icon="external" aria-hidden="true"></span>
+              </button>
+              <div class="row">
+                <span class="status-line grow" role="status" aria-live="polite" data-instance-settings-status></span>
+                <button type="button" class="btn sm" data-action="refresh-provider-settings" data-i18n="Refresh">Refresh</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="group">
+            <h2 class="group-label" data-i18n="Preloading">Preloading</h2>
+            <div class="rows">
               <label class="row">
                 <span class="row-key grow">
                   <b data-i18n="Speculative preload">Speculative preload</b>
@@ -217,147 +221,7 @@
                 </span>
                 <input type="checkbox" class="switch" name="speculativePrefetchEnabled" disabled="">
               </label>
-              <details class="prow add-provider-disclosure" data-add-transcription-disclosure>
-                <summary class="row add-provider-summary">
-                  <span class="row-key"><b class="add-provider-title" data-i18n="Add API key">Add API key</b></span>
-                  <span class="spacer"></span>
-                  <span class="chev" data-icon="chevron" aria-hidden="true"></span>
-                </summary>
-                <form class="prow-body stack" data-add-transcription-form>
-                  <label class="field">
-                    <span data-i18n="Provider">Provider</span>
-                    <select name="provider"></select>
-                  </label>
-                  <div class="stack" data-add-tx-endpoint-wrap hidden>
-                    <label class="field">
-                      <span data-i18n="Name">Name</span>
-                      <input type="text" name="label" maxlength="60" autocomplete="off" spellcheck="false" placeholder="OpenAI Whisper">
-                    </label>
-                    <label class="field">
-                      <span data-i18n="Base URL">Base URL</span>
-                      <input type="url" name="baseUrl" maxlength="512" autocomplete="off" spellcheck="false" placeholder="http://127.0.0.1:8080/v1">
-                    </label>
-                    <label class="field">
-                      <span data-i18n="desired-model-slug">desired-model-slug</span>
-                      <input type="text" name="model" maxlength="128" autocomplete="off" spellcheck="false" placeholder="whisper-1">
-                    </label>
-                  </div>
-                  <label class="field">
-                    <span data-i18n="API key">API key</span>
-                    <input type="password" name="apiKey" autocomplete="new-password" maxlength="4096" required placeholder="Paste API key" data-i18n-placeholder="Paste API key">
-                  </label>
-                  <div class="hstack">
-                    <button type="submit" class="btn sm" data-i18n="Add provider">Add provider</button>
-                  </div>
-                </form>
-              </details>
             </div>
-          </div>
-
-          <div class="group">
-            <h2 class="group-label" data-i18n="Text analysis">Text analysis</h2>
-            <div class="rows" data-configured-providers></div>
-            <div class="rows rows-continuation">
-              <details class="prow add-provider-disclosure" data-add-provider-disclosure>
-                <summary class="row add-provider-summary">
-                  <span class="row-key"><b class="add-provider-title" data-i18n="Add API key">Add API key</b></span>
-                  <span class="spacer"></span>
-                  <span class="chev" data-icon="chevron" aria-hidden="true"></span>
-                </summary>
-                <form class="prow-body stack" data-add-provider-form>
-                  <label class="field">
-                    <span data-i18n="Provider">Provider</span>
-                    <select name="provider"></select>
-                  </label>
-                  <div class="stack" data-add-endpoint-wrap hidden>
-                    <label class="field">
-                      <span data-i18n="Name">Name</span>
-                      <input type="text" name="label" maxlength="60" autocomplete="off" spellcheck="false" placeholder="Local LLM">
-                    </label>
-                    <label class="field">
-                      <span data-i18n="Base URL">Base URL</span>
-                      <input type="url" name="baseUrl" maxlength="512" autocomplete="off" spellcheck="false" placeholder="http://127.0.0.1:1234/v1">
-                    </label>
-                  </div>
-                  <label class="field" data-add-model-wrap>
-                    <span data-i18n="desired-model-slug">desired-model-slug</span>
-                    <input type="text" name="model" maxlength="128" autocomplete="off" spellcheck="false">
-                  </label>
-                  <label class="field">
-                    <span data-i18n="API key">API key</span>
-                    <input type="password" name="apiKey" autocomplete="new-password" maxlength="4096" required placeholder="Paste API key" data-i18n-placeholder="Paste API key">
-                  </label>
-                  <div class="hstack">
-                    <button type="submit" class="btn sm" data-i18n="Add provider">Add provider</button>
-                  </div>
-                </form>
-              </details>
-              <details class="prow" data-claude-account>
-                <summary class="row">
-                  <span class="row-key"><b data-i18n="Claude subscription">Claude subscription</b><small data-i18n="Claude sign-in">Claude sign-in</small></span>
-                  <span class="spacer"></span>
-                  <span class="row-status" data-claude-badge></span>
-                  <span class="chev" data-icon="chevron" aria-hidden="true"></span>
-                </summary>
-                <div class="prow-body">
-                  <p class="copy" data-i18n="Sign in with your Claude subscription to use Claude for text analysis.">Sign in with your Claude subscription to use Claude for text analysis.</p>
-                  <p class="status-line" role="status" aria-live="polite" data-claude-status></p>
-                  <p class="microcopy" data-claude-cli-missing hidden data-i18n="Install Claude Code CLI 2.1.280 or newer on the backend.">Install Claude Code CLI 2.1.280 or newer on the backend.</p>
-                  <form class="stack" data-claude-authorization hidden>
-                    <p class="copy" data-i18n="Sign in on the Claude page, copy the code it shows, and paste it here.">Sign in on the Claude page, copy the code it shows, and paste it here.</p>
-                    <a class="btn sm" data-claude-auth-link target="_blank" rel="noopener noreferrer" data-i18n="Open Claude sign-in">Open Claude sign-in</a>
-                    <label class="field"><span data-i18n="Sign-in code">Sign-in code</span><input type="text" name="claudeCode" autocomplete="off" spellcheck="false" maxlength="4096" required></label>
-                    <div class="hstack"><button type="submit" class="btn sm" data-i18n="Submit code">Submit code</button></div>
-                  </form>
-                  <div class="hstack">
-                    <button type="button" class="btn sm" data-claude-connect disabled data-i18n="Sign in with Claude">Sign in with Claude</button>
-                    <button type="button" class="btn sm danger" data-claude-disconnect hidden data-i18n="Disconnect Claude">Disconnect Claude</button>
-                    <button type="button" class="btn sm" data-claude-refresh data-i18n="Refresh">Refresh</button>
-                  </div>
-                  <details class="tips" data-claude-token-disclosure>
-                    <summary><span data-icon="chevron" aria-hidden="true"></span><span data-i18n="Use setup token instead">Use setup token instead</span></summary>
-                    <div class="stack token-fallback" data-claude-token-slot></div>
-                  </details>
-                </div>
-              </details>
-              <details class="prow" data-codex-account>
-                <summary class="row">
-                  <span class="row-key"><b data-i18n="Codex">Codex</b><small data-i18n="ChatGPT sign-in">ChatGPT sign-in</small></span>
-                  <span class="spacer"></span>
-                  <span class="row-status" data-codex-badge></span>
-                  <span class="chev" data-icon="chevron" aria-hidden="true"></span>
-                </summary>
-                <div class="prow-body">
-                  <p class="copy" data-i18n="Sign in with ChatGPT to use Codex for text analysis.">Sign in with ChatGPT to use Codex for text analysis.</p>
-                  <p class="status-line" role="status" aria-live="polite" data-codex-status></p>
-                  <div class="stack" data-codex-authorization hidden>
-                    <p class="copy" data-i18n="Finish signing in in the browser tab, then return here. If no tab opened, use the link below.">Finish signing in in the browser tab, then return here. If no tab opened, use the link below.</p>
-                    <a class="btn sm" data-codex-auth-link target="_blank" rel="noopener noreferrer" data-i18n="Open ChatGPT sign-in">Open ChatGPT sign-in</a>
-                  </div>
-                  <div class="hstack">
-                    <button type="button" class="btn sm" data-codex-connect disabled data-i18n="Sign in with Codex">Sign in with Codex</button>
-                    <button type="button" class="btn sm danger" data-codex-disconnect hidden data-i18n="Disconnect Codex">Disconnect Codex</button>
-                    <button type="button" class="btn sm" data-codex-refresh data-i18n="Refresh">Refresh</button>
-                  </div>
-                </div>
-              </details>
-            </div>
-            <p class="meta pad settings-note" data-i18n="Keys are saved on your backend. Provider usage is billed to your keys.">Keys are saved on your backend. Provider usage is billed to your keys.</p>
-            <p class="pad status-line" role="status" aria-live="polite" data-instance-settings-status></p>
-          </div>
-
-          <div class="group">
-            <h2 class="group-label" data-i18n="Storage">Storage</h2>
-            <form data-retention-form class="rows">
-              <label class="row">
-                <span class="row-key grow"><b data-i18n="Delete saved tracks after days (blank keeps forever)">Delete saved tracks after days (blank keeps forever)</b><small data-i18n="Applies to existing and future tracks from their generation date.">Applies to existing and future tracks from their generation date.</small></span>
-                <input class="num" type="number" min="1" max="36500" step="1" name="retentionDays" placeholder="∞">
-              </label>
-              <div class="row">
-                <span class="status-line grow" role="status" aria-live="polite" data-retention-status></span>
-                <button type="submit" class="btn sm" data-i18n="Save">Save</button>
-              </div>
-            </form>
           </div>
 
           <div class="group">
@@ -488,11 +352,23 @@
       <section class="sheet" data-sheet-panel="ai" role="dialog" aria-modal="false" aria-labelledby="sheet-ai-title" hidden="">
         <div class="sheet-head">
           <button type="button" class="icon-btn" data-action="close-sheet" aria-label="Back" title="Back" data-i18n-aria-label="Back" data-i18n-title="Back" data-icon="back"></button>
-          <h2 id="sheet-ai-title" data-i18n="AI">AI</h2>
+          <h2 id="sheet-ai-title" data-i18n="Analysis">Analysis</h2>
         </div>
         <div class="sheet-body">
           <div class="stack" data-generation-ai-picker></div>
           <p id="ai-provider-help" class="meta" data-i18n="Applies to your next generation. Running jobs keep their selected model.">Applies to your next generation. Running jobs keep their selected model.</p>
+          <button type="button" class="btn-primary" data-action="close-sheet" data-i18n="Done">Done</button>
+        </div>
+      </section>
+
+      <section class="sheet" data-sheet-panel="transcription" role="dialog" aria-modal="false" aria-labelledby="sheet-transcription-title" hidden="">
+        <div class="sheet-head">
+          <button type="button" class="icon-btn" data-action="close-sheet" aria-label="Back" title="Back" data-i18n-aria-label="Back" data-i18n-title="Back" data-icon="back"></button>
+          <h2 id="sheet-transcription-title" data-i18n="Transcription">Transcription</h2>
+        </div>
+        <div class="sheet-body">
+          <div class="stack" data-generation-transcription-picker></div>
+          <p class="meta" data-i18n="Applies to your next generation. Running jobs keep their selected transcriber.">Applies to your next generation. Running jobs keep their selected transcriber.</p>
           <button type="button" class="btn-primary" data-action="close-sheet" data-i18n="Done">Done</button>
         </div>
       </section>

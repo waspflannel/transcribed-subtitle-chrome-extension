@@ -16,6 +16,23 @@ export type CaptionDensity = 'compact' | 'comfortable';
 export type CaptionContrastTheme = 'default' | 'high';
 
 export type AiProviderId = NonNullable<CreateSubtitleJobRequest['aiProvider']>;
+export type InitialAiProviderId = 'auto' | 'local_fast_translator' | AiProviderId;
+export const ALL_INITIAL_AI_PROVIDERS: readonly InitialAiProviderId[] = [
+  'auto',
+  'local_fast_translator',
+  'openai',
+  'anthropic',
+  'gemini',
+  'openrouter',
+  'cerebras',
+  'groq',
+  'deepseek',
+  'mistral',
+  'xai',
+  'openai_compatible',
+  'claude',
+  'codex',
+];
 
 export interface ApiProviderSpec {
   id: Exclude<AiProviderId, 'codex' | 'claude'>;
@@ -139,6 +156,13 @@ export interface ExtensionSettings {
   claudeModel: ClaudeModel;
   claudeApiModel: ClaudeApiModel;
   claudeApiFastMode: boolean;
+  initialAiProvider: InitialAiProviderId;
+  initialCodexModel: string;
+  initialCodexFastMode: boolean;
+  initialClaudeModel: ClaudeModel;
+  initialClaudeApiModel: ClaudeApiModel;
+  initialClaudeApiFastMode: boolean;
+  refinementEnabled: boolean;
   sourceLanguage: SourceLanguage;
   targetLanguage: TargetLanguage;
   overlayVisible: boolean;
@@ -170,6 +194,13 @@ export const DEFAULT_EXTENSION_SETTINGS: ExtensionSettings = {
   claudeModel: 'sonnet',
   claudeApiModel: 'claude-opus-5-5',
   claudeApiFastMode: false,
+  initialAiProvider: 'auto',
+  initialCodexModel: '',
+  initialCodexFastMode: false,
+  initialClaudeModel: 'sonnet',
+  initialClaudeApiModel: 'claude-opus-5-5',
+  initialClaudeApiFastMode: false,
+  refinementEnabled: true,
   sourceLanguage: DEFAULT_SOURCE_LANGUAGE,
   targetLanguage: DEFAULT_TARGET_LANGUAGE,
   overlayVisible: true,
@@ -204,6 +235,16 @@ export function createExtensionSettingsFromPartial(value: Partial<ExtensionSetti
   if (isClaudeModel(value?.claudeModel)) settings.claudeModel = value.claudeModel;
   if (isClaudeApiModel(value?.claudeApiModel)) settings.claudeApiModel = value.claudeApiModel;
   if (typeof value?.claudeApiFastMode === 'boolean') settings.claudeApiFastMode = value.claudeApiFastMode;
+
+  if (typeof value?.initialAiProvider === 'string' && ALL_INITIAL_AI_PROVIDERS.includes(value.initialAiProvider)) {
+    settings.initialAiProvider = value.initialAiProvider;
+  }
+  if (typeof value?.initialCodexModel === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(value.initialCodexModel)) settings.initialCodexModel = value.initialCodexModel;
+  if (typeof value?.initialCodexFastMode === 'boolean') settings.initialCodexFastMode = value.initialCodexFastMode;
+  if (isClaudeModel(value?.initialClaudeModel)) settings.initialClaudeModel = value.initialClaudeModel;
+  if (isClaudeApiModel(value?.initialClaudeApiModel)) settings.initialClaudeApiModel = value.initialClaudeApiModel;
+  if (typeof value?.initialClaudeApiFastMode === 'boolean') settings.initialClaudeApiFastMode = value.initialClaudeApiFastMode;
+  if (typeof value?.refinementEnabled === 'boolean') settings.refinementEnabled = value.refinementEnabled;
 
   if (sourceLanguage) {
     settings.sourceLanguage = sourceLanguage;

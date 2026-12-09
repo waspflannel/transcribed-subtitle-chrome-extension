@@ -10,7 +10,9 @@ use App\Services\Audio\SubtitleAudioWorkspace;
 use App\Services\Audio\YouTubeCreatorCaptions;
 use App\Services\InstanceSettings;
 use App\Services\Languages\LanguageCatalog;
+use App\Services\LocalModelLifecycleService;
 use App\Services\Transcription\TranscriptionProviderResolver;
+use App\Services\TranslationAnalysis\LocalFastTranslationService;
 use App\Support\PostgresErrors;
 use App\Support\SubtitleProcessingVersion;
 use Illuminate\Database\Eloquent\Builder;
@@ -88,6 +90,25 @@ class SubtitleJobService
         $payload['aiProvider'] = $selection->provider;
         $payload['aiModel'] = $selection->model;
         $payload['aiFastMode'] = $selection->fastMode;
+        $rawInitialProvider = $payload['initialAiProvider'] ?? null;
+        if ($rawInitialProvider === LocalFastTranslationService::PROVIDER_ID) {
+            $payload['initialAiProvider'] = LocalFastTranslationService::PROVIDER_ID;
+            $payload['initialAiModel'] = app(LocalFastTranslationService::class)->model();
+            $payload['initialAiFastMode'] = false;
+        } elseif (is_string($rawInitialProvider) && $rawInitialProvider !== '') {
+            $initialSelection = SubtitleModel::configured($rawInitialProvider, $payload['initialAiModel'] ?? null, $payload['initialAiFastMode'] ?? false);
+            $payload['initialAiProvider'] = $initialSelection->provider;
+            $payload['initialAiModel'] = $initialSelection->model;
+            $payload['initialAiFastMode'] = $initialSelection->fastMode;
+        } else {
+            $payload['initialAiProvider'] = null;
+            $payload['initialAiModel'] = null;
+            $payload['initialAiFastMode'] = false;
+        }
+        $payload['refinementEnabled'] = array_key_exists('refinementEnabled', $payload)
+            ? (bool) $payload['refinementEnabled']
+            : null;
+        $effectiveRefinementEnabled = $payload['refinementEnabled'] ?? (bool) config('subtitles.two_speed.refinement_enabled', true);
         $transcription = app(TranscriptionProviderResolver::class)->resolveForJob(
             $payload['transcriptionProvider'] ?? null,
             $payload['sourceLanguage'],
@@ -106,6 +127,9 @@ class SubtitleJobService
         $customAiUrl = $payload['aiProvider'] === 'openai_compatible'
             ? (string) config('ai.providers.openai_compatible.url', '')
             : null;
+        $customInitialAiUrl = $payload['initialAiProvider'] === 'openai_compatible'
+            ? (string) config('ai.providers.openai_compatible.url', '')
+            : null;
         $customTxUrl = $payload['transcriptionProvider'] === 'whisper_compatible'
             ? (string) config('ai.providers.whisper_compatible.url', '')
             : null;
@@ -117,6 +141,13 @@ class SubtitleJobService
             $payload['aiProvider'], $payload['aiModel'],
             ...($customAiUrl !== null ? [$customAiUrl] : []),
             ...(in_array($selection->provider, ['codex', 'anthropic'], true) ? [$selection->fastMode] : []),
+            ...($payload['initialAiProvider'] !== null ? [
+                $payload['initialAiProvider'],
+                $payload['initialAiModel'],
+                ...(in_array($payload['initialAiProvider'], ['codex', 'anthropic'], true) ? [$payload['initialAiFastMode']] : []),
+                ...($customInitialAiUrl !== null ? [$customInitialAiUrl] : []),
+            ] : []),
+            ...($payload['refinementEnabled'] === false ? ['no_refinement'] : []),
         ], JSON_THROW_ON_ERROR));
         $dispatchState = self::DISPATCH_STATE_REUSED;
 
@@ -127,6 +158,7 @@ class SubtitleJobService
                 $processingVersion,
                 $includeRomanization,
                 $includeTranslation,
+                $effectiveRefinementEnabled,
                 &$dispatchState,
             ): SubtitleJob {
                 $job = $this->compatibleJobQuery($payload, $processingVersion)
@@ -158,6 +190,8 @@ class SubtitleJobService
                         $payload['aiProvider'],
                         $payload['transcriptionProvider'],
                         $payload['sourceLanguage'],
+                        $payload['initialAiProvider'],
+                        $effectiveRefinementEnabled,
                     );
                     $this->logger->incompleteJobReused($job);
                     $this->resetJob(
@@ -176,6 +210,8 @@ class SubtitleJobService
                     $payload['aiProvider'],
                     $payload['transcriptionProvider'],
                     $payload['sourceLanguage'],
+                    $payload['initialAiProvider'],
+                    $effectiveRefinementEnabled,
                 );
                 $job = $this->createJob(
                     payload: $payload,
@@ -265,6 +301,7 @@ class SubtitleJobService
             DB::afterCommit(function () use ($runId, $current): void {
                 SubtitleAudioWorkspace::delete($runId);
                 app(SubtitleJobEventBus::class)->publish($current->public_id);
+                app(LocalModelLifecycleService::class)->handleJobFinished();
             });
 
             return true;
@@ -307,6 +344,7 @@ class SubtitleJobService
             DB::afterCommit(function () use ($runId, $current): void {
                 SubtitleAudioWorkspace::delete($runId);
                 app(SubtitleJobEventBus::class)->publish($current->public_id);
+                app(LocalModelLifecycleService::class)->handleJobFinished();
             });
 
             return $current->refresh()->load('track');
@@ -369,6 +407,10 @@ class SubtitleJobService
             'ai_provider' => $payload['aiProvider'],
             'ai_model' => $payload['aiModel'],
             'ai_fast_mode' => $payload['aiFastMode'],
+            'initial_ai_provider' => $payload['initialAiProvider'],
+            'initial_ai_model' => $payload['initialAiModel'],
+            'initial_ai_fast_mode' => $payload['initialAiFastMode'],
+            'refinement_enabled' => $payload['refinementEnabled'],
             'transcription_provider' => $payload['transcriptionProvider'],
             'transcription_model' => $payload['transcriptionModel'],
             'transcription_ingestion_mode' => $payload['transcriptionIngestionMode'],
@@ -424,6 +466,10 @@ class SubtitleJobService
             'ai_provider' => $payload['aiProvider'],
             'ai_model' => $payload['aiModel'],
             'ai_fast_mode' => $payload['aiFastMode'],
+            'initial_ai_provider' => $payload['initialAiProvider'],
+            'initial_ai_model' => $payload['initialAiModel'],
+            'initial_ai_fast_mode' => $payload['initialAiFastMode'],
+            'refinement_enabled' => $payload['refinementEnabled'],
             'transcription_provider' => $payload['transcriptionProvider'],
             'transcription_model' => $payload['transcriptionModel'],
             'detected_source_language' => null,

@@ -99,6 +99,7 @@ const apiMock = vi.hoisted(() => ({
   getAudioCacheStatus: vi.fn<(...args: unknown[]) => Promise<{ youtubeVideoId: string; cached: boolean; cachedCount: number } | null>>(async () => null),
   clearAudioCache: vi.fn<(...args: unknown[]) => Promise<{ youtubeVideoId: string; cached: boolean; cachedCount: number } | null>>(async () => ({ youtubeVideoId: '', cached: false, cachedCount: 0 })),
   updateInstanceSettings: vi.fn(),
+  syncLocalModels: vi.fn(),
   enrichLearningToken: vi.fn(),
   createSubtitleJob: vi.fn(),
   getSubtitleJob: vi.fn(),
@@ -183,6 +184,7 @@ vi.mock('../utils/api', () => ({
     getAudioCacheStatus(...args: unknown[]) { return apiMock.getAudioCacheStatus(...args); }
     clearAudioCache(...args: unknown[]) { return apiMock.clearAudioCache(...args); }
     updateInstanceSettings(...args: unknown[]) { return apiMock.updateInstanceSettings(...args); }
+    syncLocalModels(...args: unknown[]) { return apiMock.syncLocalModels(...args); }
     enrichLearningToken(...args: unknown[]) { return apiMock.enrichLearningToken(...args); }
     createSubtitleJob(...args: unknown[]) { return apiMock.createSubtitleJob(...args); }
     getLyricsCorrectionStatus(...args: unknown[]) { return apiMock.getLyricsCorrectionStatus(...args); }
@@ -341,6 +343,8 @@ beforeEach(() => {
   apiMock.getCodexAccount.mockReset().mockResolvedValue({ available: true, connected: true, models: [{ id: 'test-model', name: 'Test model', supportsFastMode: true }], login: null });
   apiMock.loginCodex.mockReset();
   apiMock.disconnectCodex.mockReset();
+  apiMock.updateInstanceSettings.mockReset();
+  apiMock.syncLocalModels.mockReset();
 });
 
 afterEach(() => {
@@ -1791,5 +1795,177 @@ describe('speculative prefetch debounce', () => {
     }, {}) as { audioCacheState?: { cached: boolean } | null };
     expect(apiMock.clearAudioCache).toHaveBeenCalledWith(expect.any(String), VIDEO_A);
     expect(clearedState.audioCacheState?.cached).toBe(false);
+  });
+
+  it('syncs local models when switching Qwen -> API or Cohere -> ElevenLabs and updates cached settings', async () => {
+    seedBaseState();
+    browserMock.tabs.set(1, { id: 1, windowId: 1, active: true, url: `https://www.youtube.com/watch?v=${VIDEO_A}` });
+    const baseSettings = await apiMock.getInstanceSettings();
+    const initialInstance = {
+      ...baseSettings,
+      transcriptionProvider: 'cohere_local' as const,
+      cohereLocal: {
+        available: true,
+        configured: true,
+        loaded: true,
+        model: 'cohere-transcribe-2.0-nano',
+        backend: 'transformers',
+        device: 'cuda',
+        languages: ['eng', 'jpn'],
+      },
+      localFastTranslator: {
+        enabled: true,
+        available: true,
+        configured: true,
+        loaded: true,
+        gpuLayers: 28,
+        cpuLayers: 12,
+        model: 'Qwen3-14B-Q4_K_M',
+        url: 'http://127.0.0.1:8788/v1',
+      },
+    };
+    apiMock.getInstanceSettings.mockResolvedValue(initialInstance);
+
+    const listener = await loadBackground();
+    const portMessages: unknown[] = [];
+    for (const connect of browserMock.connectListeners) {
+      connect({
+        name: 'panel',
+        postMessage: (msg: unknown) => portMessages.push(msg),
+        onDisconnect: { addListener: vi.fn() },
+      });
+    }
+
+    // Warm cachedInstanceSettings via panel.getState.
+    await dispatch(listener, { type: 'panel.getState', syncBackend: true, windowId: 1 }, {});
+
+    // 1. Switch Watch Initial analysis from auto (local Qwen) -> Cerebras API:
+    const afterQwenUnload = {
+      ...initialInstance,
+      localFastTranslator: { ...initialInstance.localFastTranslator, loaded: false, gpuLayers: 0, cpuLayers: 0 },
+    };
+    apiMock.syncLocalModels.mockResolvedValueOnce({
+      ok: true,
+      actions: ['unloaded:local_fast_translator'],
+      settings: afterQwenUnload,
+    });
+
+    await dispatch(listener, {
+      type: 'panel.updateSettings',
+      patch: { initialAiProvider: 'cerebras' },
+      windowId: 1,
+    }, {});
+    await waitFor(() => apiMock.syncLocalModels.mock.calls.length === 1);
+    expect(apiMock.syncLocalModels).toHaveBeenLastCalledWith(expect.any(String), {
+      cohereSelected: true,
+      cohereModel: 'cohere-transcribe-2.0-nano',
+      localFastTranslatorSelected: false,
+    });
+    await waitFor(() => portMessages.some((msg: any) => msg?.type === 'background.instanceSettingsChanged'));
+    expect(portMessages).toContainEqual({
+      type: 'background.instanceSettingsChanged',
+      instanceSettings: afterQwenUnload,
+    });
+
+    // Cached instanceSettings should reflect the returned standby state immediately on local read.
+    const cachedAfterQwen = await dispatch(listener, { type: 'panel.getState', syncBackend: false, windowId: 1 }, {});
+    expect(cachedAfterQwen.instanceSettings.localFastTranslator.loaded).toBe(false);
+
+    // 2. Switch back to local Qwen, then switch Cohere -> ElevenLabs via panel.saveInstanceSettings:
+    apiMock.syncLocalModels.mockResolvedValueOnce({
+      ok: true,
+      actions: [],
+      settings: afterQwenUnload,
+    });
+    await dispatch(listener, {
+      type: 'panel.updateSettings',
+      patch: { initialAiProvider: 'local_fast_translator' },
+      windowId: 1,
+    }, {});
+    await waitFor(() => apiMock.syncLocalModels.mock.calls.length === 2);
+    expect(apiMock.syncLocalModels).toHaveBeenLastCalledWith(expect.any(String), {
+      cohereSelected: true,
+      cohereModel: 'cohere-transcribe-2.0-nano',
+      localFastTranslatorSelected: true,
+    });
+
+    const elevenLabsInstance = {
+      ...afterQwenUnload,
+      transcriptionProvider: 'elevenlabs' as const,
+    };
+    const afterCohereUnload = {
+      ...elevenLabsInstance,
+      cohereLocal: { ...elevenLabsInstance.cohereLocal, loaded: false },
+      localFastTranslator: { ...elevenLabsInstance.localFastTranslator, loaded: true, gpuLayers: 40, cpuLayers: 0 },
+    };
+    apiMock.updateInstanceSettings.mockResolvedValueOnce(elevenLabsInstance);
+    apiMock.getInstanceSettings.mockResolvedValueOnce(elevenLabsInstance);
+    apiMock.syncLocalModels.mockResolvedValueOnce({
+      ok: true,
+      actions: ['unloaded:cohere_local', 'reloaded:local_fast_translator'],
+      settings: afterCohereUnload,
+    });
+
+    await dispatch(listener, {
+      type: 'panel.saveInstanceSettings',
+      patch: { transcriptionProvider: 'elevenlabs' },
+      windowId: 1,
+    }, {});
+    await waitFor(() => apiMock.syncLocalModels.mock.calls.length === 3);
+    expect(apiMock.syncLocalModels).toHaveBeenLastCalledWith(expect.any(String), {
+      cohereSelected: false,
+      cohereModel: null,
+      localFastTranslatorSelected: true,
+    });
+
+    // 3. Failures in syncLocalModels must never break settings updates.
+    apiMock.syncLocalModels.mockRejectedValueOnce(new TypeError('network offline'));
+    const safeResult = await dispatch(listener, {
+      type: 'panel.updateSettings',
+      patch: { initialAiProvider: 'openai' },
+      windowId: 1,
+    }, {});
+    expect(safeResult.settings.initialAiProvider).toBe('openai');
+    await waitFor(() => apiMock.syncLocalModels.mock.calls.length === 4);
+  });
+
+  it('allows generating subtitles when local Cohere and Qwen models are configured in standby (loaded: false)', async () => {
+    seedBaseState();
+    browserMock.tabs.set(1, { id: 1, windowId: 1, active: true, url: `https://www.youtube.com/watch?v=${VIDEO_A}` });
+    const baseSettings = await apiMock.getInstanceSettings();
+    const standbySettings = {
+      ...baseSettings,
+      transcriptionProvider: 'cohere_local' as const,
+      cohereLocal: {
+        available: true,
+        configured: true,
+        loaded: false,
+        model: 'cohere-transcribe-2.0-nano',
+        backend: 'transformers',
+        device: 'cuda',
+        languages: ['eng', 'jpn'],
+      },
+      localFastTranslator: {
+        enabled: true,
+        available: true,
+        configured: true,
+        loaded: false,
+        gpuLayers: 0,
+        cpuLayers: 0,
+        model: 'Qwen3-14B-Q4_K_M',
+        url: 'http://127.0.0.1:8788/v1',
+      },
+    };
+    apiMock.getInstanceSettings.mockResolvedValue(standbySettings);
+    apiMock.createSubtitleJob.mockResolvedValue({ ...job(VIDEO_A, 'standby-job'), status: 'completed', track: track(VIDEO_A, 'standby-job') });
+
+    const listener = await loadBackground();
+    await dispatch(listener, { type: 'panel.updateSettings', patch: { initialAiProvider: 'local_fast_translator' }, windowId: 1 }, {});
+    const res = await dispatch(listener, generationRequest(), {});
+    expect(res).not.toMatchObject({ ok: false });
+    await waitFor(() => apiMock.createSubtitleJob.mock.calls.length === 1);
+    expect(apiMock.createSubtitleJob.mock.calls[0]?.[1]).toMatchObject({
+      initialAiProvider: 'local_fast_translator',
+    });
   });
 });

@@ -298,6 +298,9 @@
         "configured": {
           "type": "boolean"
         },
+        "loaded": {
+          "type": "boolean"
+        },
         "model": {
           "type": "string",
           "minLength": 1
@@ -313,6 +316,47 @@
           "items": {
             "type": "string"
           }
+        }
+      }
+    },
+    "localFastTranslator": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "enabled",
+        "available",
+        "configured",
+        "model",
+        "url"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "available": {
+          "type": "boolean"
+        },
+        "configured": {
+          "type": "boolean"
+        },
+        "loaded": {
+          "type": "boolean"
+        },
+        "gpuLayers": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cpuLayers": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1
+        },
+        "url": {
+          "type": "string",
+          "maxLength": 512
         }
       }
     },

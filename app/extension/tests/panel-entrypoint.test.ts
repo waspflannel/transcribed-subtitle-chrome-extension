@@ -260,9 +260,9 @@ it('switches API and Codex billing and stores a discovered model with capability
   codexRadio.click();
   await vi.advanceTimersByTimeAsync(0);
   expect(state.settings).toMatchObject({ aiProvider: 'codex', codexModel: 'fast-model' });
-  const model = dom.window.document.querySelector<HTMLSelectElement>('[data-generation-ai-picker] [data-picker-codex-model]')!;
+  const model = dom.window.document.querySelector<HTMLSelectElement>('[data-refinement-ai-picker] [data-picker-codex-model]')!;
   expect([...model.options].map(option => option.value)).toEqual(['', 'fast-model', 'standard-model']);
-  const fast = dom.window.document.querySelector<HTMLInputElement>('[data-generation-ai-picker] [data-picker-codex-fast]')!;
+  const fast = dom.window.document.querySelector<HTMLInputElement>('[data-refinement-ai-picker] [data-picker-codex-fast]')!;
   expect(fast.disabled).toBe(false);
   fast.click();
   await vi.advanceTimersByTimeAsync(0);
@@ -283,7 +283,7 @@ it('switches API and Codex billing and stores a discovered model with capability
   dom.window.document.querySelector<HTMLInputElement>('input[name="generationAiProvider"][value="openai"]')!.click();
   await vi.advanceTimersByTimeAsync(0);
   expect(state.settings.aiProvider).toBe('openai');
-  expect(dom.window.document.querySelector<HTMLElement>('[data-generation-ai-picker] [data-codex-options]')!.hidden).toBe(true);
+  expect(dom.window.document.querySelector<HTMLElement>('[data-refinement-ai-picker] [data-codex-options]')!.hidden).toBe(true);
   dom.window.close();
 });
 
@@ -302,13 +302,13 @@ it('shows the Claude model picker for Claude billing and stores the chosen model
   });
   await import('../entrypoints/sidepanel/main');
   await vi.advanceTimersByTimeAsync(0);
-  const claudeOptions = dom.window.document.querySelector<HTMLElement>('[data-generation-ai-picker] [data-claude-options]')!;
+  const claudeOptions = dom.window.document.querySelector<HTMLElement>('[data-refinement-ai-picker] [data-claude-options]')!;
   expect(claudeOptions.hidden).toBe(true);
   dom.window.document.querySelector<HTMLInputElement>('input[name="generationAiProvider"][value="claude"]')!.click();
   await vi.advanceTimersByTimeAsync(0);
   expect(state.settings.aiProvider).toBe('claude');
   expect(claudeOptions.hidden).toBe(false);
-  const model = dom.window.document.querySelector<HTMLSelectElement>('[data-generation-ai-picker] [data-picker-claude-model]')!;
+  const model = dom.window.document.querySelector<HTMLSelectElement>('[data-refinement-ai-picker] [data-picker-claude-model]')!;
   expect([...model.options].map(option => option.value)).toEqual(['opus', 'sonnet', 'haiku', 'claude-fable-5-1', 'claude-opus-5', 'claude-opus-4-8', 'claude-sonnet-5']);
   expect(model.value).toBe('sonnet');
   model.value = 'haiku';
@@ -337,55 +337,68 @@ it('shows the Claude API model picker with fast mode only for fast-capable model
   await import('../entrypoints/sidepanel/main');
   await vi.advanceTimersByTimeAsync(0);
   const document = dom.window.document;
-  const options = document.querySelector<HTMLElement>('[data-generation-ai-picker] [data-claude-api-options]')!;
+  const options = document.querySelector<HTMLElement>('[data-refinement-ai-picker] [data-claude-api-options]')!;
   expect(options.hidden).toBe(true);
   document.querySelector<HTMLInputElement>('input[name="generationAiProvider"][value="anthropic"]')!.click();
   await vi.advanceTimersByTimeAsync(0);
   expect(state.settings.aiProvider).toBe('anthropic');
   expect(options.hidden).toBe(false);
-  const fast = document.querySelector<HTMLInputElement>('[data-generation-ai-picker] [data-picker-claude-api-fast]')!;
+  const fast = document.querySelector<HTMLInputElement>('[data-refinement-ai-picker] [data-picker-claude-api-fast]')!;
   expect(fast.disabled).toBe(false);
   fast.click();
   await vi.advanceTimersByTimeAsync(0);
   expect(state.settings.claudeApiFastMode).toBe(true);
-  const model = document.querySelector<HTMLInputElement>('[data-generation-ai-picker] [data-picker-claude-api-model]')!;
+  const model = document.querySelector<HTMLInputElement>('[data-refinement-ai-picker] [data-picker-claude-api-model]')!;
   model.value = 'claude-sonnet-4-6';
   model.dispatchEvent(new dom.window.Event('change'));
   await vi.advanceTimersByTimeAsync(0);
   expect(state.settings).toMatchObject({ claudeApiModel: 'claude-sonnet-4-6', claudeApiFastMode: false });
   expect(fast.disabled).toBe(true);
-  expect(document.querySelector('[data-generation-ai-picker] [data-claude-api-options] label span')?.textContent).toBe('desired-model-slug');
+  expect(document.querySelector('[data-refinement-ai-picker] [data-claude-api-options] label span')?.textContent).toBe('desired-model-slug');
   dom.window.close();
 });
 
-it('opens OAuth with the browser API and refreshes connection state when the user returns', async () => {
+it('opens the website provider settings page from Settings and Watch pickers and refreshes on return', async () => {
   vi.resetModules();
   vi.useFakeTimers();
   const dom = new JSDOM(markup);
   stubPanelDom(dom);
   mocks.createTab.mockClear();
-  const authUrl = 'https://auth.openai.com/oauth/authorize?state=fixture';
-  let state: PanelState = { installId: 'install_test', settings: DEFAULT_EXTENSION_SETTINGS, backendUrl: 'http://localhost/v1',
-    subtitleState: { type: 'no-track' }, jobHistory: [], codexAccount: { available: true, connected: false, models: [], login: null } };
-  mocks.sendMessage.mockReset().mockImplementation(async (request?: { type?: string }) => {
-    if (request?.type === 'panel.loginCodex') {
-      state = { ...state, codexAccount: { ...state.codexAccount!, login: { status: 'awaiting_authorization', authUrl } } };
-      return structuredClone(state.codexAccount);
-    }
-    if (request?.type === 'panel.getCodexAccount') return structuredClone(state.codexAccount);
+  let syncCalls = 0;
+  let state: PanelState = {
+    installId: 'install_test',
+    settings: DEFAULT_EXTENSION_SETTINGS,
+    backendUrl: 'http://127.0.0.1:8001/v1',
+    subtitleState: { type: 'no-track' },
+    jobHistory: [],
+    codexAccount: { available: true, connected: false, models: [], login: null },
+  };
+  mocks.sendMessage.mockReset().mockImplementation(async (request?: { type?: string; syncBackend?: boolean }) => {
+    if (request?.type === 'panel.getState' && request.syncBackend) syncCalls += 1;
     return structuredClone(state);
   });
   await import('../entrypoints/sidepanel/main');
   await vi.advanceTimersByTimeAsync(0);
-  dom.window.document.querySelector<HTMLButtonElement>('[data-codex-connect]')!.click();
+
+  dom.window.document.querySelector<HTMLButtonElement>('[data-action="open-provider-settings"]')!.click();
+  expect(mocks.createTab).toHaveBeenCalledExactlyOnceWith({ url: 'http://127.0.0.1:8001/settings' });
+
+  const watchManageBtn = dom.window.document.querySelector<HTMLButtonElement>('[data-generation-transcription-picker] [data-action="open-settings"]')!;
+  watchManageBtn.click();
+  expect(mocks.createTab).toHaveBeenCalledTimes(2);
+  expect(mocks.createTab).toHaveBeenLastCalledWith({ url: 'http://127.0.0.1:8001/settings' });
+
+  const callsBeforeRefresh = syncCalls;
+  dom.window.document.querySelector<HTMLButtonElement>('[data-action="refresh-provider-settings"]')!.click();
   await vi.advanceTimersByTimeAsync(0);
-  expect(mocks.createTab).toHaveBeenCalledExactlyOnceWith({ url: authUrl });
-  state = { ...state, codexAccount: { ...state.codexAccount!, connected: true, login: null } };
+  expect(syncCalls).toBeGreaterThan(callsBeforeRefresh);
+
+  const callsBeforeReturn = syncCalls;
   Object.defineProperty(dom.window.document, 'visibilityState', { configurable: true, value: 'visible' });
   dom.window.document.dispatchEvent(new dom.window.Event('visibilitychange'));
-  await vi.advanceTimersByTimeAsync(6000);
-  expect(dom.window.document.querySelector('[data-codex-status]')?.textContent).toBe('Codex connected.');
-  expect(mocks.createTab).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(syncCalls).toBeGreaterThan(callsBeforeReturn);
+
   dom.window.close();
 });
 
@@ -519,12 +532,136 @@ it('shows configured flexible BYOK providers like OpenRouter in Watch AI and sav
   orRadio.click();
   await vi.advanceTimersByTimeAsync(0);
   expect(state.settings.aiProvider).toBe('openrouter');
-  expect(dom.window.document.querySelector('[data-ai-summary]')?.textContent).toBe('OpenRouter · anthropic/claude-sonnet-4');
-  const whisperRadio = dom.window.document.querySelector<HTMLInputElement>('input[name="generationAiProviderTranscription"][value="whisper_compatible"]')!;
+  expect(dom.window.document.querySelector('[data-ai-initial-summary]')?.textContent).toBe('Initial: OpenRouter · anthropic/claude-sonnet-4');
+  expect(dom.window.document.querySelector('[data-ai-refinement-summary]')?.textContent).toBe('Refinement: OpenRouter · anthropic/claude-sonnet-4');
+  expect(dom.window.document.querySelector('[data-watch-transcription-summary]')?.textContent).toBe('ElevenLabs · scribe_v3');
+  const whisperRadio = dom.window.document.querySelector<HTMLInputElement>('input[name="generationTranscriptionProvider"][value="whisper_compatible"]')!;
   expect(whisperRadio).not.toBeNull();
   whisperRadio.click();
   await vi.advanceTimersByTimeAsync(0);
   expect(savedInstancePatches).toContainEqual({ transcriptionProvider: 'whisper_compatible' });
+  dom.window.close();
+});
+
+it('shows Watch Analysis (Initial analysis + Refinement) and Transcription pickers with local Qwen and Cohere controls', async () => {
+  vi.resetModules();
+  vi.useFakeTimers();
+  const dom = new JSDOM(markup);
+  stubPanelDom(dom);
+  let state: PanelState = {
+    installId: 'install_test',
+    settings: DEFAULT_EXTENSION_SETTINGS,
+    activeTabId: 1,
+    pageStatus: {
+      supported: true,
+      videoId: 'dQw4w9WgXcQ',
+      url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+      mediaKind: 'video',
+    },
+    backendUrl: 'http://localhost/v1',
+    subtitleState: { type: 'no-track' },
+    jobHistory: [],
+    instanceSettings: {
+      providers: {
+        openai: { configured: true, model: 'gpt-6-luna' },
+        cerebras: { configured: true, model: 'gpt-oss-120b' },
+        gemini: { configured: false, model: 'gemini-2.5-flash' },
+        openrouter: { configured: false, model: 'openai/gpt-4.1-mini' },
+        groq: { configured: false, model: 'llama-3.3-70b-versatile' },
+        deepseek: { configured: false, model: 'deepseek-chat' },
+        mistral: { configured: false, model: 'mistral-small-latest' },
+        xai: { configured: false, model: 'grok-3-mini' },
+        elevenlabs: { configured: true, model: 'scribe_v3' },
+        whisper_compatible: { configured: false, model: 'whisper-1', baseUrl: 'https://api.openai.com/v1', label: 'OpenAI Whisper' },
+        claude: { configured: false, available: false },
+        anthropic: { configured: false, model: 'claude-sonnet-5-5' },
+        openai_compatible: { configured: false, model: '', baseUrl: null, label: 'Custom' },
+      },
+      transcriptionProvider: 'cohere_local',
+      cohereLocal: {
+        available: true,
+        configured: true,
+        model: 'cohere-transcribe-2.0-nano',
+        backend: 'transformers',
+        device: 'cuda',
+        languages: ['eng', 'jpn'],
+      },
+      localFastTranslator: {
+        enabled: true,
+        available: true,
+        configured: true,
+        model: 'Qwen3-14B-Q4_K_M',
+        url: 'http://127.0.0.1:8788/v1',
+      },
+      retentionDays: null,
+    },
+  };
+  const savedInstancePatches: unknown[] = [];
+  mocks.sendMessage.mockReset().mockImplementation(async (request?: { type?: string; patch?: Record<string, unknown> }) => {
+    if (request?.type === 'panel.updateSettings') state = { ...state, settings: { ...state.settings, ...(request.patch as Partial<PanelState['settings']>) } };
+    if (request?.type === 'panel.saveInstanceSettings') {
+      savedInstancePatches.push(request.patch);
+      if (state.instanceSettings && request.patch) {
+        state = {
+          ...state,
+          instanceSettings: {
+            ...state.instanceSettings,
+            ...(typeof request.patch.transcriptionProvider === 'string'
+              ? { transcriptionProvider: request.patch.transcriptionProvider as 'elevenlabs' | 'whisper_compatible' | 'cohere_local' }
+              : {}),
+            ...(typeof request.patch.cohereModel === 'string' && state.instanceSettings.cohereLocal
+              ? { cohereLocal: { ...state.instanceSettings.cohereLocal, model: request.patch.cohereModel } }
+              : {}),
+          },
+        };
+      }
+    }
+    return structuredClone(state);
+  });
+
+  await import('../entrypoints/sidepanel/main');
+  await vi.advanceTimersByTimeAsync(0);
+
+  const doc = dom.window.document;
+  // Watch setup clearly shows Initial (local Qwen) + Refinement (OpenAI) and Transcription (Cohere 2.0 Nano).
+  expect(doc.querySelector('[data-sheet="ai"] .row-key')?.textContent).toBe('Analysis');
+  expect(doc.querySelector('[data-sheet="transcription"] .row-key')?.textContent).toBe('Transcription');
+  expect(doc.querySelector('[data-ai-initial-summary]')?.textContent).toBe('Initial: Local · Qwen3-14B-Q4_K_M');
+  expect(doc.querySelector('[data-ai-refinement-summary]')?.textContent).toBe('Refinement: OpenAI API · gpt-6-luna');
+  expect(doc.querySelector('[data-watch-transcription-summary]')?.textContent).toBe('Cohere 2.0 Nano');
+
+  // Settings summarizes configured backend providers and links out to /settings.
+  expect(doc.querySelector('[data-provider-settings-summary]')?.textContent).toBe('3 analysis ready · Cohere 2.0 Nano');
+
+  // Switching Initial analysis to Cerebras updates initialAiProvider without changing Refinement.
+  const cerebrasInitial = doc.querySelector<HTMLInputElement>('input[name="generationInitialAiProvider"][value="cerebras"]')!;
+  expect(cerebrasInitial).not.toBeNull();
+  cerebrasInitial.click();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(state.settings.initialAiProvider).toBe('cerebras');
+  expect(state.settings.aiProvider).toBe('openai');
+  expect(doc.querySelector('[data-ai-initial-summary]')?.textContent).toBe('Initial: Cerebras API · gpt-oss-120b');
+  expect(doc.querySelector('[data-ai-refinement-summary]')?.textContent).toBe('Refinement: OpenAI API · gpt-6-luna');
+
+  // Turning Refinement off updates the summary and hides the refinement picker.
+  const refinementToggle = doc.querySelector<HTMLInputElement>('[data-refinement-enabled]')!;
+  refinementToggle.click();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(state.settings.refinementEnabled).toBe(false);
+  expect(doc.querySelector<HTMLElement>('[data-refinement-ai-picker]')!.hidden).toBe(true);
+  expect(doc.querySelector('[data-ai-refinement-summary]')?.textContent).toBe('Refinement: Off');
+
+  // Watch Transcription sheet switches Cohere model and transcription provider.
+  doc.querySelector<HTMLButtonElement>('[data-picker-cohere-model="cohere-transcribe-2.0"]')!.click();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(savedInstancePatches).toContainEqual({ transcriptionProvider: 'cohere_local', cohereModel: 'cohere-transcribe-2.0' });
+  expect(doc.querySelector('[data-watch-transcription-summary]')?.textContent).toBe('Cohere 2.0');
+
+  doc.querySelector<HTMLInputElement>('input[name="generationTranscriptionProvider"][value="elevenlabs"]')!.click();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(savedInstancePatches).toContainEqual({ transcriptionProvider: 'elevenlabs' });
+  expect(doc.querySelector('[data-watch-transcription-summary]')?.textContent).toBe('ElevenLabs · scribe_v3');
+
   dom.window.close();
 });
 
@@ -658,5 +795,117 @@ it('Watch header shows Audio cached status and clears cached audio on click', as
   expect(pill.dataset.state).toBe('empty');
   expect(label.textContent).toBe('Audio not cached');
   expect(clearBtn.hidden).toBe(true);
+  dom.window.close();
+});
+
+it('keeps standby local models selectable with clear Standby/Loaded/GPU+CPU labels and updates live via port push', async () => {
+  vi.resetModules();
+  vi.useFakeTimers();
+  const dom = new JSDOM(markup);
+  stubPanelDom(dom);
+  let portListener: ((message: unknown) => void) | undefined;
+  mocks.connect.mockReturnValueOnce({
+    onDisconnect: { addListener: vi.fn() },
+    onMessage: { addListener: vi.fn((fn: (message: unknown) => void) => { portListener = fn; }) },
+  });
+  let state: PanelState = {
+    installId: 'install_test',
+    settings: { ...DEFAULT_EXTENSION_SETTINGS, initialAiProvider: 'local_fast_translator' },
+    activeTabId: 1,
+    pageStatus: {
+      supported: true,
+      videoId: 'dQw4w9WgXcQ',
+      url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+      mediaKind: 'video',
+    },
+    backendUrl: 'http://localhost/v1',
+    subtitleState: { type: 'no-track' },
+    jobHistory: [],
+    instanceSettings: {
+      providers: {
+        openai: { configured: true, model: 'gpt-6-luna' },
+        cerebras: { configured: false, model: 'gpt-oss-120b' },
+        gemini: { configured: false, model: 'gemini-2.5-flash' },
+        openrouter: { configured: false, model: 'openai/gpt-4.1-mini' },
+        groq: { configured: false, model: 'llama-3.3-70b-versatile' },
+        deepseek: { configured: false, model: 'deepseek-chat' },
+        mistral: { configured: false, model: 'mistral-small-latest' },
+        xai: { configured: false, model: 'grok-3-mini' },
+        elevenlabs: { configured: true, model: 'scribe_v3' },
+        whisper_compatible: { configured: false, model: 'whisper-1', baseUrl: 'https://api.openai.com/v1', label: 'OpenAI Whisper' },
+        claude: { configured: false, available: false },
+        anthropic: { configured: false, model: 'claude-sonnet-5-5' },
+        openai_compatible: { configured: false, model: '', baseUrl: null, label: 'Custom' },
+      },
+      transcriptionProvider: 'cohere_local',
+      cohereLocal: {
+        available: true,
+        configured: true,
+        loaded: false,
+        model: 'cohere-transcribe-2.0-nano',
+        backend: 'transformers',
+        device: 'cuda',
+        languages: ['eng', 'jpn'],
+      },
+      localFastTranslator: {
+        enabled: true,
+        available: true,
+        configured: true,
+        loaded: false,
+        gpuLayers: 0,
+        cpuLayers: 0,
+        model: 'Qwen3-14B-Q4_K_M',
+        url: 'http://127.0.0.1:8788/v1',
+      },
+      retentionDays: null,
+    },
+  };
+  mocks.sendMessage.mockReset().mockImplementation(async (request?: { type?: string; patch?: Partial<PanelState['settings']> }) => {
+    if (request?.type === 'panel.updateSettings') state = { ...state, settings: { ...state.settings, ...request.patch } };
+    return structuredClone(state);
+  });
+
+  await import('../entrypoints/sidepanel/main');
+  await vi.advanceTimersByTimeAsync(0);
+
+  const doc = dom.window.document;
+  const localFastRadio = doc.querySelector<HTMLInputElement>('input[name="generationInitialAiProvider"][value="local_fast_translator"]')!;
+  const localFastBadge = doc.querySelector<HTMLElement>('[data-initial-ai-picker] [data-picker-status="local_fast_translator"]')!;
+  const localFastHint = doc.querySelector<HTMLElement>('[data-initial-ai-picker] [data-provider-hint="local_fast_translator"]')!;
+  const cohereRadio = doc.querySelector<HTMLInputElement>('input[name="generationTranscriptionProvider"][value="cohere_local"]')!;
+  const cohereBadge = doc.querySelector<HTMLElement>('[data-transcription-status="cohere_local"]')!;
+  const cohereHint = doc.querySelector<HTMLElement>('[data-transcription-hint="cohere_local"]')!;
+  const cohereStatus = doc.querySelector<HTMLElement>('[data-picker-cohere-status]')!;
+
+  // Standby models remain selectable with green ok badge and clear standby copy.
+  expect(localFastRadio.disabled).toBe(false);
+  expect(localFastRadio.checked).toBe(true);
+  expect(localFastBadge.textContent).toBe('✓ Standby');
+  expect(localFastBadge.classList.contains('ok')).toBe(true);
+  expect(localFastHint.textContent).toContain('Standby (loads on generate)');
+  expect(doc.querySelector<HTMLElement>('[data-initial-ai-picker] [data-picker-readiness]')!.hidden).toBe(true);
+
+  expect(cohereRadio.disabled).toBe(false);
+  expect(cohereRadio.checked).toBe(true);
+  expect(cohereBadge.textContent).toBe('✓ Standby');
+  expect(cohereBadge.classList.contains('ok')).toBe(true);
+  expect(cohereHint.textContent).toContain('Standby (loads on generate)');
+  expect(cohereStatus.textContent).toContain('Local sidecar in standby (transformers/cuda) · loads on generate');
+  expect(doc.querySelector<HTMLElement>('[data-transcription-readiness]')!.hidden).toBe(true);
+
+  // Port push from background local-models sync updates badges and GPU+CPU hint live.
+  portListener?.({
+    type: 'background.instanceSettingsChanged',
+    instanceSettings: {
+      ...state.instanceSettings!,
+      cohereLocal: { ...state.instanceSettings!.cohereLocal!, loaded: true },
+      localFastTranslator: { ...state.instanceSettings!.localFastTranslator!, loaded: true, gpuLayers: 28, cpuLayers: 12 },
+    },
+  });
+  expect(localFastBadge.textContent).toBe('✓ Loaded');
+  expect(localFastHint.textContent).toBe('Qwen3-14B-Q4_K_M · GPU+CPU (28/12)');
+  expect(cohereBadge.textContent).toBe('✓ Loaded');
+  expect(cohereStatus.textContent).toContain('Local sidecar ready (transformers/cuda)');
+
   dom.window.close();
 });

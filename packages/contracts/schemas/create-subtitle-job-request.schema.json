@@ -301,6 +301,45 @@
       "default": false,
       "description": "Codex fast service tier, or Claude API fast mode on Opus 5.5, Opus 5 and Opus 4.8. Omitted for other providers."
     },
+    "initialAiProvider": {
+      "type": "string",
+      "enum": [
+        "local_fast_translator",
+        "openai",
+        "cerebras",
+        "gemini",
+        "openrouter",
+        "groq",
+        "deepseek",
+        "mistral",
+        "xai",
+        "openai_compatible",
+        "codex",
+        "claude",
+        "anthropic"
+      ],
+      "description": "Optional Speed 1 initial analysis provider pinned for this generation."
+    },
+    "initialAiModel": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._/:-]{0,127}$",
+      "not": {
+        "pattern": "\\.\\."
+      },
+      "description": "Required when initialAiProvider is Codex or Claude subscription; optional custom slug for Claude API; omitted for other providers."
+    },
+    "initialAiFastMode": {
+      "type": "boolean",
+      "default": false,
+      "description": "Fast service tier when initialAiProvider is Codex or Claude API."
+    },
+    "refinementEnabled": {
+      "type": "boolean",
+      "default": true,
+      "description": "When false, keeps Speed 1 initial analysis without running background Speed 2 refinement."
+    },
     "transcriptionProvider": {
       "type": "string",
       "enum": [

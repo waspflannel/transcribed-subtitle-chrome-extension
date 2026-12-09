@@ -11,6 +11,7 @@ use App\Services\Text\LocalCueRomanizer;
 use App\Services\Text\LocalCueTokenizer;
 use App\Services\Text\SubtitleText;
 use App\Services\TranslationAnalysis\CueEnrichmentResult;
+use App\Services\TranslationAnalysis\FastTranslationModelSelector;
 use App\Services\TranslationAnalysis\LaravelAiTranslationAnalysisProvider;
 use App\Services\TranslationAnalysis\StreamingCompactTranslationService;
 use Illuminate\Support\Facades\DB;
@@ -126,7 +127,7 @@ class SubtitleRefinementPipeline
                     targetLanguage: $job->target_language,
                     includeTranslation: true,
                     includeRomanization: $job->include_romanization && SubtitleText::hasNonLatinCues($batch),
-                    selection: SubtitleModel::forJob($job),
+                    selection: app(FastTranslationModelSelector::class)->select($job),
                     job: $job,
                 );
             }
@@ -140,7 +141,7 @@ class SubtitleRefinementPipeline
      */
     public function dispatchIfEligible(SubtitleJob $job, SubtitleTrack $track): bool
     {
-        if (! config('subtitles.two_speed.enabled', true) || ! config('subtitles.two_speed.refinement_enabled', true)) {
+        if (! config('subtitles.two_speed.enabled', true) || ! $job->isRefinementEnabled()) {
             return false;
         }
 
@@ -149,7 +150,7 @@ class SubtitleRefinementPipeline
         }
 
         $selection = SubtitleModel::forJob($job);
-        if (in_array($selection->provider, ['codex', 'claude'], true)) {
+        if ($job->initial_ai_provider === null && in_array($selection->provider, ['codex', 'claude'], true)) {
             return false;
         }
 

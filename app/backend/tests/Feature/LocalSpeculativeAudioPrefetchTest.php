@@ -425,12 +425,12 @@ class LocalSpeculativeAudioPrefetchTest extends TestCase
     {
         config(['subtitles.transcription.provider' => 'cohere_local']);
 
-        // Case 1: Cohere sidecar reports loaded=false (unhealthy/unconfigured).
+        // Case 1: Cohere sidecar reports ok=false (unhealthy/unconfigured).
         Http::fake([
             '127.0.0.1:8787/health' => Http::response([
-                'ok' => true,
+                'ok' => false,
                 'loaded' => false,
-            ]),
+            ], 503),
         ]);
 
         $audioSource = Mockery::mock(YouTubeAudioSource::class);

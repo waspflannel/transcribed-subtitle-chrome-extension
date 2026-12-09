@@ -1,0 +1,386 @@
+/* Models & API settings page — ink & marker paper palette */
+
+.settings-shell {
+    margin: 0 auto;
+    max-width: var(--content);
+    padding: 112px 22px 96px;
+}
+
+.settings-hero {
+    display: grid;
+    gap: 12px;
+    margin-bottom: 36px;
+}
+
+.settings-hero h1 {
+    font-family: var(--font-display);
+    font-size: clamp(2rem, 4vw, 2.75rem);
+    font-weight: 800;
+    letter-spacing: -0.02em;
+    line-height: 1.1;
+}
+
+.settings-lead {
+    color: var(--ink-soft);
+    font-size: 1.02rem;
+    max-width: 66ch;
+}
+
+.settings-status-banner {
+    background: var(--green-soft);
+    border: 1.5px solid var(--green);
+    border-radius: 3px;
+    color: var(--green);
+    font-size: 0.9rem;
+    font-weight: 600;
+    max-width: 66ch;
+    padding: 10px 14px;
+}
+
+.settings-status-banner.error {
+    background: var(--red-soft);
+    border-color: var(--red);
+    color: var(--red);
+}
+
+.settings-status-banner:empty {
+    display: none;
+}
+
+.settings-grid {
+    display: grid;
+    gap: 28px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+}
+
+.settings-card {
+    background: var(--paper-high);
+    border: 2px solid var(--ink);
+    border-radius: 4px;
+    box-shadow: var(--shadow-card);
+    display: grid;
+    gap: 16px;
+    padding: 24px;
+}
+
+.settings-card-wide {
+    grid-column: 1 / -1;
+}
+
+.settings-card-head {
+    display: grid;
+    gap: 6px;
+}
+
+.settings-card-head h2 {
+    font-family: var(--font-display);
+    font-size: 1.35rem;
+    font-weight: 750;
+    letter-spacing: -0.01em;
+    line-height: 1.2;
+}
+
+.settings-copy {
+    color: var(--ink-soft);
+    font-size: 0.92rem;
+}
+
+.settings-microcopy,
+.settings-footnote {
+    color: var(--ink-faint);
+    font-size: 0.84rem;
+}
+
+.settings-status-line {
+    color: var(--ink-soft);
+    font-size: 0.88rem;
+    font-weight: 550;
+}
+
+.settings-status-line.error {
+    color: var(--red);
+}
+
+.settings-status-line:empty {
+    display: none;
+}
+
+.settings-subsection {
+    border-top: 1px solid var(--line);
+    display: grid;
+    gap: 10px;
+    padding-top: 16px;
+}
+
+.provider-stack {
+    display: grid;
+    gap: 10px;
+}
+
+.settings-empty {
+    background: var(--paper);
+    border: 1.5px dashed var(--line);
+    border-radius: 3px;
+    color: var(--ink-faint);
+    font-size: 0.9rem;
+    padding: 14px 16px;
+}
+
+.settings-row-disclosure,
+.settings-static-row {
+    background: var(--paper);
+    border: 1.5px solid var(--line);
+    border-radius: 3px;
+    transition: border-color var(--motion-fast) ease;
+}
+
+.settings-row-disclosure[open] {
+    border-color: var(--ink);
+}
+
+.settings-static-row {
+    align-items: center;
+    display: flex;
+    gap: 12px;
+    justify-content: space-between;
+    padding: 12px 14px;
+}
+
+.settings-row-summary {
+    align-items: center;
+    cursor: pointer;
+    display: flex;
+    gap: 12px;
+    justify-content: space-between;
+    list-style: none;
+    padding: 12px 14px;
+}
+
+.settings-row-summary::-webkit-details-marker {
+    display: none;
+}
+
+.settings-row-summary:hover {
+    background: rgba(20, 20, 20, 0.03);
+}
+
+.settings-row-key {
+    display: grid;
+    gap: 2px;
+    min-width: 0;
+}
+
+.settings-row-key b {
+    color: var(--ink);
+    font-size: 0.95rem;
+    font-weight: 650;
+}
+
+.settings-row-key small {
+    color: var(--ink-faint);
+    font-family: var(--font-mono);
+    font-size: 0.78rem;
+    overflow-wrap: anywhere;
+}
+
+.settings-add-title {
+    color: var(--accent-deep);
+    font-family: var(--font-mono);
+    font-size: 0.8rem;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+}
+
+.settings-badge {
+    border: 1.5px solid var(--line);
+    border-radius: 999px;
+    color: var(--ink-faint);
+    flex: 0 0 auto;
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+    font-weight: 600;
+    padding: 3px 10px;
+    white-space: nowrap;
+}
+
+.settings-badge.ok {
+    background: var(--green-soft);
+    border-color: var(--green);
+    color: var(--green);
+}
+
+.settings-row-body,
+.settings-form {
+    border-top: 1px solid var(--line);
+    display: grid;
+    gap: 12px;
+    padding: 14px;
+}
+
+.settings-form-group {
+    display: grid;
+    gap: 12px;
+}
+
+.settings-subdisclosure {
+    border-top: 1px solid var(--line);
+    padding-top: 10px;
+}
+
+.settings-subdisclosure > summary {
+    color: var(--ink-soft);
+    cursor: pointer;
+    font-size: 0.86rem;
+    font-weight: 600;
+}
+
+.settings-subdisclosure .settings-form {
+    border-top: 0;
+    padding: 10px 0 0;
+}
+
+.settings-field {
+    display: grid;
+    gap: 5px;
+    min-width: 0;
+}
+
+.settings-field > span {
+    color: var(--ink-soft);
+    font-size: 0.84rem;
+    font-weight: 600;
+}
+
+.settings-field input,
+.settings-field select {
+    background: var(--paper-high);
+    border: 1.5px solid var(--ink);
+    border-radius: 3px;
+    color: var(--ink);
+    font-family: var(--font-body);
+    font-size: 0.92rem;
+    min-width: 0;
+    padding: 8px 10px;
+    width: 100%;
+}
+
+.settings-field input:focus,
+.settings-field select:focus {
+    border-color: var(--accent);
+    outline: 2px solid var(--accent-soft);
+    outline-offset: 1px;
+}
+
+.settings-actions {
+    align-items: center;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+.settings-shell button,
+.settings-shell a.btn-outline {
+    box-shadow: none;
+    min-height: 36px;
+    padding: 0 14px;
+    font-size: 0.88rem;
+}
+
+.settings-shell button:hover:not(:disabled),
+.settings-shell a.btn-outline:hover {
+    box-shadow: none;
+    transform: none;
+}
+
+.settings-shell .btn-solid {
+    background: var(--ink);
+    border: 1.5px solid var(--ink);
+    border-radius: 3px;
+    color: var(--paper-high);
+    font-weight: 650;
+}
+
+.settings-shell .btn-solid:hover:not(:disabled) {
+    background: var(--accent);
+    border-color: var(--accent);
+}
+
+.settings-shell .btn-outline {
+    align-items: center;
+    background: var(--paper-high);
+    border: 1.5px solid var(--ink);
+    border-radius: 3px;
+    color: var(--ink);
+    display: inline-flex;
+    font-weight: 600;
+    text-decoration: none;
+}
+
+.settings-shell .btn-outline:hover:not(:disabled) {
+    background: var(--ink);
+    color: var(--paper-high);
+}
+
+.settings-shell .btn-danger {
+    background: var(--paper-high);
+    border: 1.5px solid var(--red);
+    border-radius: 3px;
+    color: var(--red);
+    font-weight: 600;
+}
+
+.settings-shell .btn-danger:hover:not(:disabled) {
+    background: var(--red);
+    color: var(--paper-high);
+}
+
+.settings-shell button:disabled {
+    cursor: not-allowed;
+    opacity: 0.5;
+}
+
+.seg-group {
+    background: var(--paper-high);
+    border: 1.5px solid var(--ink);
+    border-radius: 3px;
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 2px;
+    padding: 3px;
+    width: fit-content;
+}
+
+.settings-shell .seg-btn {
+    background: transparent;
+    border: 0;
+    border-radius: 2px;
+    color: var(--ink-soft);
+    font-size: 0.84rem;
+    font-weight: 600;
+    min-height: 30px;
+    padding: 0 12px;
+}
+
+.settings-shell .seg-btn[aria-pressed='true'] {
+    background: var(--ink);
+    color: var(--paper-high);
+}
+
+.settings-retention-form {
+    align-items: end;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 14px;
+}
+
+.settings-field-inline {
+    width: 180px;
+}
+
+@media (max-width: 900px) {
+    .settings-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}

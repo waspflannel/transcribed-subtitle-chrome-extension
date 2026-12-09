@@ -2,7 +2,6 @@
 
 namespace App\Services\Subtitles;
 
-use App\Ai\SubtitleModel;
 use App\Exceptions\SubtitleProcessingException;
 use App\Jobs\AnalyzeSubtitleCueBatch;
 use App\Jobs\MergeSubtitleTranscript;
@@ -20,6 +19,7 @@ use App\Services\Audio\YouTubeAudioSource;
 use App\Services\Audio\YouTubeCreatorCaptions;
 use App\Services\InstanceSettings;
 use App\Services\Languages\LanguageCatalog;
+use App\Services\LocalModelLifecycleService;
 use App\Services\Text\SubtitleText;
 use App\Services\Transcription\CohereLocalTranscriptionService;
 use App\Services\Transcription\ElevenLabsScribeTranscriptionService;
@@ -994,8 +994,7 @@ class SubtitleGenerationPipeline
                 $audioDurationSeconds = (int) ($job->video_duration_seconds
                     ?? $this->artifacts->transcript($job)->durationSeconds ?? 0);
                 $job->track()->delete();
-                $twoSpeed = (bool) config('subtitles.two_speed.enabled', true)
-                    && ! in_array(SubtitleModel::forJob($job)->provider, ['codex', 'claude'], true);
+                $twoSpeed = $job->usesTwoSpeedPipeline();
                 $track = $this->tracks->generate(
                     job: $job,
                     enrichment: $analyzed,
@@ -1037,6 +1036,7 @@ class SubtitleGenerationPipeline
         $this->logger->completedTrackTiming($job, (int) abs(now()->diffInMilliseconds($job->created_at)));
         $this->telemetry->recordJobCompleted($job);
         app(SubtitleJobEventBus::class)->publish($job->public_id);
+        app(LocalModelLifecycleService::class)->handleJobFinished();
     }
 
     /**

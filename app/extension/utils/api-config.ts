@@ -18,3 +18,11 @@ export function backendApiHostPermission(baseUrl: string): string {
 
   return `${url.protocol}//${url.host}/*`;
 }
+
+export function backendSettingsUrl(baseUrl?: string): string {
+  const resolved = resolveBackendApiBaseUrl(baseUrl);
+  const url = new URL(resolved);
+  const basePath = url.pathname.replace(/\/v1\/?$/i, '');
+
+  return `${url.origin}${basePath}/settings`;
+}

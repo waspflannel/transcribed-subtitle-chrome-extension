@@ -93,6 +93,17 @@ export class SubtitleApiClient {
     return this.request('settings', installId, { method: 'PUT', body: JSON.stringify(patch) }, guardInstanceSettings);
   }
 
+  public async syncLocalModels(
+    installId: string,
+    payload: SyncLocalModelsRequest,
+  ): Promise<SyncLocalModelsResponse> {
+    return this.request<SyncLocalModelsResponse>('local-models/sync', installId, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      timeoutMs: 45000,
+    }, guardSyncLocalModelsResponse);
+  }
+
   public async createSubtitleJob(
     installId: string,
     payload: CreateSubtitleJobRequest,
@@ -525,6 +536,37 @@ function parsePrefetchStatusResponse(value: unknown): PrefetchStatusResponse | n
     status,
     audioReady: record.audioReady === true,
     chunk0Ready: record.chunk0Ready === true,
+  };
+}
+
+export interface SyncLocalModelsRequest {
+  cohereSelected: boolean;
+  cohereModel?: string | null;
+  localFastTranslatorSelected: boolean;
+}
+
+export interface SyncLocalModelsResponse {
+  ok: true;
+  actions: string[];
+  settings: InstanceSettings;
+}
+
+function guardSyncLocalModelsResponse(value: unknown): SyncLocalModelsResponse {
+  if (typeof value !== 'object' || value === null) {
+    throw new TypeError('Backend returned an invalid local model sync response.');
+  }
+  const record = value as Record<string, unknown>;
+  if (
+    record.ok !== true
+    || !Array.isArray(record.actions)
+    || !record.actions.every((item): item is string => typeof item === 'string')
+  ) {
+    throw new TypeError('Backend returned an invalid local model sync response.');
+  }
+  return {
+    ok: true,
+    actions: record.actions,
+    settings: guardInstanceSettings(record.settings),
   };
 }
 

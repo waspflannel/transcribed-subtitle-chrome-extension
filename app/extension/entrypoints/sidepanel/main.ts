@@ -2,17 +2,16 @@ import { t, INTERFACE_LOCALES, isInterfaceLocale, setInterfaceLocale, localizeDo
 import './style.css';
 import { bindSavedGenerations } from './saved-generations';
 import { bindKnownLyrics } from './known-lyrics';
-import { bindInstanceSettings } from './instance-settings';
-import { bindCodexAccount } from './codex-account';
-import { bindClaudeAccount } from './claude-account';
-import { bindAiPicker, type AiPickerSelection } from './ai-picker';
+import { bindGenerationAnalysisPicker, type AiPickerSelection } from './ai-picker';
+import { bindTranscriptionPicker, transcriptionSummaryLabel } from './transcription-picker';
 import { bindLyricsAiOptions, correctionAiLabel } from './lyrics-ai-options';
 import { hydrateIcons } from '../../utils/panel/icons';
 import { bindSheets } from './sheets';
 import { bindToast } from './toast';
 import { closeMenu, openMenu } from './menus';
 import { modelText, pairText } from './saved-generations';
-import { guardClaudeAccount, guardCodexAccount } from '../../utils/api-response-guards';
+import { backendSettingsUrl } from '../../utils/api-config';
+import { DEFAULT_BACKEND_API_BASE_URL } from '../../utils/api';
 
 import { browser } from 'wxt/browser';
 
@@ -28,7 +27,7 @@ import { DEFAULT_SUBTITLE_STATE, isRuntimeMessage, UNDO_DELETE_MS } from '../../
 import type { PanelRequest, PanelState, PendingJobDelete } from '../../utils/messages';
 import { generationProgress } from '../../utils/panel-progress';
 import { escapeHtml } from '../../utils/html';
-import { aiSelectionLabel, CLAUDE_API_MODELS, CLAUDE_FAST_MODELS, CLAUDE_MODELS, DEFAULT_EXTENSION_SETTINGS, isClaudeApiModel, isClaudeModel, type ExtensionSettings } from '../../utils/settings-model';
+import { aiSelectionLabel, API_PROVIDERS, CLAUDE_API_MODELS, CLAUDE_FAST_MODELS, CLAUDE_MODELS, DEFAULT_EXTENSION_SETTINGS, isClaudeApiModel, isClaudeModel, type ExtensionSettings } from '../../utils/settings-model';
 import { isDeletableJob, renderJobHistory } from './render/job-history';
 import { renderLanguagePicker } from './render/language-picker';
 import { shortcutHelpHtml } from './render/shortcuts';
@@ -111,6 +110,7 @@ const {
   sourceLanguageList,
   targetLanguageList,
   generationAiPicker,
+  generationTranscriptionPicker,
   overlayVisibleInput,
   overlayAttachedToVideoInput,
   showRomanizationInput,
@@ -134,12 +134,19 @@ const {
   progressCopy,
   jobsList,
   jobsError,
+  openProviderSettingsButton,
+  refreshProviderSettingsButton,
+  providerSettingsSummary,
+  instanceSettingsStatus,
+  backendUrlValue,
   settingsLanguageSummary,
   shortcutHelpList,
   screenHead,
   screenTitle,
   languageSummary,
-  aiSummary,
+  aiInitialSummary,
+  aiRefinementSummary,
+  watchTranscriptionSummary,
   trackButton,
   trackPair,
   trackModel,
@@ -170,6 +177,7 @@ const {
   history: historyView,
   sheetLanguages,
   sheetAi,
+  sheetTranscription,
   sheetLyricsAi,
 } = getPanelDom();
 
@@ -187,7 +195,12 @@ hydrateIcons(document);
 let appliedInterfaceLocale = interfaceLocale();
 const sheets = bindSheets(document, scroll);
 const toast = bindToast(toastElement);
-const sheetsByName: Record<string, HTMLElement> = { languages: sheetLanguages, ai: sheetAi, 'lyrics-ai': sheetLyricsAi };
+const sheetsByName: Record<string, HTMLElement> = {
+  languages: sheetLanguages,
+  ai: sheetAi,
+  transcription: sheetTranscription,
+  'lyrics-ai': sheetLyricsAi,
+};
 /* Jobs waiting out their undo window. The panel hides them right away. */
 const pendingDeletes = new Set<string>();
 let settling: Promise<unknown> = Promise.resolve();
@@ -363,15 +376,16 @@ sourceLanguageSearchInput.addEventListener('input', handleSourceLanguageSearch);
 targetLanguageSearchInput.addEventListener('input', handleTargetLanguageSearch);
 sourceLanguageList.addEventListener('click', handleSourceLanguageClick);
 targetLanguageList.addEventListener('click', handleTargetLanguageClick);
-const openSettingsTab = (): void => {
-  sheets.closeAll();
-  showTab(tabButtons, panels, 'settings');
-  scroll.scrollTop = 0;
+const openProviderSettingsPage = (): void => {
+  const url = backendSettingsUrl(latestState?.backendUrl ?? DEFAULT_BACKEND_API_BASE_URL);
+  void browser.tabs.create({ url });
 };
+openProviderSettingsButton.addEventListener('click', openProviderSettingsPage);
+refreshProviderSettingsButton.addEventListener('click', () => void refreshBackendState());
 const lyricsAiOptions = bindLyricsAiOptions(document.querySelector<HTMLElement>('[data-lyrics-ai-options]')!, () => {
   lyricsReplaceConfirm = false;
   renderLyricsEditState();
-}, openSettingsTab);
+}, openProviderSettingsPage);
 const savedGenerations = bindSavedGenerations({
   button: trackButton,
   pairLabel: trackPair,
@@ -388,11 +402,22 @@ const savedGenerations = bindSavedGenerations({
   hiddenJobIds: () => pendingDeletes,
 });
 
-const generationAi = bindAiPicker(generationAiPicker, {
-  radioName: 'generationAiProvider',
-  mode: 'generate',
-  showTranscription: true,
-  onChange(next) {
+const generationAi = bindGenerationAnalysisPicker(generationAiPicker, {
+  onInitialChange(next) {
+    const patch: Partial<ExtensionSettings> = { initialAiProvider: next.aiProvider };
+    if (next.aiProvider === 'codex') {
+      patch.initialCodexModel = next.aiModel;
+      patch.initialCodexFastMode = next.aiFastMode;
+    } else if (next.aiProvider === 'claude' && isClaudeModel(next.aiModel)) {
+      patch.initialClaudeModel = next.aiModel;
+    } else if (next.aiProvider === 'anthropic' && isClaudeApiModel(next.aiModel)) {
+      patch.initialClaudeApiModel = next.aiModel;
+      patch.initialClaudeApiFastMode = next.aiFastMode && CLAUDE_FAST_MODELS.includes(next.aiModel);
+    }
+    void updateSettings(patch);
+  },
+  onRefinementChange(next) {
+    if (next.aiProvider === 'local_fast_translator') return;
     const patch: Partial<ExtensionSettings> = { aiProvider: next.aiProvider };
     if (next.aiProvider === 'codex') {
       patch.codexModel = next.aiModel;
@@ -405,10 +430,17 @@ const generationAi = bindAiPicker(generationAiPicker, {
     }
     void updateSettings(patch);
   },
-  onTranscriptionChange(provider) {
-    void sendPanelRequest({ type: 'panel.saveInstanceSettings', patch: { transcriptionProvider: provider } }, 'settings', 'mutation');
+  onRefinementToggle(enabled) {
+    void updateSettings({ refinementEnabled: enabled });
   },
-  onOpenSettings: openSettingsTab,
+  onOpenSettings: openProviderSettingsPage,
+});
+const generationTranscription = bindTranscriptionPicker(generationTranscriptionPicker, {
+  radioName: 'generationTranscriptionProvider',
+  onChange(patch) {
+    void sendPanelRequest({ type: 'panel.saveInstanceSettings', patch }, 'settings', 'mutation');
+  },
+  onOpenSettings: openProviderSettingsPage,
 });
 overlayVisibleInput.addEventListener('change', () => void updateSettings({ overlayVisible: overlayVisibleInput.checked }));
 overlayAttachedToVideoInput.addEventListener('change', () =>
@@ -474,21 +506,6 @@ bindKnownLyrics(document, {
   },
   onDeleted: (title, restore) => toast.show({ message: t('Lyrics deleted.'), detail: title, undo: { ms: UNDO_DELETE_MS, run: restore } }),
 });
-const instanceSettings = bindInstanceSettings(document, patch => sendPanelRequest({ type: 'panel.saveInstanceSettings', patch }, 'settings', 'mutation'));
-const codexAccount = bindCodexAccount(document, async type => {
-  const response = await browser.runtime.sendMessage({ type });
-  if (response?.ok === false) throw new Error(response.error);
-  return guardCodexAccount(response);
-}, account => {
-  if (latestState) showPanelState({ ...latestState, codexAccount: account, codexAccountError: undefined });
-}, url => browser.tabs.create({ url }));
-const claudeAccount = bindClaudeAccount(document, async action => {
-  const response = await browser.runtime.sendMessage(action);
-  if (response?.ok === false) throw new Error(response.error);
-  return guardClaudeAccount(response);
-}, account => {
-  if (latestState) showPanelState({ ...latestState, claudeAccount: account, claudeAccountError: undefined });
-}, url => browser.tabs.create({ url }));
 let cueSnapshotRequest = 0;
 const transcriptView = bindTranscriptView({
   transcriptSearch,
@@ -544,6 +561,8 @@ function connectPanel(): void {
         && latestState.pageStatus.videoId === message.youtubeVideoId
       ) {
         showPanelState({ ...latestState, prefetchState: message.prefetchState });
+      } else if (message.type === 'background.instanceSettingsChanged' && latestState && message.instanceSettings) {
+        showPanelState({ ...latestState, instanceSettings: message.instanceSettings, instanceSettingsError: undefined });
       }
     });
     port.onDisconnect.addListener(() => {
@@ -1067,9 +1086,7 @@ function showPanelState(incoming: PanelState): void {
     sourceLanguageSearchInput.value = '';
   }
   savedGenerations.render(state);
-  instanceSettings.render(state);
-  codexAccount.render(state);
-  claudeAccount.render(state);
+  renderProviderSettingsSummary(state);
 
   if (previousInstanceId !== nextInstanceId) {
     correctionCancelError.hidden = true;
@@ -1358,7 +1375,7 @@ function renderGenerateNote(state: PanelState, supported: boolean): void {
     ? t("Long videos can take longer and use more provider credits. Generation is still available.") : '';
 }
 
-function currentGenerationSelection(state: PanelState): AiPickerSelection {
+function currentRefinementSelection(state: PanelState): AiPickerSelection {
   const settings = state.settings;
   switch (settings.aiProvider) {
     case 'codex':
@@ -1382,47 +1399,129 @@ function currentGenerationSelection(state: PanelState): AiPickerSelection {
   }
 }
 
+function currentInitialSelection(state: PanelState): AiPickerSelection {
+  const settings = state.settings;
+  const local = state.instanceSettings?.localFastTranslator;
+  const effectiveProvider = settings.initialAiProvider === 'auto'
+    ? (local?.configured ? 'local_fast_translator' : settings.aiProvider)
+    : settings.initialAiProvider;
+  if (effectiveProvider === 'local_fast_translator') {
+    return {
+      aiProvider: 'local_fast_translator',
+      aiModel: local?.model ?? '',
+      aiFastMode: false,
+    };
+  }
+  if (settings.initialAiProvider === 'auto') {
+    return currentRefinementSelection(state);
+  }
+  switch (effectiveProvider) {
+    case 'codex':
+      return { aiProvider: 'codex', aiModel: settings.initialCodexModel || settings.codexModel, aiFastMode: settings.initialCodexFastMode };
+    case 'claude':
+      return { aiProvider: 'claude', aiModel: settings.initialClaudeModel, aiFastMode: false };
+    case 'anthropic':
+      return {
+        aiProvider: 'anthropic',
+        aiModel: settings.initialClaudeApiModel,
+        aiFastMode: settings.initialClaudeApiFastMode && CLAUDE_FAST_MODELS.includes(settings.initialClaudeApiModel),
+      };
+    default: {
+      const providerState = state.instanceSettings?.providers[effectiveProvider];
+      return {
+        aiProvider: effectiveProvider,
+        aiModel: providerState && 'model' in providerState ? providerState.model : '',
+        aiFastMode: false,
+      };
+    }
+  }
+}
+
 function renderAiOptions(state: PanelState): void {
-  generationAi.render(state, currentGenerationSelection(state), settingsControlsDisabled);
-  const summary = generationAiLabel(state);
-  aiSummary.textContent = summary;
+  const initial = currentInitialSelection(state);
+  const refinement = currentRefinementSelection(state);
+  const refinementEnabled = state.settings.refinementEnabled;
+  const explicitSinglePassInitial = state.settings.initialAiProvider === 'codex' || state.settings.initialAiProvider === 'claude';
+  generationAi.render(state, { initial, refinement, refinementEnabled, explicitSinglePassInitial }, settingsControlsDisabled);
+  generationTranscription.render(state, settingsControlsDisabled);
+
+  const initialLabel = selectionSummaryLabel(state, initial);
+  const singlePassCli = initial.aiProvider === 'codex' || initial.aiProvider === 'claude';
+  if (singlePassCli) {
+    aiInitialSummary.textContent = initialLabel;
+    aiRefinementSummary.textContent = t('Single pass');
+  } else if (!refinementEnabled) {
+    aiInitialSummary.textContent = `${t('Initial')}: ${initialLabel}`;
+    aiRefinementSummary.textContent = `${t('Refinement')}: ${t('Off')}`;
+  } else {
+    const refinementLabel = selectionSummaryLabel(state, refinement);
+    aiInitialSummary.textContent = `${t('Initial')}: ${initialLabel}`;
+    aiRefinementSummary.textContent = `${t('Refinement')}: ${refinementLabel}`;
+  }
+
+  watchTranscriptionSummary.textContent = transcriptionSummaryLabel(state);
+
   const txProvider = state.instanceSettings?.transcriptionProvider ?? 'elevenlabs';
-  aiBilling.textContent = txProvider !== 'elevenlabs'
-    ? t('Text analysis and audio transcription use your configured providers.')
-    : state.settings.aiProvider === 'codex'
-      ? t('Text analysis uses Codex credits. Audio transcription uses your ElevenLabs API key.')
-      : state.settings.aiProvider === 'claude' ? t('Text analysis uses your Claude subscription. Audio transcription uses your ElevenLabs API key.')
-      : state.settings.aiProvider === 'anthropic' ? t('Text analysis uses your Claude API key. Audio transcription uses your ElevenLabs API key.')
-      : state.settings.aiProvider === 'openai_compatible' ? t('Text analysis and audio transcription use your configured providers.')
-      : t('Text analysis and audio transcription use your API keys.');
+  const usesLocalOnly = initial.aiProvider === 'local_fast_translator' && !refinementEnabled;
+  aiBilling.textContent = usesLocalOnly && txProvider === 'cohere_local'
+    ? t('Running locally with no cloud API billing.')
+    : txProvider !== 'elevenlabs'
+      ? t('Text analysis and audio transcription use your configured providers.')
+      : state.settings.aiProvider === 'codex'
+        ? t('Text analysis uses Codex credits. Audio transcription uses your ElevenLabs API key.')
+        : state.settings.aiProvider === 'claude' ? t('Text analysis uses your Claude subscription. Audio transcription uses your ElevenLabs API key.')
+        : state.settings.aiProvider === 'anthropic' ? t('Text analysis uses your Claude API key. Audio transcription uses your ElevenLabs API key.')
+        : state.settings.aiProvider === 'openai_compatible' ? t('Text analysis and audio transcription use your configured providers.')
+        : t('Text analysis and audio transcription use your API keys.');
 }
 
 function renderLanguagePair(settings: ExtensionSettings | null): void {
   languageSummary.textContent = settings ? `${languageLabel(settings.sourceLanguage)} → ${languageLabel(settings.targetLanguage)}` : '—';
 }
 
-/** "OpenAI API · gpt-6-luna" for the setting that the next generation will use. */
-function generationAiLabel(state: PanelState): string {
-  const settings = state.settings;
+function renderProviderSettingsSummary(state: PanelState): void {
+  backendUrlValue.textContent = state.backendUrl;
+  instanceSettingsStatus.textContent = state.instanceSettingsError ? t(state.instanceSettingsError) : '';
+  const inst = state.instanceSettings;
+  if (!inst) {
+    providerSettingsSummary.textContent = t('Configure API keys, models, subscriptions, and storage on your backend.');
+    return;
+  }
+  const analysisCount = API_PROVIDERS.filter(item => inst.providers[item.id]?.configured).length
+    + (inst.providers.claude.configured || state.claudeAccount?.connected ? 1 : 0)
+    + (state.codexAccount?.connected ? 1 : 0)
+    + (inst.localFastTranslator?.configured ? 1 : 0);
+  const txLabel = transcriptionSummaryLabel(state);
+  providerSettingsSummary.textContent = analysisCount > 0
+    ? t('{count} analysis ready · {transcription}', { count: analysisCount, transcription: txLabel })
+    : t('No analysis providers configured yet · {transcription}', { transcription: txLabel });
+}
+
+/** "Local · Qwen3-14B", "OpenAI API · gpt-6-luna", etc. */
+function selectionSummaryLabel(state: PanelState, selection: AiPickerSelection): string {
   const fast = (on: boolean): string => on ? ` · ${t('Fast mode')}` : '';
-  switch (settings.aiProvider) {
+  if (selection.aiProvider === 'local_fast_translator') {
+    const model = selection.aiModel || state.instanceSettings?.localFastTranslator?.model || '';
+    return model ? `${t('Local')} · ${model}` : t('Local fast model');
+  }
+  switch (selection.aiProvider) {
     case 'codex':
-      return settings.codexModel ? `${aiSelectionLabel('codex', settings.codexModel)}${fast(settings.codexFastMode)}` : t('Codex credits');
+      return selection.aiModel ? `${aiSelectionLabel('codex', selection.aiModel)}${fast(selection.aiFastMode)}` : t('Codex credits');
     case 'claude':
-      return aiSelectionLabel('claude', CLAUDE_MODELS[settings.claudeModel] ?? settings.claudeModel);
+      return aiSelectionLabel('claude', CLAUDE_MODELS[selection.aiModel as keyof typeof CLAUDE_MODELS] ?? selection.aiModel);
     case 'anthropic': {
-      const label = Object.hasOwn(CLAUDE_API_MODELS, settings.claudeApiModel)
-        ? CLAUDE_API_MODELS[settings.claudeApiModel as keyof typeof CLAUDE_API_MODELS]
-        : settings.claudeApiModel;
-      return `${aiSelectionLabel('anthropic', label)}${fast(settings.claudeApiFastMode && CLAUDE_FAST_MODELS.includes(settings.claudeApiModel))}`;
+      const label = Object.hasOwn(CLAUDE_API_MODELS, selection.aiModel)
+        ? CLAUDE_API_MODELS[selection.aiModel as keyof typeof CLAUDE_API_MODELS]
+        : selection.aiModel;
+      return `${aiSelectionLabel('anthropic', label)}${fast(selection.aiFastMode && CLAUDE_FAST_MODELS.includes(selection.aiModel))}`;
     }
     default: {
-      const providerState = state.instanceSettings?.providers[settings.aiProvider];
+      const providerState = state.instanceSettings?.providers[selection.aiProvider];
       const model = providerState && 'model' in providerState ? providerState.model : '';
       const customLabel = providerState && 'label' in providerState ? providerState.label : undefined;
       return model
-        ? aiSelectionLabel(settings.aiProvider, model, customLabel ?? undefined)
-        : aiSelectionLabel(settings.aiProvider, '', customLabel ?? undefined).replace(/ · $/, '');
+        ? aiSelectionLabel(selection.aiProvider, model, customLabel ?? undefined)
+        : aiSelectionLabel(selection.aiProvider, '', customLabel ?? undefined).replace(/ · $/, '');
     }
   }
 }
@@ -1761,7 +1860,15 @@ function setSettingsDisabled(disabled: boolean): void {
   overlayVisibleInput.disabled = disabled;
   overlayAttachedToVideoInput.disabled = disabled;
   settingsControlsDisabled = disabled;
-  if (latestState) generationAi.render(latestState, currentGenerationSelection(latestState), disabled);
+  if (latestState) {
+    generationAi.render(latestState, {
+      initial: currentInitialSelection(latestState),
+      refinement: currentRefinementSelection(latestState),
+      refinementEnabled: latestState.settings.refinementEnabled,
+      explicitSinglePassInitial: latestState.settings.initialAiProvider === 'codex' || latestState.settings.initialAiProvider === 'claude',
+    }, disabled);
+    generationTranscription.render(latestState, disabled);
+  }
   for (const button of settingSegments.flatMap(segment => [...segment.querySelectorAll('button')])) button.disabled = disabled;
   captionContrastInput.disabled = disabled;
   showRomanizationInput.disabled = disabled;

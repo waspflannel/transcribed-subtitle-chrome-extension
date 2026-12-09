@@ -33,6 +33,8 @@ class CreateSubtitleJobRequest extends FormRequest
             'sourceLanguage' => ['required', 'string', Rule::in(LanguageCatalog::sourceLanguageCodes())],
             'targetLanguage' => ['required', 'string', Rule::in(LanguageCatalog::targetLanguageCodes())],
             ...SubtitleModel::requestRules($this->input('aiProvider', config('ai.default')), $this->input('aiModel'), $this->input('aiFastMode')),
+            ...SubtitleModel::initialRequestRules($this->input('initialAiProvider'), $this->input('initialAiModel'), $this->input('initialAiFastMode')),
+            'refinementEnabled' => ['sometimes', 'boolean:strict'],
             'includeRomanization' => ['required', 'boolean'],
             'includeTranslation' => ['required', 'boolean'],
             'forceRegenerate' => ['sometimes', 'boolean:strict'],
@@ -92,6 +94,18 @@ class CreateSubtitleJobRequest extends FormRequest
         }
         if (array_key_exists('aiFastMode', $validated)) {
             $payload['aiFastMode'] = $validated['aiFastMode'];
+        }
+        if (isset($validated['initialAiProvider'])) {
+            $payload['initialAiProvider'] = $validated['initialAiProvider'];
+        }
+        if (isset($validated['initialAiModel'])) {
+            $payload['initialAiModel'] = $validated['initialAiModel'];
+        }
+        if (array_key_exists('initialAiFastMode', $validated)) {
+            $payload['initialAiFastMode'] = $validated['initialAiFastMode'];
+        }
+        if (array_key_exists('refinementEnabled', $validated)) {
+            $payload['refinementEnabled'] = $validated['refinementEnabled'];
         }
 
         if (array_key_exists('forceRegenerate', $validated)) {

@@ -5,6 +5,7 @@ namespace App\Services\Subtitles;
 use App\Exceptions\SubtitleProcessingException;
 use App\Models\SubtitleJob;
 use App\Services\Audio\SubtitleAudioWorkspace;
+use App\Services\LocalModelLifecycleService;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\DB;
 use Throwable;
@@ -76,6 +77,7 @@ class SubtitleJobFailureHandler
             DB::afterCommit(function () use ($runId, $current): void {
                 SubtitleAudioWorkspace::delete($runId);
                 app(SubtitleJobEventBus::class)->publish($current->public_id);
+                app(LocalModelLifecycleService::class)->handleJobFinished();
             });
 
             return $current;

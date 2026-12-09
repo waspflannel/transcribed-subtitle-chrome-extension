@@ -133,6 +133,57 @@ final class SubtitleModel
         ];
     }
 
+    /** Request rules for optional Speed 1 initialAiProvider, initialAiModel and initialAiFastMode. */
+    public static function initialRequestRules(mixed $provider, mixed $model, mixed $fastMode): array
+    {
+        $hasProvider = is_string($provider) && $provider !== '';
+        $required = in_array($provider, ['codex', 'claude'], true);
+        $allowsModel = in_array($provider, ['codex', 'claude', 'anthropic'], true);
+        $fast = in_array($provider, ['codex', 'anthropic'], true);
+
+        $modelRules = [
+            $required ? Rule::requiredIf(true) : 'sometimes',
+            Rule::prohibitedIf(! $hasProvider || ! $allowsModel),
+            'string',
+            'max:128',
+            'regex:/\A[A-Za-z0-9][A-Za-z0-9._\/:-]{0,127}\z/D',
+            function (string $attribute, mixed $value, Closure $fail): void {
+                if (is_string($value) && str_contains($value, '..')) {
+                    $fail('Invalid model identifier.');
+                }
+            },
+        ];
+
+        if ($provider === 'claude') {
+            $modelRules[] = Rule::in(ClaudeCodeService::MODELS);
+        } elseif ($provider === 'anthropic') {
+            $modelRules[] = Rule::notIn(self::SUBSCRIPTION_ALIASES);
+            if ($fastMode === true) {
+                $modelRules[] = Rule::in(self::CLAUDE_FAST_MODELS);
+            }
+        } elseif ($provider === 'codex') {
+            $modelRules[] = 'regex:/\A[A-Za-z0-9][A-Za-z0-9._-]*\z/D';
+        }
+
+        return [
+            'initialAiProvider' => ['sometimes', 'string', Rule::in(['local_fast_translator', ...self::PROVIDERS])],
+            'initialAiModel' => $modelRules,
+            'initialAiFastMode' => [
+                'sometimes',
+                'boolean:strict',
+                Rule::prohibitedIf((! $hasProvider || ! $fast) && $fastMode !== false),
+                function (string $attribute, mixed $value, Closure $fail) use ($provider, $model): void {
+                    if ($provider === 'anthropic' && $value === true && $model === null) {
+                        $configuredModel = config('ai.providers.anthropic.models.text.default');
+                        if (! is_string($configuredModel) || ! in_array($configuredModel, self::CLAUDE_FAST_MODELS, true)) {
+                            $fail('Fast mode works only with Opus 5.5, Opus 5 and Opus 4.8.');
+                        }
+                    }
+                },
+            ],
+        ];
+    }
+
     public static function forJob(SubtitleJob $job): self
     {
         return new self($job->ai_provider, $job->ai_model, (bool) $job->ai_fast_mode);

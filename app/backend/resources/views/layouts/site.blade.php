@@ -54,6 +54,11 @@
         <header class="site-header @yield('header_class', $headerClass)" id="navbar">
             <a class="brand" href="{{ \App\Support\WebsiteLocale::route('marketing.home') }}" aria-label="{{ __(':product home', ['product' => $productName]) }}">{!! strtr(e(__(':slot1:Aa:slot2: :slot3::slot4::slot5:')), [':slot1:' => '<span class="brand-mark" aria-hidden="true">', ':slot2:' => '</span>', ':slot3:' => '<span>', ':slot4:' => e($productName), ':slot5:' => '</span>']) !!}</a>
             <div class="site-actions">
+                @if (request()->routeIs('settings'))
+                    <a class="text-link" href="{{ \App\Support\WebsiteLocale::route('marketing.home') }}">{{ __('How To Use') }}</a>
+                @else
+                    <a class="text-link" href="{{ route('settings') }}">{{ __('Models & API') }}</a>
+                @endif
                 <x-locale-switcher />
             </div>
         </header>

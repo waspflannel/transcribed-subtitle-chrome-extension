@@ -124,4 +124,28 @@ describe('settings model', () => {
     expect(isAnonymousInstallId(installId)).toBe(true);
     expect(isAnonymousInstallId('user@example.com')).toBe(false);
   });
+
+  it('persists and validates two-stage initial analysis and refinement preferences', () => {
+    expect(createExtensionSettingsFromPartial({
+      initialAiProvider: 'local_fast_translator',
+      refinementEnabled: false,
+    })).toMatchObject({
+      initialAiProvider: 'local_fast_translator',
+      refinementEnabled: false,
+    });
+    expect(createExtensionSettingsFromPartial({
+      initialAiProvider: 'cerebras',
+      refinementEnabled: true,
+    })).toMatchObject({
+      initialAiProvider: 'cerebras',
+      refinementEnabled: true,
+    });
+    expect(createExtensionSettingsFromPartial({
+      initialAiProvider: 'invalid-provider' as never,
+      refinementEnabled: 'no' as never,
+    })).toMatchObject({
+      initialAiProvider: 'auto',
+      refinementEnabled: true,
+    });
+  });
 });

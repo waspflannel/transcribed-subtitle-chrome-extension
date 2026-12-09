@@ -9,6 +9,7 @@
         <p class="eyebrow">{{ __('The user guide') }}</p>
         <h1>{!! strtr(e(__('How To :slot1:Use.:slot2:')), [':slot1:' => '<span class="hl">', ':slot2:' => '</span>']) !!}</h1>
         <p>{{ __('From your first install to your next favorite song. Find the steps for every tool in the extension.') }}</p>
+        <p><a class="button button-accent" href="{{ route('settings') }}">{{ __('Configure Models & API') }}</a></p>
     </header>
 
     <div class="section guide-layout">
@@ -21,7 +22,7 @@
                     <a href="#generate-subtitles">{{ __('Generate subtitles') }}</a>
                     <a href="#transcript">{{ __('Read the transcript') }}</a>
                     <p class="eyebrow">{{ __('Make corrections') }}</p>
-                    <a href="#replace-lyrics">{{ __('Replace full lyrics') }}</a>
+                    <a href="#replace-lyrics">{{ __('Replace full lyrics & Known Lyrics') }}</a>
                     <a href="#fix-a-word">{{ __('Fix a single word') }}</a>
                     <p class="eyebrow">{{ __('Study your way') }}</p>
                     <a href="#word-cards">{{ __('Explore word cards') }}</a>
@@ -80,10 +81,9 @@
                 <h3>{{ __('Connect your instance') }}</h3>
                 <ol>
                     <li>{{ __('Open a public YouTube video or Short and select the extension’s toolbar icon. Its side panel opens beside the page.') }}</li>
-                    <li>{{ __('Open Settings, check the backend address, and save your provider keys. Follow the instance setup steps below.') }}</li>
-                    <li>{{ __('Return to Watch, choose your languages and model, then generate subtitles.') }}</li>
+                    <li>{!! strtr(e(__('Open :slot1:Models & API:slot2: on your backend (or select :slot3:Settings → Open provider settings:slot4: in the panel) and configure your transcription and analysis providers. See the instance setup steps below.')), [':slot1:' => '<a href="'.e(route('settings')).'">', ':slot2:' => '</a>', ':slot3:' => '<strong>', ':slot4:' => '</strong>']) !!}</li>
+                    <li>{!! strtr(e(__('Return to :slot1:Watch:slot2:, choose your languages, analysis, and transcription options, then generate subtitles.')), [':slot1:' => '<strong>', ':slot2:' => '</strong>']) !!}</li>
                 </ol>
-                <p class="guide-example-note">{{ __('The extension screenshots below use an example song and sample lyrics. Select an image to view it at full size.') }}</p>
             </section>
 
             <section id="generate-subtitles" aria-labelledby="generate-title">
@@ -91,46 +91,46 @@
                 <h2 id="generate-title">{{ __('Generate subtitles') }}</h2>
                 <ol>
                     <li>{!! strtr(e(__('Open your video and the extension’s :slot1:Watch:slot2: tab. Check that the video at the top of the panel is the one you want.')), [':slot1:' => '<strong>', ':slot2:' => '</strong>']) !!}</li>
-                    <li>{!! strtr(e(__('Select :slot1:Change:slot2: beside the language pair. Choose the :slot3:Video language:slot4:, or use :slot5:Auto detect:slot6: when you are unsure. Choose your :slot7:Translation language:slot8: separately.')), [':slot1:' => '<strong>', ':slot2:' => '</strong>', ':slot3:' => '<strong>', ':slot4:' => '</strong>', ':slot5:' => '<strong>', ':slot6:' => '</strong>', ':slot7:' => '<strong>', ':slot8:' => '</strong>']) !!}</li>
-                    <li>{!! strtr(e(__('Under :slot1:Layers:slot2:, choose :slot3:Translation:slot4: and, if wanted, :slot5:Romanization:slot6: (a reading in Latin letters, where available).')), [':slot1:' => '<strong>', ':slot2:' => '</strong>', ':slot3:' => '<strong>', ':slot4:' => '</strong>', ':slot5:' => '<strong>', ':slot6:' => '</strong>']) !!}</li>
-                    <li>{{ __('Choose an available OpenAI or Cerebras model for this video.') }}</li>
-                    <li>{{ __('Select Generate subtitles to start. Provider requests use your own keys.') }}</li>
-                    <li>{{ __('Follow the named progress stages. Subtitles appear on the video as they become ready. You can close the side panel while generation continues.') }}</li>
+                    <li>{!! strtr(e(__('Select :slot1:Languages:slot2:. Choose the :slot3:Video language:slot4:, or keep :slot5:Auto detect:slot6: when you are unsure. Choose your :slot7:Translation language:slot8: separately. Video language resets to Auto detect when you open a new video or reopen the panel.')), [':slot1:' => '<strong>', ':slot2:' => '</strong>', ':slot3:' => '<strong>', ':slot4:' => '</strong>', ':slot5:' => '<strong>', ':slot6:' => '</strong>', ':slot7:' => '<strong>', ':slot8:' => '</strong>']) !!}</li>
+                    <li>{!! strtr(e(__('Beside :slot1:Show:slot2:, toggle :slot3:Translation:slot4: and, if wanted, :slot5:Romanization:slot6: (a reading in Latin letters, where available).')), [':slot1:' => '<strong>', ':slot2:' => '</strong>', ':slot3:' => '<strong>', ':slot4:' => '</strong>', ':slot5:' => '<strong>', ':slot6:' => '</strong>']) !!}</li>
+                    <li>{!! strtr(e(__('Select :slot1:Analysis:slot2: to pick your analysis pipeline. Choose an :slot3:Initial analysis:slot4: provider (such as the :slot5:Local fast model:slot6: for immediate captions or a configured API provider) and optionally enable :slot7:Refine in background:slot8: to upgrade translations, readings, and tokens with a stronger model or subscription.')), [':slot1:' => '<strong>', ':slot2:' => '</strong>', ':slot3:' => '<strong>', ':slot4:' => '</strong>', ':slot5:' => '<strong>', ':slot6:' => '</strong>', ':slot7:' => '<strong>', ':slot8:' => '</strong>']) !!}</li>
+                    <li>{!! strtr(e(__('Select :slot1:Transcription:slot2: to choose your speech-to-text engine for this video: :slot3:Cohere 2 (Local):slot4: (:slot5:2.0 Nano:slot6: or :slot7:2.0:slot8:), :slot9:ElevenLabs:slot10:, or a :slot11:Whisper:slot12:-compatible endpoint.')), [':slot1:' => '<strong>', ':slot2:' => '</strong>', ':slot3:' => '<strong>', ':slot4:' => '</strong>', ':slot5:' => '<strong>', ':slot6:' => '</strong>', ':slot7:' => '<strong>', ':slot8:' => '</strong>', ':slot9:' => '<strong>', ':slot10:' => '</strong>', ':slot11:' => '<strong>', ':slot12:' => '</strong>']) !!}</li>
+                    <li>{!! strtr(e(__('Select :slot1:Generate subtitles:slot2: to start. Progress updates live as audio is transcribed and analyzed, and subtitles appear on the video as each batch finishes. You can close the side panel while generation continues.')), [':slot1:' => '<strong>', ':slot2:' => '</strong>']) !!}</li>
                 </ol>
-                <p>{{ __('Editing and interactive word cards become available once the track is complete. Every generation uses the same worker pipeline.') }}</p>
+                <p>{!! strtr(e(__('Editing and interactive word cards become available once the track is complete. When using local Cohere, enable :slot1:Settings → Preloading → Speculative preload:slot2: to pre-download audio and warm up the first chunk in the background.')), [':slot1:' => '<strong>', ':slot2:' => '</strong>']) !!}</p>
                 <aside class="guide-note">{{ __('Cancellation stops remaining work where possible. Provider requests already sent can still finish and incur provider charges.') }}</aside>
-                <p>{!! strtr(e(__('To try different languages, layers, or a model on a video with a completed track, choose :slot1:Generate again:slot2: above the transcript. Changing next-generation settings does not change an existing saved track.')), [':slot1:' => '<strong>', ':slot2:' => '</strong>']) !!}</p>
-
+                <p>{!! strtr(e(__('To try different languages, layers, analysis models, or transcribers on a video with a completed track, open :slot1:More tools (⋯) → Generate again:slot2: (or :slot3:Generate new track:slot4: in the Saved tracks menu). Changing next-generation settings does not change an existing saved track.')), [':slot1:' => '<strong>', ':slot2:' => '</strong>', ':slot3:' => '<strong>', ':slot4:' => '</strong>']) !!}</p>
             </section>
 
             <section id="transcript" aria-labelledby="transcript-title">
                 <p class="eyebrow">{{ __('03 / Watch') }}</p>
                 <h2 id="transcript-title">{{ __('Read the transcript') }}</h2>
-                <p>{{ __('After generation, Watch shows a timed transcript beside the video. The current line is highlighted as the video plays.') }}</p>
+                <p>{{ __('After generation, Watch shows a timed transcript beside the video. The current line is highlighted as the video plays, and the list stays stationary so your reading position does not jump.') }}</p>
                 <ul>
-                    <li>{!! strtr(e(__('Use :slot1:Search transcript:slot2: to find a line.')), [':slot1:' => '<strong>', ':slot2:' => '</strong>']) !!}</li>
-                    <li>{!! strtr(e(__('Select :slot1:Jump:slot2: on a line to seek the video to that point.')), [':slot1:' => '<strong>', ':slot2:' => '</strong>']) !!}</li>
-                    <li>{!! strtr(e(__('Select :slot1:Copy:slot2: to copy the line’s text.')), [':slot1:' => '<strong>', ':slot2:' => '</strong>']) !!}</li>
-                    <li>{!! strtr(e(__('Use :slot1:Generate again:slot2: or :slot3:Lyric correction:slot4: above search to open those tools. :slot5:Back to transcript:slot6: returns to the reading view.')), [':slot1:' => '<strong>', ':slot2:' => '</strong>', ':slot3:' => '<strong>', ':slot4:' => '</strong>', ':slot5:' => '<strong>', ':slot6:' => '</strong>']) !!}</li>
+                    <li>{!! strtr(e(__('Select the :slot1:Search:slot2: icon in the toolbar to filter lines by source text, romanization, or translation.')), [':slot1:' => '<strong>', ':slot2:' => '</strong>']) !!}</li>
+                    <li>{!! strtr(e(__('Click a line (or press :slot1:Enter:slot2: on a focused line) to seek the video to that point.')), [':slot1:' => '<kbd>', ':slot2:' => '</kbd>']) !!}</li>
+                    <li>{!! strtr(e(__('Hover or focus a line to reveal :slot1:Replay:slot2:, :slot3:Copy:slot4:, and :slot5:Fix a word:slot6: actions.')), [':slot1:' => '<strong>', ':slot2:' => '</strong>', ':slot3:' => '<strong>', ':slot4:' => '</strong>', ':slot5:' => '<strong>', ':slot6:' => '</strong>']) !!}</li>
+                    <li>{!! strtr(e(__('Open :slot1:More tools (⋯):slot2: for :slot3:Lyric correction:slot4:, :slot5:Known Lyrics:slot6:, :slot7:Generate again:slot8:, and :slot9:Delete this track:slot10:. Use the :slot11:Back:slot12: button to return to the transcript.')), [':slot1:' => '<strong>', ':slot2:' => '</strong>', ':slot3:' => '<strong>', ':slot4:' => '</strong>', ':slot5:' => '<strong>', ':slot6:' => '</strong>', ':slot7:' => '<strong>', ':slot8:' => '</strong>', ':slot9:' => '<strong>', ':slot10:' => '</strong>', ':slot11:' => '<strong>', ':slot12:' => '</strong>']) !!}</li>
                 </ul>
                 <p>{{ __('Translations and pronunciation readings depend on the layers available in that generation. Choosing the same video and translation language does not produce a second-language translation.') }}</p>
-
             </section>
 
             <section id="replace-lyrics" aria-labelledby="lyrics-title">
                 <p class="eyebrow">{{ __('04 / Make corrections') }}</p>
-                <h2 id="lyrics-title">{{ __('Replace full lyrics') }}</h2>
+                <h2 id="lyrics-title">{{ __('Replace full lyrics & Known Lyrics') }}</h2>
                 <p>{{ __('Use this when you have the complete lyrics for a song and want to replace its generated transcript. Start with a completed generation.') }}</p>
                 <ol>
-                    <li>{!! strtr(e(__('In :slot1:Watch:slot2:, select the track in :slot3:Saved generation:slot4:, then choose :slot5:Lyric correction:slot6:.')), [':slot1:' => '<strong>', ':slot2:' => '</strong>', ':slot3:' => '<strong>', ':slot4:' => '</strong>', ':slot5:' => '<strong>', ':slot6:' => '</strong>']) !!}</li>
-                    <li>{!! strtr(e(__('Paste the complete lyrics for this exact version of the song, in order. Include every repeated verse and chorus. Remove section tags such as :slot1:, :slot2:, and :slot3:; paste only the words that are sung.')), [':slot1:' => '<code>[Verse]</code>', ':slot2:' => '<code>[Chorus]</code>', ':slot3:' => '<code>[Bridge]</code>']) !!}</li>
+                    <li>{!! strtr(e(__('In :slot1:Watch:slot2:, choose the track from the :slot3:Saved tracks:slot4: button at the top left of the transcript, then open :slot5:More tools (⋯) → Lyric correction:slot6:.')), [':slot1:' => '<strong>', ':slot2:' => '</strong>', ':slot3:' => '<strong>', ':slot4:' => '</strong>', ':slot5:' => '<strong>', ':slot6:' => '</strong>']) !!}</li>
+                    <li>{!! strtr(e(__('Paste the complete lyrics for this exact version of the song, in order, or select :slot1:Known Lyrics:slot2: to load a saved song. Include every repeated verse and chorus. Remove section tags such as :slot3:, :slot4:, and :slot5:; paste only the words that are sung.')), [':slot1:' => '<strong>', ':slot2:' => '</strong>', ':slot3:' => '<code>[Verse]</code>', ':slot4:' => '<code>[Chorus]</code>', ':slot5:' => '<code>[Bridge]</code>']) !!}</li>
+                    <li>{!! strtr(e(__('Optionally open the :slot1:AI:slot2: row to choose another provider, model, or Fast mode for this replacement. By default it uses the generation’s saved AI settings.')), [':slot1:' => '<strong>', ':slot2:' => '</strong>']) !!}</li>
                     <li>{!! strtr(e(__('Keep the text within the displayed 25,000-character limit. Choose :slot1:Continue:slot2: and review the full-track replacement notice.')), [':slot1:' => '<strong>', ':slot2:' => '</strong>']) !!}</li>
-                    <li>{!! strtr(e(__('Select :slot1:Replace entire track:slot2: to confirm. The compact status strip shows progress; choose :slot3:View progress:slot4: for the stages or :slot5:Cancel replacement:slot6: while it is running.')), [':slot1:' => '<strong>', ':slot2:' => '</strong>', ':slot3:' => '<strong>', ':slot4:' => '</strong>', ':slot5:' => '<strong>', ':slot6:' => '</strong>']) !!}</li>
+                    <li>{!! strtr(e(__('Select :slot1:Replace entire track:slot2: to confirm. Your existing subtitles stay active while replacement runs; choose :slot3:View progress:slot4: for the stages or :slot5:Cancel replacement:slot6: while it is running.')), [':slot1:' => '<strong>', ':slot2:' => '</strong>', ':slot3:' => '<strong>', ':slot4:' => '</strong>', ':slot5:' => '<strong>', ':slot6:' => '</strong>']) !!}</li>
                     <li>{{ __('When replacement finishes, play several lines to check the wording and timing. Translations, enabled pronunciation readings, and word data are rebuilt with the corrected text.') }}</li>
                 </ol>
                 <aside class="guide-note">{!! strtr(e(__(':slot1:This replaces the entire track.:slot2: It fits your lyrics to existing timing; it does not fetch lyrics, merge a partial verse, or create new timing from the audio. Keep a copy of text you need to preserve: a completed replacement has no undo.')), [':slot1:' => '<strong>', ':slot2:' => '</strong>']) !!}</aside>
-                <p>{{ __('Full lyrics correction uses the generation’s saved model. Incomplete or wrong lyrics can put words at the wrong times. Generate again to start from the audio.') }}</p>
 
+                <h3>{{ __('Known Lyrics') }}</h3>
+                <p>{!! strtr(e(__('Open :slot1:More tools (⋯) → Known Lyrics:slot2: (or select :slot3:Known Lyrics:slot4: inside Lyric correction) to save song titles and lyrics locally in this browser. Saved entries include :slot5:Use in correction:slot6:, :slot7:Copy:slot8:, and :slot9:Delete:slot10: with a brief Undo option. Entries stay in your browser profile and are not synced to the backend.')), [':slot1:' => '<strong>', ':slot2:' => '</strong>', ':slot3:' => '<strong>', ':slot4:' => '</strong>', ':slot5:' => '<strong>', ':slot6:' => '</strong>', ':slot7:' => '<strong>', ':slot8:' => '</strong>', ':slot9:' => '<strong>', ':slot10:' => '</strong>']) !!}</p>
             </section>
 
             <section id="fix-a-word" aria-labelledby="word-fix-title">
@@ -139,12 +139,11 @@
                 <p>{{ __('For a small mistake, edit one word in a completed transcript instead of replacing the full lyrics.') }}</p>
                 <ol>
                     <li>{!! strtr(e(__('Find the line in :slot1:Watch:slot2:, using transcript search if needed.')), [':slot1:' => '<strong>', ':slot2:' => '</strong>']) !!}</li>
-                    <li>{!! strtr(e(__('Select :slot1:Edit:slot2: on that line, then select the word you want to correct.')), [':slot1:' => '<strong>', ':slot2:' => '</strong>']) !!}</li>
+                    <li>{!! strtr(e(__('Hover or focus that line, select :slot1:Fix a word:slot2: (the pencil icon), then select the word you want to correct.')), [':slot1:' => '<strong>', ':slot2:' => '</strong>']) !!}</li>
                     <li>{!! strtr(e(__('Enter the replacement in :slot1:Correct word:slot2: and choose :slot3:Save correction:slot4:. Use :slot5:Cancel:slot6: to discard an unsaved edit.')), [':slot1:' => '<strong>', ':slot2:' => '</strong>', ':slot3:' => '<strong>', ':slot4:' => '</strong>', ':slot5:' => '<strong>', ':slot6:' => '</strong>']) !!}</li>
-                    <li>{!! strtr(e(__('Wait for the update, then check the line. Select :slot1:Done:slot2: to leave word selection.')), [':slot1:' => '<strong>', ':slot2:' => '</strong>']) !!}</li>
+                    <li>{!! strtr(e(__('Wait for the update, then check the line. Select :slot1:Done:slot2: (the checkmark icon) to leave word selection.')), [':slot1:' => '<strong>', ':slot2:' => '</strong>']) !!}</li>
                 </ol>
                 <p>{{ __('The correction keeps the line’s timing and refreshes its translation, enabled pronunciation readings, and word cards. Wait for generation or a lyrics replacement to finish before making another correction.') }}</p>
-
             </section>
 
             <section id="word-cards" aria-labelledby="cards-title">
@@ -152,37 +151,36 @@
                 <h2 id="cards-title">{{ __('Explore word cards') }}</h2>
                 <ol>
                     <li>{{ __('Play a completed track and move over a word in the subtitles on the video to preview the available word information.') }}</li>
-                    <li>{{ __('Click the word to pin its detail card. New details may take a moment to load the first time you request them.') }}</li>
+                    <li>{{ __('Click the word to pin its detail card. Word cards load on demand, so new details may take a moment the first time you request them.') }}</li>
                     <li>{{ __('Read the meaning, pronunciation, and usage information available for that word in its sentence. Click another word to explore it.') }}</li>
                 </ol>
-                <p>{!! strtr(e(__('In :slot1:Study → Active recall:slot2:, enable :slot3:Pause video on word hover:slot4: if you want time to read. Word cards explain the current video’s words; saved vocabulary and spaced-repetition review are not currently available.')), [':slot1:' => '<strong>', ':slot2:' => '</strong>', ':slot3:' => '<strong>', ':slot4:' => '</strong>']) !!}</p>
-                {{-- Word-card screenshots or video go here. --}}
+                <p>{!! strtr(e(__('In :slot1:Settings → Study:slot2:, enable :slot3:Pause video on word hover:slot4: if you want time to read. Word cards explain the current video’s words; saved vocabulary and spaced-repetition review are not currently available.')), [':slot1:' => '<strong>', ':slot2:' => '</strong>', ':slot3:' => '<strong>', ':slot4:' => '</strong>']) !!}</p>
             </section>
 
             <section id="study-tools" aria-labelledby="study-title">
                 <p class="eyebrow">{{ __('07 / Study') }}</p>
                 <h2 id="study-title">{{ __('Display & study tools') }}</h2>
-                <h3>{{ __('Place and style the subtitles') }}</h3>
-                <p>{!! strtr(e(__('Open :slot1:Study → Caption display:slot2:. Use :slot3:Show overlay:slot4: to show or hide the subtitles on the video. Choose :slot5:Bottom:slot6:, :slot7:Top:slot8:, or :slot9:Compact:slot10: under Position, then adjust :slot11:Caption size:slot12:, :slot13:Density:slot14:, and :slot15:Contrast:slot16:. :slot17:Word gloss:slot18: controls available short word meanings.')), [':slot1:' => '<strong>', ':slot2:' => '</strong>', ':slot3:' => '<strong>', ':slot4:' => '</strong>', ':slot5:' => '<strong>', ':slot6:' => '</strong>', ':slot7:' => '<strong>', ':slot8:' => '</strong>', ':slot9:' => '<strong>', ':slot10:' => '</strong>', ':slot11:' => '<strong>', ':slot12:' => '</strong>', ':slot13:' => '<strong>', ':slot14:' => '</strong>', ':slot15:' => '<strong>', ':slot16:' => '</strong>', ':slot17:' => '<strong>', ':slot18:' => '</strong>']) !!}</p>
-                <p>{!! strtr(e(__('To move subtitles freely, uncheck :slot1:Attach subtitles to video:slot2: and drag the :slot3:Move subtitles:slot4: handle. You can also focus the handle and use the arrow keys; hold Shift for larger steps. Check attachment again to return to the selected position. The free position lasts while the overlay is open.')), [':slot1:' => '<strong>', ':slot2:' => '</strong>', ':slot3:' => '<strong>', ':slot4:' => '</strong>']) !!}</p>
-
-                <h3>{{ __('Adjust timing') }}</h3>
-                <p>{!! strtr(e(__('If the subtitles appear too early or late, adjust :slot1:Timing:slot2: with the slider or seconds field. The range is −10 to +10 seconds in 0.1-second steps. Use :slot3:Reset:slot4: to return to zero. This changes playback display timing, not the words or the stored cue timings.')), [':slot1:' => '<strong>', ':slot2:' => '</strong>', ':slot3:' => '<strong>', ':slot4:' => '</strong>']) !!}</p>
-
 
                 <h3>{{ __('Practice listening before reading') }}</h3>
-                <p>{!! strtr(e(__('Under :slot1:Active recall:slot2:, turn on :slot3:Blur source words:slot4:, :slot5:Blur romanization:slot6:, or :slot7:Blur translation:slot8:. Hover or focus the part you want to reveal when you need a hint. Source-word reveals include that word’s reading when available; the full reading and translation can be revealed separately.')), [':slot1:' => '<strong>', ':slot2:' => '</strong>', ':slot3:' => '<strong>', ':slot4:' => '</strong>', ':slot5:' => '<strong>', ':slot6:' => '</strong>', ':slot7:' => '<strong>', ':slot8:' => '</strong>']) !!}</p>
-                <p>{!! strtr(e(__('Enable :slot1:Pause video on word hover:slot2: to pause while inspecting a word. These are display preferences; they do not start another generation.')), [':slot1:' => '<strong>', ':slot2:' => '</strong>']) !!}</p>
+                <p>{!! strtr(e(__('In the study bar above the :slot1:Watch:slot2: transcript, toggle the :slot3:Blur:slot4: chips for :slot5:Words:slot6:, :slot7:Romaji:slot8:, or :slot9:Translation:slot10:. Hover or focus the part you want to reveal when you need a hint. Source-word reveals include that word’s reading when available; the full reading and translation can be revealed separately.')), [':slot1:' => '<strong>', ':slot2:' => '</strong>', ':slot3:' => '<strong>', ':slot4:' => '</strong>', ':slot5:' => '<strong>', ':slot6:' => '</strong>', ':slot7:' => '<strong>', ':slot8:' => '</strong>', ':slot9:' => '<strong>', ':slot10:' => '</strong>']) !!}</p>
+                <p>{!! strtr(e(__('In :slot1:Settings → Study:slot2:, enable :slot3:Pause video on word hover:slot4: to pause while inspecting a word. These are display preferences; they do not start another generation.')), [':slot1:' => '<strong>', ':slot2:' => '</strong>', ':slot3:' => '<strong>', ':slot4:' => '</strong>']) !!}</p>
 
+                <h3>{{ __('Adjust timing') }}</h3>
+                <p>{!! strtr(e(__('If the subtitles appear too early or late, select the :slot1:Timing:slot2: chip in the Watch study bar and adjust the slider or seconds field. The range is −10 to +10 seconds in 0.1-second steps. Use :slot3:Reset:slot4: to return to zero. This changes playback display timing, not the words or the stored cue timings.')), [':slot1:' => '<strong>', ':slot2:' => '</strong>', ':slot3:' => '<strong>', ':slot4:' => '</strong>']) !!}</p>
 
-                <h3>{{ __('Reset this device') }}</h3>
-                <p>{{ __('Clear local state resets browser settings and remembered tracks. It does not delete saved generations or provider keys from your instance.') }}</p>
+                <h3>{{ __('Place and style the subtitles') }}</h3>
+                <p>{!! strtr(e(__('Open :slot1:Settings → Captions on the video:slot2:. Use :slot3:Show overlay:slot4: to show or hide the subtitles on the video. Choose :slot5:Bottom:slot6:, :slot7:Top:slot8:, or :slot9:Compact:slot10: under Position, then adjust :slot11:Caption size:slot12:, :slot13:Density:slot14:, :slot15:High contrast:slot16:, and :slot17:Word gloss:slot18:.')), [':slot1:' => '<strong>', ':slot2:' => '</strong>', ':slot3:' => '<strong>', ':slot4:' => '</strong>', ':slot5:' => '<strong>', ':slot6:' => '</strong>', ':slot7:' => '<strong>', ':slot8:' => '</strong>', ':slot9:' => '<strong>', ':slot10:' => '</strong>', ':slot11:' => '<strong>', ':slot12:' => '</strong>', ':slot13:' => '<strong>', ':slot14:' => '</strong>', ':slot15:' => '<strong>', ':slot16:' => '</strong>', ':slot17:' => '<strong>', ':slot18:' => '</strong>']) !!}</p>
+                <p>{!! strtr(e(__('To move subtitles freely, uncheck :slot1:Attach subtitles to video:slot2: and drag the :slot3:Move subtitles:slot4: handle. You can also focus the handle and use the arrow keys; hold Shift for larger steps. Check attachment again to return to the selected position. The free position lasts while the overlay is open.')), [':slot1:' => '<strong>', ':slot2:' => '</strong>', ':slot3:' => '<strong>', ':slot4:' => '</strong>']) !!}</p>
+
+                <h3>{{ __('Interface language & reset') }}</h3>
+                <p>{!! strtr(e(__('Open :slot1:Settings → Language:slot2: to choose the panel’s :slot3:Interface language:slot4: or change your default :slot5:Language defaults:slot6:.')), [':slot1:' => '<strong>', ':slot2:' => '</strong>', ':slot3:' => '<strong>', ':slot4:' => '</strong>', ':slot5:' => '<strong>', ':slot6:' => '</strong>']) !!}</p>
+                <p>{!! strtr(e(__('Under :slot1:Settings → This device:slot2:, :slot3:Clear local state:slot4: resets browser settings, remembered tracks, and Known Lyrics. It does not delete saved generations or provider keys from your instance.')), [':slot1:' => '<strong>', ':slot2:' => '</strong>', ':slot3:' => '<strong>', ':slot4:' => '</strong>']) !!}</p>
             </section>
 
             <section id="keyboard-shortcuts" aria-labelledby="shortcuts-title">
                 <p class="eyebrow">{{ __('08 / Keep watching') }}</p>
                 <h2 id="shortcuts-title">{{ __('Keyboard shortcuts') }}</h2>
-                <p>{!! strtr(e(__('Enable :slot1:Study → Keyboard shortcuts → Shortcuts enabled:slot2:. Use these while the YouTube page has focus. Shortcuts do not run while you are typing in an input or editing text. On Mac, Alt is the Option key.')), [':slot1:' => '<strong>', ':slot2:' => '</strong>']) !!}</p>
+                <p>{!! strtr(e(__('Enable :slot1:Settings → Study → Shortcuts enabled:slot2:. Use these while the YouTube page has focus. Shortcuts do not run while you are typing in an input or editing text. On Mac, Alt is the Option key.')), [':slot1:' => '<strong>', ':slot2:' => '</strong>']) !!}</p>
                 <table class="guide-shortcuts">
                     <caption>{{ __('Shortcuts for the current video') }}</caption>
                     <thead><tr><th scope="col">{{ __('Shortcut') }}</th><th scope="col">{{ __('Action') }}</th></tr></thead>
@@ -202,28 +200,31 @@
             <section id="saved-generations" aria-labelledby="saved-title">
                 <p class="eyebrow">{{ __('09 / Come back to a video') }}</p>
                 <h2 id="saved-title">{{ __('Saved generations & history') }}</h2>
-                <p>{!! strtr(e(__('Use :slot1:Saved generation:slot2: at the top of the transcript to switch between completed tracks for the current video. The language pair and model help identify each one. Switching updates the transcript and video subtitles without generating again.')), [':slot1:' => '<strong>', ':slot2:' => '</strong>']) !!}</p>
+                <p>{!! strtr(e(__('Use the :slot1:Saved tracks:slot2: button at the top left of the transcript to switch between completed tracks for the current video. The language pair and model help identify each one. Switching updates the transcript and video subtitles without generating again.')), [':slot1:' => '<strong>', ':slot2:' => '</strong>']) !!}</p>
                 <ul>
                     <li>{!! strtr(e(__(':slot1:Refresh saved generations:slot2: checks for the latest available tracks. Switching and deletion wait while generation or a lyrics change is active.')), [':slot1:' => '<strong>', ':slot2:' => '</strong>']) !!}</li>
-                    <li>{!! strtr(e(__(':slot1:Delete selected generation:slot2: in the dropdown removes that generation and its stored track after confirmation. It switches to another available track, or returns to setup if none remain.')), [':slot1:' => '<strong>', ':slot2:' => '</strong>']) !!}</li>
-                    <li>{!! strtr(e(__('The :slot1:History:slot2: tab lists your latest 25 jobs, grouped into Videos and Shorts. Use :slot3:Open video:slot4: to return to YouTube. Available completed generations are recovered for that video.')), [':slot1:' => '<strong>', ':slot2:' => '</strong>', ':slot3:' => '<strong>', ':slot4:' => '</strong>']) !!}</li>
-                    <li>{{ __('For a failed job, open the video, review Watch settings, and choose Generate. The failed job’s options are not automatically restored.') }}</li>
-                    <li>{{ __('Select Generate subtitles to start. Provider requests use your own keys.') }}</li>
+                    <li>{!! strtr(e(__('Delete a track in one click from the :slot1:Saved tracks:slot2: menu, :slot3:More tools (⋯) → Delete this track:slot4:, or the :slot5:History:slot6: tab. A brief :slot7:Undo:slot8: toast appears in the bottom dock before deletion commits.')), [':slot1:' => '<strong>', ':slot2:' => '</strong>', ':slot3:' => '<strong>', ':slot4:' => '</strong>', ':slot5:' => '<strong>', ':slot6:' => '</strong>', ':slot7:' => '<strong>', ':slot8:' => '</strong>']) !!}</li>
+                    <li>{!! strtr(e(__('The :slot1:History:slot2: tab lists your latest 25 jobs, grouped into Videos and Shorts. Use :slot3:Open video:slot4: to return to YouTube, :slot5:Cancel:slot6: for running jobs, or :slot7:Select:slot8: to bulk-delete completed tracks.')), [':slot1:' => '<strong>', ':slot2:' => '</strong>', ':slot3:' => '<strong>', ':slot4:' => '</strong>', ':slot5:' => '<strong>', ':slot6:' => '</strong>', ':slot7:' => '<strong>', ':slot8:' => '</strong>']) !!}</li>
+                    <li>{{ __('For a failed job, open the video, review Watch settings, and choose Generate subtitles. The failed job’s options are not automatically restored.') }}</li>
                 </ul>
-                <p>{{ __('Saved generations stay on your instance until you delete them or their configured retention period expires.') }}</p>
-                <p>{{ __('Delete saved generations from the extension’s History view. If a deleted track is still visible on an open YouTube page, refresh the page.') }}</p>
+                <p>{{ __('Saved generations stay on your instance until you delete them or their configured retention period expires. If a deleted track is still visible on an open YouTube page, refresh the page.') }}</p>
             </section>
 
             <section id="setup" aria-labelledby="setup-title">
-                <p class="eyebrow">{{ __('Your computer or server') }}</p>
+                <p class="eyebrow">{{ __('10 / Your computer or server') }}</p>
                 <h2 id="setup-title">{{ __('Set up your instance') }}</h2>
                 <ol>
-                    <li>{{ __('Follow the source repository’s setup instructions to start the backend, database, Redis and subtitle workers on your computer or private server.') }}</li>
-                    <li>{{ __('Build the extension with your backend address as described in the source repository. Settings shows the configured address. Use localhost for your computer or HTTPS for a private server.') }}</li>
-                    <li>{{ __('Save an ElevenLabs key for transcription and an OpenAI or Cerebras key for analysis.') }}</li>
-                    <li>{{ __('Choose how long to keep saved tracks. Leave retention blank to keep them until you delete them. A number applies to existing and future tracks from their original generation date.') }}</li>
+                    <li>{{ __('Start the backend using the Windows desktop app or follow the source repository’s setup instructions to run Laravel, PostgreSQL, Redis, and subtitle workers (plus optional local Cohere ASR or local fast translation sidecars).') }}</li>
+                    <li>{!! strtr(e(__('Build the extension with your backend address as described in the source repository. :slot1:Settings → Backend address:slot2: shows the configured URL. Use localhost for your computer or HTTPS for a private server.')), [':slot1:' => '<strong>', ':slot2:' => '</strong>']) !!}</li>
+                    <li>{!! strtr(e(__('Open :slot1:Models & API:slot2: on your backend (or select :slot3:Settings → Open provider settings:slot4: in the extension) to configure transcription and analysis providers.')), [':slot1:' => '<a href="'.e(route('settings')).'">', ':slot2:' => '</a>', ':slot3:' => '<strong>', ':slot4:' => '</strong>']) !!}
+                        <ul>
+                            <li>{!! strtr(e(__(':slot1:Audio transcription:slot2: — pick :slot3:Cohere 2 (Local):slot4:, add an :slot5:ElevenLabs:slot6: key, or add an OpenAI :slot7:Whisper:slot8: / local Whisper-compatible endpoint.')), [':slot1:' => '<strong>', ':slot2:' => '</strong>', ':slot3:' => '<strong>', ':slot4:' => '</strong>', ':slot5:' => '<strong>', ':slot6:' => '</strong>', ':slot7:' => '<strong>', ':slot8:' => '</strong>']) !!}</li>
+                            <li>{!! strtr(e(__(':slot1:Text analysis:slot2: — add API keys for :slot3:OpenAI:slot4:, :slot5:Claude API:slot6:, :slot7:Google Gemini:slot8:, :slot9:OpenRouter:slot10:, :slot11:Cerebras:slot12:, :slot13:Groq:slot14:, :slot15:DeepSeek:slot16:, :slot17:Mistral:slot18:, :slot19:xAI:slot20:, or a :slot21:Custom (OpenAI-compatible):slot22: server; sign in with a :slot23:Claude subscription:slot24: or :slot25:Codex:slot26:; or run the :slot27:Local fast model:slot28:.')), [':slot1:' => '<strong>', ':slot2:' => '</strong>', ':slot3:' => '<strong>', ':slot4:' => '</strong>', ':slot5:' => '<strong>', ':slot6:' => '</strong>', ':slot7:' => '<strong>', ':slot8:' => '</strong>', ':slot9:' => '<strong>', ':slot10:' => '</strong>', ':slot11:' => '<strong>', ':slot12:' => '</strong>', ':slot13:' => '<strong>', ':slot14:' => '</strong>', ':slot15:' => '<strong>', ':slot16:' => '</strong>', ':slot17:' => '<strong>', ':slot18:' => '</strong>', ':slot19:' => '<strong>', ':slot20:' => '</strong>', ':slot21:' => '<strong>', ':slot22:' => '</strong>', ':slot23:' => '<strong>', ':slot24:' => '</strong>', ':slot25:' => '<strong>', ':slot26:' => '</strong>', ':slot27:' => '<strong>', ':slot28:' => '</strong>']) !!}</li>
+                        </ul>
+                    </li>
+                    <li>{!! strtr(e(__('Under :slot1:Saved track retention:slot2: on the same page, choose how long to keep saved tracks. Leave retention blank to keep them until you delete them. A number applies to existing and future tracks from their original generation date.')), [':slot1:' => '<strong>', ':slot2:' => '</strong>']) !!}</li>
                 </ol>
-                <p>{{ __('Provider keys are encrypted on your instance. The extension clears key inputs after saving. A blank key field keeps the existing key; use Clear to remove one.') }}</p>
+                <p>{{ __('Provider keys are encrypted on your instance. Key inputs clear after saving; leaving a key blank keeps the existing key, and Remove deletes it. Local loopback endpoints can omit an API key.') }}</p>
                 <p>{{ __('Everyone who can reach your instance shares its provider keys and saved generations. Keep it on your computer or a trusted private network.') }}</p>
             </section>
 
@@ -232,9 +233,9 @@
                 <h2 id="help-title">{{ __('Troubleshooting') }}</h2>
                 <dl class="guide-help">
                     <div><dt>{{ __('The panel says “No video here”') }}</dt><dd>{{ __('Switch to a public YouTube video or Short in the same window. After installing or updating, refresh the page and reopen the panel.') }}</dd></div>
-                    <div><dt>{{ __('I cannot start generation') }}</dt><dd>{{ __('Check your backend connection and provider keys in Settings. Make sure the backend workers are running.') }}</dd></div>
-                    <div><dt>{{ __('I cannot see subtitles') }}</dt><dd>{{ __('Check Study → Show overlay, play a part of the video with speech, and confirm the selected saved generation. Use Refresh saved generations if needed.') }}</dd></div>
-                    <div><dt>{{ __('Fix a single word') }}</dt><dd>{{ __('Yes. Choose Edit on a transcript line, select a word, and enter the correction. The app refreshes that line’s learning data while keeping its timing. Your configured provider handles the request.') }}</dd></div>
+                    <div><dt>{{ __('I cannot start generation') }}</dt><dd>{!! strtr(e(__('Open :slot1:Models & API:slot2: to verify your transcription engine and analysis providers, then select :slot3:Refresh:slot4: in extension Settings. Make sure the backend workers are running.')), [':slot1:' => '<a href="'.e(route('settings')).'">', ':slot2:' => '</a>', ':slot3:' => '<strong>', ':slot4:' => '</strong>']) !!}</dd></div>
+                    <div><dt>{{ __('Local Cohere or fast model shows offline') }}</dt><dd>{{ __('Start the local Cohere ASR sidecar or local fast translation server on your backend machine, or switch to a cloud provider in Watch → Transcription or Watch → Analysis. Local Cohere supports 14 native languages; choose ElevenLabs or Whisper for other languages.') }}</dd></div>
+                    <div><dt>{{ __('I cannot see subtitles') }}</dt><dd>{!! strtr(e(__('Check :slot1:Settings → Captions on the video → Show overlay:slot2:, play a part of the video with speech, and confirm the selected track in the :slot3:Saved tracks:slot4: menu. Use :slot5:Refresh saved generations:slot6: if needed.')), [':slot1:' => '<strong>', ':slot2:' => '</strong>', ':slot3:' => '<strong>', ':slot4:' => '</strong>', ':slot5:' => '<strong>', ':slot6:' => '</strong>']) !!}</dd></div>
                     <div><dt>{{ __('Something failed or looks broken') }}</dt><dd>{{ __('Include the job ID, error code and steps to reproduce when reporting an issue. Do not share provider keys or private transcripts.') }}</dd></div>
                 </dl>
             </section>

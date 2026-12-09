@@ -4,6 +4,7 @@ use App\Http\Controllers\Api\ClaudeAccountController;
 use App\Http\Controllers\Api\CodexAccountController;
 use App\Http\Controllers\Api\InstanceSettingsController;
 use App\Http\Controllers\Api\LearningTokenController;
+use App\Http\Controllers\Api\LocalModelLifecycleController;
 use App\Http\Controllers\Api\SubtitleJobController;
 use App\Http\Middleware\RequireExtensionInstallId;
 use Illuminate\Support\Facades\Route;
@@ -15,6 +16,8 @@ Route::prefix('v1')
     ->group(function (): void {
         Route::get('/settings', [InstanceSettingsController::class, 'show']);
         Route::put('/settings', [InstanceSettingsController::class, 'update']);
+        Route::post('/local-models/sync', [LocalModelLifecycleController::class, 'sync'])
+            ->name('local-models.sync');
 
         Route::get('/codex', [CodexAccountController::class, 'show']);
         Route::post('/codex/login', [CodexAccountController::class, 'login'])

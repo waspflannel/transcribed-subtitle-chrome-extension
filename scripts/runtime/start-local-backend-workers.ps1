@@ -234,13 +234,17 @@ function Stop-DockerBackendServer {
 function Start-DockerBackendServer {
     $previousBackendPort = $env:SUBTITLE_BACKEND_PORT
     $previousAsrPort = $env:COHERE_ASR_PORT
+    $previousLocalTranslatorPort = $env:SUBTITLE_LOCAL_FAST_TRANSLATION_PORT
+    $resolvedLocalTranslatorPort = (Resolve-LocalFastTranslatorConfig).Port
     try {
         $env:SUBTITLE_BACKEND_PORT = "$Port"
         $env:COHERE_ASR_PORT = "$LocalAsrPort"
+        $env:SUBTITLE_LOCAL_FAST_TRANSLATION_PORT = "$resolvedLocalTranslatorPort"
         Invoke-DockerCompose -ComposeArgs @("up", "-d", "--wait", "--force-recreate", "backend")
     } finally {
         $env:SUBTITLE_BACKEND_PORT = $previousBackendPort
         $env:COHERE_ASR_PORT = $previousAsrPort
+        $env:SUBTITLE_LOCAL_FAST_TRANSLATION_PORT = $previousLocalTranslatorPort
     }
 
     return [pscustomobject]@{
@@ -329,13 +333,23 @@ function Start-LocalAsrServer {
     $prevModel = $env:SUBTITLE_COHERE_MODEL
     $prevModelDir = $env:SUBTITLE_COHERE_MODEL_DIR
     $prevPreload = $env:COHERE_ASR_PRELOAD
+    $prevIdleUnload = $env:COHERE_ASR_IDLE_UNLOAD_SECONDS
     $prevTempDir = $env:SUBTITLE_AUDIO_TEMP_DIR
+    $resolvedPreload = Get-BackendEnvValue -Key 'COHERE_ASR_PRELOAD'
+    if (-not $resolvedPreload) {
+        $resolvedPreload = "false"
+    }
+    $resolvedIdleUnload = Get-BackendEnvValue -Key 'COHERE_ASR_IDLE_UNLOAD_SECONDS'
+    if (-not $resolvedIdleUnload) {
+        $resolvedIdleUnload = "600"
+    }
     $args = @("-m", "uvicorn", "cohere_asr.server:app", "--host", "127.0.0.1", "--port", "$LocalAsrPort", "--workers", "1")
 
     try {
         $env:SUBTITLE_COHERE_MODEL = $resolvedAsrModel
         $env:SUBTITLE_COHERE_MODEL_DIR = Join-Path $Backend "models"
-        $env:COHERE_ASR_PRELOAD = "true"
+        $env:COHERE_ASR_PRELOAD = $resolvedPreload
+        $env:COHERE_ASR_IDLE_UNLOAD_SECONDS = $resolvedIdleUnload
         $env:SUBTITLE_AUDIO_TEMP_DIR = Join-Path $Backend "storage\app\private\audio-processing"
         $process = Start-Process `
             -FilePath $pythonExe `
@@ -349,6 +363,7 @@ function Start-LocalAsrServer {
         $env:SUBTITLE_COHERE_MODEL = $prevModel
         $env:SUBTITLE_COHERE_MODEL_DIR = $prevModelDir
         $env:COHERE_ASR_PRELOAD = $prevPreload
+        $env:COHERE_ASR_IDLE_UNLOAD_SECONDS = $prevIdleUnload
         $env:SUBTITLE_AUDIO_TEMP_DIR = $prevTempDir
     }
 
@@ -416,7 +431,7 @@ function Test-LoopbackPortListening {
 
 function Resolve-LocalFastTranslatorConfig {
     $resolvedPort = $LocalFastTranslatorPort
-    if (-not $PSBoundParameters.ContainsKey('LocalFastTranslatorPort')) {
+    if ($LocalFastTranslatorPort -eq 8788) {
         $configuredUrl = Get-BackendEnvValue -Key 'SUBTITLE_LOCAL_FAST_TRANSLATION_URL'
         if ($configuredUrl) {
             try {
@@ -524,6 +539,12 @@ function Resolve-LocalFastTranslatorConfig {
         $vramCapMb = [int]$envVramCap
     }
 
+    $idleUnloadSecs = 600
+    $envIdleUnload = Get-BackendEnvValue -Key 'SUBTITLE_LOCAL_FAST_TRANSLATION_IDLE_UNLOAD_SECONDS'
+    if ($null -ne $envIdleUnload -and $envIdleUnload -match '^\d+$') {
+        $idleUnloadSecs = [int]$envIdleUnload
+    }
+
     return [pscustomobject]@{
         Port = $resolvedPort
         Bin = $bin
@@ -534,6 +555,7 @@ function Resolve-LocalFastTranslatorConfig {
         DraftModelPath = $draftModelPath
         DraftMax = $draftMax
         VramCapMb = $vramCapMb
+        IdleUnloadSecs = $idleUnloadSecs
     }
 }
 
@@ -551,7 +573,7 @@ function Start-LocalFastTranslatorServer {
         return $null
     }
 
-    $manualCommand = '& "' + $cfg.Bin + '" --serve --host 127.0.0.1 --port ' + $cfg.Port + ' --ctx-size 4096 -ctk q8_0 -ctv q8_0 --model "' + $cfg.ModelHint + '"'
+    $manualCommand = '& "' + $cfg.Bin + '" --serve --host 127.0.0.1 --port ' + $cfg.Port + ' --lazy --idle-unload-secs ' + $cfg.IdleUnloadSecs + ' --ctx-size 4096 -ctk q8_0 -ctv q8_0 --model "' + $cfg.ModelHint + '"'
     if ($cfg.DraftModelPath) {
         $manualCommand += ' --draft-model "' + $cfg.DraftModelPath + '" --draft-max ' + $cfg.DraftMax
     }
@@ -571,6 +593,8 @@ function Start-LocalFastTranslatorServer {
         "--serve",
         "--host", "127.0.0.1",
         "--port", "$($cfg.Port)",
+        "--lazy",
+        "--idle-unload-secs", "$($cfg.IdleUnloadSecs)",
         "--ctx-size", "4096",
         "-ctk", "q8_0",
         "-ctv", "q8_0",

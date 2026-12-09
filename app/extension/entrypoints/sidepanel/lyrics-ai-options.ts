@@ -29,14 +29,16 @@ export function bindLyricsAiOptions(
 
   const draw = (): void => {
     picker.render(latest, selection, busy);
-    summary.textContent = selection ? correctionAiLabel(selection) : t('Uses this generation’s saved AI settings.');
+    summary.textContent = selection && selection.aiProvider !== 'local_fast_translator'
+      ? correctionAiLabel({ aiProvider: selection.aiProvider, aiModel: selection.aiModel, aiFastMode: selection.aiFastMode })
+      : t('Uses this generation’s saved AI settings.');
   };
 
   const picker = bindAiPicker(pickerHost, {
     radioName: 'lyricsAiProvider',
     mode: 'lyrics',
-    showTranscription: false,
     onChange(next) {
+      if (next.aiProvider === 'local_fast_translator') return;
       selection = next;
       changed = true;
       draw();
@@ -72,7 +74,7 @@ export function bindLyricsAiOptions(
       onChange();
     },
     payload(): Pick<LyricsCorrectionRequest, 'aiProvider' | 'aiModel' | 'aiFastMode'> {
-      if (!changed || !selection) return {};
+      if (!changed || !selection || selection.aiProvider === 'local_fast_translator') return {};
       return {
         aiProvider: selection.aiProvider,
         ...(selection.aiProvider === 'codex' || selection.aiProvider === 'anthropic'

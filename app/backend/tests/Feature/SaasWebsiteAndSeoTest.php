@@ -50,7 +50,20 @@ class SaasWebsiteAndSeoTest extends TestCase
                 ->assertDontSee('/support');
         }
         $this->get('/')->assertSee('Set up your instance')->assertSee('OpenAI')->assertSee('Cerebras')
-            ->assertSee('Auto detect')->assertSee('Saved generations');
+            ->assertSee('Auto detect')->assertSee('Saved generations')
+            ->assertSee('Models &amp; API', false)
+            ->assertSee('href="'.route('settings').'"', false)
+            ->assertSee('Initial analysis')
+            ->assertSee('Refine in background')
+            ->assertSee('Cohere 2 (Local)')
+            ->assertSee('Known Lyrics')
+            ->assertSee('Speculative preload')
+            ->assertSee('Settings → Captions on the video')
+            ->assertSee('Settings → Study → Shortcuts enabled')
+            ->assertDontSee('Study → Caption display')
+            ->assertDontSee('Study → Active recall')
+            ->assertDontSee('Study → Keyboard shortcuts')
+            ->assertDontSee('Study → Show overlay');
         foreach (['/login', '/register', '/forgot-password', '/pricing', '/dashboard', '/privacy', '/terms', '/support', '/languages', '/faq'] as $path) {
             $this->get($path)->assertNotFound();
         }

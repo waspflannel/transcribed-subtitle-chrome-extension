@@ -715,6 +715,93 @@
         ]
       }
     },
+    "/v1/local-models/sync": {
+      "post": {
+        "operationId": "syncLocalModels",
+        "summary": "Synchronize local sidecar model residency with active user selections.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ExtensionInstallId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "cohereSelected",
+                  "localFastTranslatorSelected"
+                ],
+                "properties": {
+                  "cohereSelected": {
+                    "type": "boolean"
+                  },
+                  "cohereModel": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "enum": [
+                      "cohere-transcribe-2.0-nano",
+                      "cohere-transcribe-2.0",
+                      null
+                    ]
+                  },
+                  "localFastTranslatorSelected": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Local sidecar sync actions and updated instance settings.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "ok",
+                    "actions",
+                    "settings"
+                  ],
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "actions": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "settings": {
+                      "$ref": "./schemas/instance-settings.schema.json"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
     "/v1/codex": {
       "get": {
         "operationId": "getCodexAccount",

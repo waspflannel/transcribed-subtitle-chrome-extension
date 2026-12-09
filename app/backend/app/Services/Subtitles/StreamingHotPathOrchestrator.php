@@ -2,7 +2,6 @@
 
 namespace App\Services\Subtitles;
 
-use App\Ai\SubtitleModel;
 use App\Exceptions\SubtitleProcessingException;
 use App\Models\CachedVideoTranscript;
 use App\Models\SubtitleJob;
@@ -12,6 +11,7 @@ use App\Services\Audio\TemporaryAudioFile;
 use App\Services\Audio\YouTubeAudioSource;
 use App\Services\InstanceSettings;
 use App\Services\Languages\LanguageCatalog;
+use App\Services\LocalModelLifecycleService;
 use App\Services\Transcription\CohereLocalTranscriptionService;
 use App\Services\Transcription\ScribeChunkPayloadMerger;
 use App\Services\Transcription\ScribeTranscriptNormalizer;
@@ -40,15 +40,11 @@ class StreamingHotPathOrchestrator
 
     public function isEligible(SubtitleJob $job, bool $hasBrowserCaptions, bool $hasCachedTranscript): bool
     {
-        if (! config('subtitles.hot_path.enabled', true) || ! config('subtitles.two_speed.enabled', true)) {
+        if (! config('subtitles.hot_path.enabled', true) || ! $job->usesTwoSpeedPipeline()) {
             return false;
         }
 
         if ($job->use_creator_captions && ! $hasBrowserCaptions) {
-            return false;
-        }
-
-        if (in_array(SubtitleModel::forJob($job)->provider, ['codex', 'claude'], true)) {
             return false;
         }
 
@@ -236,6 +232,7 @@ class StreamingHotPathOrchestrator
                 );
                 $this->telemetry->recordJobCompleted($completedJob);
                 $eventBus->publish($completedJob->public_id);
+                app(LocalModelLifecycleService::class)->handleJobFinished();
             }
 
             return true;

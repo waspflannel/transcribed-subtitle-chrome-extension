@@ -375,6 +375,10 @@ label.row { cursor: pointer; }
 .row-key b { color: var(--text); font-weight: 500; overflow-wrap: anywhere; }
 .row-key small { overflow-wrap: anywhere; }
 .row-value { flex: 1; font-weight: 600; min-width: 0; overflow: hidden; text-align: right; text-overflow: ellipsis; white-space: nowrap; }
+.row-value-stack { display: grid; gap: 2px; justify-items: end; white-space: normal; }
+.row-value-line, .row-value-sub { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row-value-sub { color: var(--muted); font-size: 12px; font-weight: 500; }
+.row-value-sub:empty { display: none; }
 .row .chev { color: var(--faint); display: inline-flex; transition: transform 220ms var(--ease-out); }
 .row .chev .icon { height: 16px; width: 16px; }
 .row-status { align-items: center; color: var(--faint); display: inline-flex; font-size: 12.5px; font-weight: 500; gap: 4px; white-space: nowrap; }
@@ -403,6 +407,9 @@ details[open]::details-content { block-size: auto; }
 /* ============================== AI Picker ============================== */
 .ai-section { display: grid; gap: 8px; }
 .ai-section-label::before { color: var(--accent); content: '// '; }
+.ai-section-hint { margin-top: -4px; }
+.analysis-divider { border: 0; border-top: 1px solid var(--line-soft); margin: 4px 0; }
+.refinement-toggle-row { padding: 4px 0; }
 .provider-list { display: grid; gap: 6px; min-width: 0; }
 .provider-option {
   align-items: center;

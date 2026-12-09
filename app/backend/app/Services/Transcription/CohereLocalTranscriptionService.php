@@ -71,7 +71,7 @@ class CohereLocalTranscriptionService implements TranscriptionProvider
     }
 
     /**
-     * @return array{available: bool, configured: bool, model: string, backend?: string, device?: string, languages: list<string>}
+     * @return array{available: bool, configured: bool, loaded: bool, model: string, backend?: string, device?: string, languages: list<string>}
      */
     public function healthSummary(): array
     {
@@ -80,6 +80,7 @@ class CohereLocalTranscriptionService implements TranscriptionProvider
             $base = [
                 'available' => false,
                 'configured' => false,
+                'loaded' => false,
                 'model' => $configuredModel,
                 'languages' => CohereLanguageSupport::CODES,
             ];
@@ -94,10 +95,11 @@ class CohereLocalTranscriptionService implements TranscriptionProvider
                     return $base;
                 }
                 $ok = (bool) ($data['ok'] ?? false);
-                $loaded = (bool) ($data['loaded'] ?? false);
+                $loaded = $ok && (bool) ($data['loaded'] ?? false);
                 $summary = [
                     'available' => $ok,
-                    'configured' => $ok && $loaded,
+                    'configured' => $ok,
+                    'loaded' => $loaded,
                     'model' => $configuredModel,
                     'languages' => CohereLanguageSupport::CODES,
                 ];
@@ -119,12 +121,88 @@ class CohereLocalTranscriptionService implements TranscriptionProvider
         }
 
         try {
-            $cached = Cache::remember('cohere_local_health:'.md5($this->baseUrl()), 5, $probe);
+            $cached = Cache::remember($this->healthCacheKey(), 5, $probe);
             $cached['model'] = $configuredModel;
 
             return $cached;
         } catch (Throwable) {
             return $probe();
+        }
+    }
+
+    /**
+     * Perform an uncached /health check to inspect live model residency and the sidecar's loaded model id.
+     *
+     * @return array{ok: bool, loaded: bool, model: ?string}
+     */
+    public function liveHealth(): array
+    {
+        try {
+            $response = $this->client(timeoutSeconds: 1)->get($this->baseUrl().'/health');
+            if ($response->failed()) {
+                return ['ok' => false, 'loaded' => false, 'model' => null];
+            }
+            $data = $response->json();
+            if (! is_array($data)) {
+                return ['ok' => false, 'loaded' => false, 'model' => null];
+            }
+            $ok = (bool) ($data['ok'] ?? false);
+            $loaded = $ok && (bool) ($data['loaded'] ?? false);
+            $model = is_string($data['model'] ?? null) && trim($data['model']) !== ''
+                ? trim($data['model'])
+                : null;
+
+            return [
+                'ok' => $ok,
+                'loaded' => $loaded,
+                'model' => $model,
+            ];
+        } catch (Throwable) {
+            return ['ok' => false, 'loaded' => false, 'model' => null];
+        }
+    }
+
+    public function load(?string $model = null): bool
+    {
+        $payload = [];
+        if (is_string($model) && trim($model) !== '') {
+            $payload['model'] = trim($model);
+        }
+
+        $timeout = max(5, (int) config('subtitles.cohere.timeout_seconds', 120));
+
+        try {
+            $response = $this->client($timeout)->post($this->baseUrl().'/v1/load', $payload);
+            $this->clearHealthCache();
+
+            return $response->successful();
+        } catch (Throwable) {
+            $this->clearHealthCache();
+
+            return false;
+        }
+    }
+
+    public function unload(): bool
+    {
+        try {
+            $response = $this->client(timeoutSeconds: 10)->post($this->baseUrl().'/v1/unload');
+            $this->clearHealthCache();
+
+            return $response->successful();
+        } catch (Throwable) {
+            $this->clearHealthCache();
+
+            return false;
+        }
+    }
+
+    public function clearHealthCache(): void
+    {
+        try {
+            Cache::forget($this->healthCacheKey());
+        } catch (Throwable) {
+            // Ignore cache errors.
         }
     }
 
@@ -193,6 +271,8 @@ class CohereLocalTranscriptionService implements TranscriptionProvider
                 'reason' => 'invalid_json',
             ]);
         }
+
+        $this->clearHealthCache();
 
         return $this->payloadNormalizer->normalize($payload, $this->providerId(), self::ADAPTER, $model);
     }
@@ -317,6 +397,8 @@ class CohereLocalTranscriptionService implements TranscriptionProvider
             $ordered[$chunkIndex] = $normalizedByIndex[$chunkIndex];
         }
 
+        $this->clearHealthCache();
+
         return $ordered;
     }
 
@@ -371,6 +453,11 @@ class CohereLocalTranscriptionService implements TranscriptionProvider
         } finally {
             fclose($stream);
         }
+    }
+
+    private function healthCacheKey(): string
+    {
+        return 'cohere_local_health:'.md5($this->baseUrl());
     }
 
     private function baseUrl(): string

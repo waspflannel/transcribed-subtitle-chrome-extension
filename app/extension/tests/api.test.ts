@@ -506,6 +506,79 @@ describe('SubtitleApiClient', () => {
     ).resolves.toBeUndefined();
   });
 
+  it('syncs local model selections through POST /v1/local-models/sync and validates the returned settings', async () => {
+    const syncedSettings = {
+      providers: {
+        openai: { configured: true, model: 'gpt-6-luna' },
+        cerebras: { configured: false, model: 'gpt-oss-120b' },
+        gemini: { configured: false, model: 'gemini-2.5-flash' },
+        openrouter: { configured: false, model: 'openai/gpt-4.1-mini' },
+        groq: { configured: false, model: 'llama-3.3-70b-versatile' },
+        deepseek: { configured: false, model: 'deepseek-chat' },
+        mistral: { configured: false, model: 'mistral-small-latest' },
+        xai: { configured: false, model: 'grok-3-mini' },
+        elevenlabs: { configured: true, model: 'scribe_v3' },
+        whisper_compatible: { configured: false, model: 'whisper-1', baseUrl: 'https://api.openai.com/v1', label: 'OpenAI Whisper' },
+        claude: { configured: false, available: false },
+        anthropic: { configured: false, model: 'claude-sonnet-5-5' },
+        openai_compatible: { configured: false, model: '', baseUrl: null, label: 'Custom' },
+      },
+      transcriptionProvider: 'elevenlabs' as const,
+      cohereLocal: {
+        available: true,
+        configured: true,
+        loaded: false,
+        model: 'cohere-transcribe-2.0-nano',
+        backend: 'transformers',
+        device: 'cuda',
+        languages: ['eng', 'jpn'],
+      },
+      localFastTranslator: {
+        enabled: true,
+        available: true,
+        configured: true,
+        loaded: true,
+        gpuLayers: 40,
+        cpuLayers: 0,
+        model: 'Qwen3-14B-Q4_K_M',
+        url: 'http://127.0.0.1:8788/v1',
+      },
+      retentionDays: null,
+    };
+    const syncResponse = { ok: true as const, actions: ['unloaded:cohere_local', 'reloaded:local_fast_translator'], settings: syncedSettings };
+    const fetchMock = vi.fn(async () => jsonResponse(syncResponse, 200));
+    const client = new SubtitleApiClient('http://localhost:8000/v1', fetchMock as typeof fetch);
+
+    await expect(client.syncLocalModels(installId, {
+      cohereSelected: false,
+      cohereModel: null,
+      localFastTranslatorSelected: true,
+    })).resolves.toEqual(syncResponse);
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://localhost:8000/v1/local-models/sync',
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({
+          'X-Extension-Install-Id': installId,
+          'Content-Type': 'application/json',
+        }),
+        body: JSON.stringify({
+          cohereSelected: false,
+          cohereModel: null,
+          localFastTranslatorSelected: true,
+        }),
+      }),
+    );
+
+    const invalidClient = new SubtitleApiClient('http://localhost:8000/v1', async () => jsonResponse({ ok: false, actions: [], settings: syncedSettings }, 200));
+    await expect(invalidClient.syncLocalModels(installId, {
+      cohereSelected: false,
+      cohereModel: null,
+      localFastTranslatorSelected: false,
+    })).rejects.toBeInstanceOf(SubtitleContractError);
+  });
+
 });
 
 function trackResponse(): TrackResponse {

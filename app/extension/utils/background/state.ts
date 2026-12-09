@@ -1,8 +1,8 @@
 import { browser,type Browser } from 'wxt/browser';
 import { clearTabOperationIfMatches,forgetRememberedTrack,getRememberedTrack,getTabOperation,rememberActiveTrack,setTabOperation } from '../active-tracks';
-import { publicSubtitleErrorMessage,SubtitleApiError,type PrefetchStatusResponse } from '../api';
+import { publicSubtitleErrorMessage,SubtitleApiError,type PrefetchStatusResponse,type SyncLocalModelsRequest } from '../api';
 import { stateWithBackendProgress } from '../backend-subtitle-state';
-import type { SubtitleJobHistoryItem,TrackResponse } from '../contracts';
+import type { InstanceSettings,SubtitleJobHistoryItem,TrackResponse } from '../contracts';
 import { getInstanceContext,type InstanceContext } from '../instance-context';
 import { DEFAULT_SUBTITLE_STATE,type BackgroundRequest,type ContentRequest,type PageSnapshot,type PanelState,type PrefetchState,type SubtitleState } from '../messages';
 import { getExtensionSettings,getOrCreateInstallId,isSubtitleRecoveryBlocked,updateExtensionSettings } from '../settings';
@@ -136,16 +136,19 @@ export async function handleRuntimeMessage(message: BackgroundRequest, sender: B
             const previousProvider = runtime.cachedInstanceSettings?.transcriptionProvider;
             const previousCohereModel = runtime.cachedInstanceSettings?.cohereLocal?.model;
             const installId = await getOrCreateInstallId();
+            runtime.localModelSyncVersion += 1;
             runtime.cachedInstanceSettings = await runtime.subtitleApi.updateInstanceSettings(installId, message.patch);
-            await fallbackRemovedActiveAiProvider(runtime.cachedInstanceSettings);
+            const fallbackResult = await fallbackRemovedActiveAiProvider(runtime.cachedInstanceSettings);
             const transcriptionChanged = previousProvider !== runtime.cachedInstanceSettings.transcriptionProvider
                 || previousCohereModel !== runtime.cachedInstanceSettings.cohereLocal?.model;
+            if (transcriptionChanged || message.patch.transcriptionProvider !== undefined || message.patch.cohereModel !== undefined || fallbackResult.initialAiChanged) {
+                syncLocalModelsInBackground(installId, fallbackResult.settings, runtime.cachedInstanceSettings);
+            }
             if (transcriptionChanged) {
                 clearAllPrefetchTracking();
                 runtime.videoAudioCacheStates.clear();
                 if (runtime.cachedInstanceSettings.transcriptionProvider === 'cohere_local') {
-                    const latestSettings = await getExtensionSettings();
-                    if (latestSettings.speculativePrefetchEnabled) {
+                    if (fallbackResult.settings.speculativePrefetchEnabled) {
                         const activeTab = await getActiveTab(message.windowId);
                         const page = parseYoutubePage(activeTab?.url ?? '');
                         if (activeTab?.id !== undefined && page.supported) {
@@ -215,7 +218,63 @@ export async function handleRuntimeMessage(message: BackgroundRequest, sender: B
     }
 }
 
-async function fallbackRemovedActiveAiProvider(instanceSettings: import('../contracts').InstanceSettings): Promise<void> {
+export function computeLocalModelSelection(
+    settings: Pick<ExtensionSettings, 'initialAiProvider'>,
+    instanceSettings?: InstanceSettings,
+): SyncLocalModelsRequest {
+    const cohereSelected = instanceSettings?.transcriptionProvider === 'cohere_local';
+    const cohereModel = cohereSelected ? (instanceSettings?.cohereLocal?.model ?? null) : null;
+    const localFastTranslatorSelected = settings.initialAiProvider === 'local_fast_translator'
+        || (settings.initialAiProvider === 'auto' && Boolean(instanceSettings?.localFastTranslator?.configured));
+    return {
+        cohereSelected,
+        cohereModel,
+        localFastTranslatorSelected,
+    };
+}
+
+export function syncLocalModelsInBackground(
+    installId: string,
+    settings: Pick<ExtensionSettings, 'initialAiProvider'>,
+    instanceSettings?: InstanceSettings,
+): void {
+    if (typeof runtime.subtitleApi.syncLocalModels !== 'function') {
+        return;
+    }
+    const version = ++runtime.localModelSyncVersion;
+    void (async () => {
+        let resolvedInstanceSettings = instanceSettings ?? runtime.cachedInstanceSettings;
+        if (!resolvedInstanceSettings && typeof runtime.subtitleApi.getInstanceSettings === 'function') {
+            try {
+                const fetched = await runtime.subtitleApi.getInstanceSettings(installId);
+                if (version !== runtime.localModelSyncVersion) return;
+                resolvedInstanceSettings = fetched;
+                runtime.cachedInstanceSettings = fetched;
+                runtime.instanceSettingsError = undefined;
+            } catch {
+                // Continue with fallback selection if settings read fails.
+            }
+        }
+        const payload = computeLocalModelSelection(settings, resolvedInstanceSettings);
+        const response = await runtime.subtitleApi.syncLocalModels(installId, payload);
+        if (version !== runtime.localModelSyncVersion) return;
+        runtime.cachedInstanceSettings = response.settings;
+        runtime.instanceSettingsError = undefined;
+        for (const port of runtime.panelPorts) {
+            try {
+                port.postMessage({ type: 'background.instanceSettingsChanged', instanceSettings: response.settings });
+            } catch {
+                runtime.panelPorts.delete(port);
+            }
+        }
+    })().catch((error: unknown) => {
+        console.warn('extension.local_models_sync_failed', {
+            error: error instanceof Error ? error.message : 'Unknown local model sync error',
+        });
+    });
+}
+
+async function fallbackRemovedActiveAiProvider(instanceSettings: InstanceSettings): Promise<{ settings: ExtensionSettings; initialAiChanged: boolean }> {
     const settings = await getExtensionSettings();
     const active = settings.aiProvider;
     const isConfigured = (id: import('../settings-model').AiProviderId): boolean => {
@@ -223,14 +282,28 @@ async function fallbackRemovedActiveAiProvider(instanceSettings: import('../cont
         if (id === 'claude') return Boolean(instanceSettings.providers.claude.configured || runtime.cachedClaudeAccount?.connected);
         return Boolean(instanceSettings.providers[id]?.configured);
     };
-    if (isConfigured(active)) return;
     const candidates: readonly import('../settings-model').AiProviderId[] = [
         'openai', 'anthropic', 'gemini', 'openrouter', 'cerebras', 'groq', 'deepseek', 'mistral', 'xai', 'openai_compatible', 'claude', 'codex',
     ];
-    const next = candidates.find(isConfigured);
-    if (next && next !== active) {
-        await updateExtensionSettings({ aiProvider: next });
+    const patch: Partial<import('../settings-model').ExtensionSettings> = {};
+    if (!isConfigured(active)) {
+        const next = candidates.find(isConfigured);
+        if (next && next !== active) {
+            patch.aiProvider = next;
+        }
     }
+    if (
+        settings.initialAiProvider !== 'auto'
+        && settings.initialAiProvider !== 'local_fast_translator'
+        && !isConfigured(settings.initialAiProvider)
+    ) {
+        patch.initialAiProvider = 'auto';
+    }
+    if (Object.keys(patch).length > 0) {
+        const updated = await updateExtensionSettings(patch);
+        return { settings: updated, initialAiChanged: patch.initialAiProvider !== undefined };
+    }
+    return { settings, initialAiChanged: false };
 }
 
 export async function getContentState(sender: Browser.runtime.MessageSender, revalidateSavedGeneration = true): Promise<{

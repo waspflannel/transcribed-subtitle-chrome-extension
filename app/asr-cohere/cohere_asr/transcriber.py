@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import array
 import asyncio
+import gc
 import importlib.util
 import io
 import logging
@@ -160,6 +161,8 @@ class CohereBackend(Protocol):
     loaded: bool
 
     def load(self) -> None: ...
+
+    def unload(self) -> None: ...
 
     def transcribe_pcm(
         self,
@@ -555,9 +558,13 @@ class MockCohereBackend:
 
     def __init__(self, model_variant: str = "cohere-transcribe-2.0-nano") -> None:
         self.model_variant = model_variant
+        self.loaded = True
 
     def load(self) -> None:
         self.loaded = True
+
+    def unload(self) -> None:
+        self.loaded = False
 
     def transcribe_pcm(
         self,
@@ -566,6 +573,8 @@ class MockCohereBackend:
         language: str | None,
         verbatim: bool,
     ) -> dict[str, Any]:
+        if not self.loaded:
+            self.load()
         lang = to_catalog_language(language)
         sample_words = {
             "jpn": [("こんにちは", 0.10, 0.55), ("世界", 0.60, 1.05)],
@@ -598,6 +607,8 @@ class MockCohereBackend:
         language: str | None,
         verbatim: bool,
     ) -> dict[str, Any]:
+        if not self.loaded:
+            self.load()
         if audio_array is not None and _audio_len(audio_array) == 0:
             return _empty_transcript(language)
         return self.transcribe_pcm(b"mock-pcm", sample_rate, language, verbatim)
@@ -670,6 +681,13 @@ class TransformersCohereBackend:
             except Exception as exc:
                 logger.warning("COHERE_ASR_TORCH_COMPILE failed; continuing in eager mode: %s", exc)
         self.loaded = True
+
+    def unload(self) -> None:
+        self._model = None
+        self._processor = None
+        self.loaded = False
+        gc.collect()
+        _clear_cuda_cache()
 
     def transcribe_pcm(
         self,
@@ -849,6 +867,14 @@ class OnnxCohereBackend:
                 "OnnxCohereBackend requires 'cohere_transcribe' or the 'torch' extras to be installed."
             )
         self.loaded = True
+
+    def unload(self) -> None:
+        if isinstance(self._engine, TransformersCohereBackend):
+            self._engine.unload()
+        self._engine = None
+        self.loaded = False
+        gc.collect()
+        _clear_cuda_cache()
 
     def transcribe_pcm(
         self,
@@ -1032,6 +1058,9 @@ class UnconfiguredBackend:
     def load(self) -> None:
         raise RuntimeError(self.reason)
 
+    def unload(self) -> None:
+        self.loaded = False
+
     def transcribe_pcm(
         self,
         pcm_audio: bytes,
@@ -1079,6 +1108,8 @@ class CohereTranscriberService:
         allowed_audio_root: str | None = None,
         ffmpeg_binary: str = "ffmpeg",
         decode_cache: DecodedAudioCache | None = None,
+        idle_unload_seconds: float | None = None,
+        clock: Callable[[], float] | None = None,
     ) -> None:
         self.model_variant = model_variant
         self.requested_backend = requested_backend
@@ -1087,14 +1118,66 @@ class CohereTranscriberService:
         )
         self.ffmpeg_binary = ffmpeg_binary
         self.decode_cache = decode_cache if decode_cache is not None else DecodedAudioCache()
+        self.idle_unload_seconds: float = (
+            max(0.0, float(idle_unload_seconds))
+            if idle_unload_seconds is not None
+            else _env_float("COHERE_ASR_IDLE_UNLOAD_SECONDS", 0.0, minimum=0.0)
+        )
+        self._clock = clock or time.monotonic
         try:
             self.backend: CohereBackend = select_backend(model_variant, requested_backend)
         except RuntimeError as exc:
             self.backend = UnconfiguredBackend(str(exc))
+        self.last_used_at: float | None = self._clock() if self.backend.loaded else None
         self._semaphore = asyncio.Semaphore(1)
 
     def ensure_loaded(self) -> None:
         self.backend.load()
+        self.last_used_at = self._clock()
+
+    def unload(self) -> None:
+        self.backend.unload()
+        self.decode_cache.evict(None)
+        self.last_used_at = None
+
+    async def load_model(self, model_variant: str | None = None) -> None:
+        if model_variant and model_variant not in MODEL_IDS:
+            raise ValueError(f"Unknown Cohere model variant: {model_variant}")
+        loop = asyncio.get_running_loop()
+        async with self._semaphore:
+            def _do_load() -> None:
+                self._switch_model_if_needed(model_variant)
+                self.backend.load()
+
+            await loop.run_in_executor(None, _do_load)
+            self.last_used_at = self._clock()
+
+    async def unload_model(self) -> None:
+        loop = asyncio.get_running_loop()
+        async with self._semaphore:
+            await loop.run_in_executor(None, self.unload)
+
+    async def unload_if_idle(self) -> bool:
+        if self.idle_unload_seconds <= 0.0:
+            return False
+        if self._semaphore.locked():
+            return False
+        if not self.backend.loaded or self.last_used_at is None:
+            return False
+        if (self._clock() - self.last_used_at) < self.idle_unload_seconds:
+            return False
+
+        loop = asyncio.get_running_loop()
+        async with self._semaphore:
+            if (
+                self.idle_unload_seconds <= 0.0
+                or not self.backend.loaded
+                or self.last_used_at is None
+                or (self._clock() - self.last_used_at) < self.idle_unload_seconds
+            ):
+                return False
+            await loop.run_in_executor(None, self.unload)
+            return True
 
     def evict_decoded_audio(self, audio_path: str | None = None) -> int:
         return self.decode_cache.evict(audio_path)
@@ -1104,6 +1187,8 @@ class CohereTranscriberService:
             return
         if model_variant not in MODEL_IDS:
             raise ValueError(f"Unknown Cohere model variant: {model_variant}")
+        self.backend.unload()
+        self.last_used_at = None
         if isinstance(self.backend, MockCohereBackend):
             self.model_variant = model_variant
             self.backend.model_variant = model_variant
@@ -1165,6 +1250,8 @@ class CohereTranscriberService:
     ) -> dict[str, Any]:
         if not is_supported_language(language):
             raise ValueError(f"Unsupported Cohere language: {language}")
+        if model_variant and model_variant not in MODEL_IDS:
+            raise ValueError(f"Unknown Cohere model variant: {model_variant}")
         resolved = self.validate_audio_path(audio_path)
         self.validate_slice(start_seconds, end_seconds)
 
@@ -1177,24 +1264,27 @@ class CohereTranscriberService:
             slice_audio = slice_audio_array(full_audio, start_seconds, end_seconds, TARGET_SAMPLE_RATE)
 
         async with self._semaphore:
-            self._switch_model_if_needed(model_variant)
-            if slice_audio is None:
-                return await loop.run_in_executor(
-                    None,
-                    self.backend.transcribe_pcm,
-                    b"mock-pcm",
+            def _run() -> dict[str, Any]:
+                self._switch_model_if_needed(model_variant)
+                if slice_audio is None:
+                    return self.backend.transcribe_pcm(
+                        b"mock-pcm",
+                        TARGET_SAMPLE_RATE,
+                        language,
+                        verbatim,
+                    )
+                return self.backend.transcribe_array(
+                    slice_audio,
                     TARGET_SAMPLE_RATE,
                     language,
                     verbatim,
                 )
-            return await loop.run_in_executor(
-                None,
-                self.backend.transcribe_array,
-                slice_audio,
-                TARGET_SAMPLE_RATE,
-                language,
-                verbatim,
-            )
+
+            try:
+                return await loop.run_in_executor(None, _run)
+            finally:
+                if self.backend.loaded:
+                    self.last_used_at = self._clock()
 
     async def transcribe_file_batch(
         self,
@@ -1206,6 +1296,8 @@ class CohereTranscriberService:
     ) -> list[dict[str, Any]]:
         if not is_supported_language(language):
             raise ValueError(f"Unsupported Cohere language: {language}")
+        if model_variant and model_variant not in MODEL_IDS:
+            raise ValueError(f"Unknown Cohere model variant: {model_variant}")
         if not slices:
             return []
         resolved = self.validate_audio_path(audio_path)
@@ -1223,25 +1315,27 @@ class CohereTranscriberService:
             ]
 
         async with self._semaphore:
-            self._switch_model_if_needed(model_variant)
-            if slice_arrays is None:
-                payloads = await loop.run_in_executor(
-                    None,
-                    self.backend.transcribe_pcm_batch,
-                    [b"mock-pcm"] * len(slices),
-                    TARGET_SAMPLE_RATE,
-                    language,
-                    verbatim,
-                )
-            else:
-                payloads = await loop.run_in_executor(
-                    None,
-                    self.backend.transcribe_arrays_batch,
+            def _run_batch() -> list[dict[str, Any]]:
+                self._switch_model_if_needed(model_variant)
+                if slice_arrays is None:
+                    return self.backend.transcribe_pcm_batch(
+                        [b"mock-pcm"] * len(slices),
+                        TARGET_SAMPLE_RATE,
+                        language,
+                        verbatim,
+                    )
+                return self.backend.transcribe_arrays_batch(
                     slice_arrays,
                     TARGET_SAMPLE_RATE,
                     language,
                     verbatim,
                 )
+
+            try:
+                payloads = await loop.run_in_executor(None, _run_batch)
+            finally:
+                if self.backend.loaded:
+                    self.last_used_at = self._clock()
 
         return [
             {"chunk_index": chunk_index, "payload": payload}
@@ -1258,18 +1352,25 @@ class CohereTranscriberService:
     ) -> dict[str, Any]:
         if not is_supported_language(language):
             raise ValueError(f"Unsupported Cohere language: {language}")
+        if model_variant and model_variant not in MODEL_IDS:
+            raise ValueError(f"Unknown Cohere model variant: {model_variant}")
         loop = asyncio.get_running_loop()
         if self.backend.backend_name == "mock":
             async with self._semaphore:
-                self._switch_model_if_needed(model_variant)
-                return await loop.run_in_executor(
-                    None,
-                    self.backend.transcribe_pcm,
-                    audio_bytes,
-                    TARGET_SAMPLE_RATE,
-                    language,
-                    verbatim,
-                )
+                def _run_mock() -> dict[str, Any]:
+                    self._switch_model_if_needed(model_variant)
+                    return self.backend.transcribe_pcm(
+                        audio_bytes,
+                        TARGET_SAMPLE_RATE,
+                        language,
+                        verbatim,
+                    )
+
+                try:
+                    return await loop.run_in_executor(None, _run_mock)
+                finally:
+                    if self.backend.loaded:
+                        self.last_used_at = self._clock()
 
         def _decode_upload() -> Any:
             tmp_path = _write_temp_file_closed(audio_bytes, suffix)
@@ -1287,12 +1388,17 @@ class CohereTranscriberService:
 
         audio_array = await loop.run_in_executor(None, _decode_upload)
         async with self._semaphore:
-            self._switch_model_if_needed(model_variant)
-            return await loop.run_in_executor(
-                None,
-                self.backend.transcribe_array,
-                audio_array,
-                TARGET_SAMPLE_RATE,
-                language,
-                verbatim,
-            )
+            def _run_upload() -> dict[str, Any]:
+                self._switch_model_if_needed(model_variant)
+                return self.backend.transcribe_array(
+                    audio_array,
+                    TARGET_SAMPLE_RATE,
+                    language,
+                    verbatim,
+                )
+
+            try:
+                return await loop.run_in_executor(None, _run_upload)
+            finally:
+                if self.backend.loaded:
+                    self.last_used_at = self._clock()

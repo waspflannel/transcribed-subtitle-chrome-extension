@@ -9,6 +9,18 @@ class FastTranslationModelSelector
 {
     public function select(SubtitleJob $job): SubtitleModel
     {
+        if (
+            is_string($job->initial_ai_provider)
+            && $job->initial_ai_provider !== ''
+            && $job->initial_ai_provider !== LocalFastTranslationService::PROVIDER_ID
+        ) {
+            $model = is_string($job->initial_ai_model) && $job->initial_ai_model !== ''
+                ? $job->initial_ai_model
+                : SubtitleModel::model($job->initial_ai_provider);
+
+            return new SubtitleModel($job->initial_ai_provider, $model, (bool) $job->initial_ai_fast_mode);
+        }
+
         // Keep Speed 1 strictly within the user's selected provider.
         $selection = SubtitleModel::forJob($job);
 

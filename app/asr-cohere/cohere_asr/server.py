@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
 import hmac
+import logging
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
+from fastapi import Body, Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
@@ -16,6 +18,8 @@ from . import __version__
 from .languages import COHERE_LANGUAGES
 from .nlp import prepare_cues
 from .transcriber import MODEL_IDS, CohereTranscriberService
+
+logger = logging.getLogger(__name__)
 
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024
 ALLOWED_UPLOAD_SUFFIXES = {".wav", ".m4a", ".mp3", ".webm", ".ogg", ".flac", ".mp4"}
@@ -44,6 +48,10 @@ class TranscribeBatchRequest(BaseModel):
     model: str | None = Field(default=None, min_length=1, max_length=64)
 
 
+class LoadModelRequest(BaseModel):
+    model: str | None = Field(default=None, min_length=1, max_length=64)
+
+
 class NlpPrepareRequest(BaseModel):
     source_language: str | None = Field(default=None, min_length=2, max_length=16)
     language: str | None = Field(default=None, min_length=2, max_length=16)
@@ -63,8 +71,39 @@ def create_app(service: CohereTranscriberService | None = None, auth_token: str 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         if os.environ.get("COHERE_ASR_PRELOAD", "false").lower() in ("1", "true", "yes"):
-            transcriber.ensure_loaded()
-        yield
+            await transcriber.load_model()
+
+        idle_task: asyncio.Task[None] | None = None
+        if transcriber.idle_unload_seconds > 0.0:
+            poll_interval = min(10.0, max(0.02, transcriber.idle_unload_seconds / 4.0))
+
+            async def _idle_unload_loop() -> None:
+                while True:
+                    await asyncio.sleep(poll_interval)
+                    try:
+                        unloaded = await transcriber.unload_if_idle()
+                        if unloaded:
+                            logger.info(
+                                "Auto-unloaded idle Cohere ASR model %s after %.1fs of inactivity.",
+                                transcriber.model_variant,
+                                transcriber.idle_unload_seconds,
+                            )
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception:
+                        logger.exception("Idle auto-unload check failed.")
+
+            idle_task = asyncio.create_task(_idle_unload_loop())
+
+        try:
+            yield
+        finally:
+            if idle_task is not None:
+                idle_task.cancel()
+                try:
+                    await idle_task
+                except asyncio.CancelledError:
+                    pass
 
     app = FastAPI(title="Cohere Transcribe 2 Local Sidecar", version=__version__, lifespan=lifespan)
 
@@ -99,6 +138,32 @@ def create_app(service: CohereTranscriberService | None = None, auth_token: str 
             "languages": list(COHERE_LANGUAGES.keys()),
             "version": __version__,
             **({"error": unconfigured_reason} if unconfigured_reason else {}),
+        }
+
+    @app.post("/v1/load", dependencies=[Depends(require_auth)])
+    async def load_model(body: LoadModelRequest | None = Body(default=None)) -> dict[str, Any]:
+        requested_model = body.model if body is not None else None
+        try:
+            await transcriber.load_model(requested_model)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except RuntimeError as exc:
+            raise _map_runtime_error(exc) from exc
+        return {
+            "ok": True,
+            "loaded": transcriber.backend.loaded,
+            "model": transcriber.model_variant,
+            "backend": transcriber.backend.backend_name,
+            "device": transcriber.backend.device_name,
+        }
+
+    @app.post("/v1/unload", dependencies=[Depends(require_auth)])
+    async def unload_model() -> dict[str, Any]:
+        await transcriber.unload_model()
+        return {
+            "ok": True,
+            "loaded": False,
+            "model": transcriber.model_variant,
         }
 
     @app.post("/v1/transcribe", dependencies=[Depends(require_auth)])

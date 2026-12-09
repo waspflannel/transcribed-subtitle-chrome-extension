@@ -114,22 +114,38 @@ export async function generateSubtitlesFromPanel(youtubeVideoId: string, tabId: 
             } else if (!providers[transcriptionProvider]?.configured) {
                 throw new SubtitleApiError('provider_not_configured', 'Add the required provider keys in Settings before generating subtitles.', 422);
             }
-            if (settings.aiProvider === 'codex') {
-                const account = await runtime.subtitleApi.getCodexAccount(await getOrCreateInstallId());
-                if (!account.available || !account.connected)
-                    throw new Error('Connect Codex in Settings before generating subtitles.');
-                const model = account.models.find(model => model.id === settings.codexModel);
-                if (!model)
-                    throw new Error('Select an available Codex model before generating subtitles.');
-                if (settings.codexFastMode && !model.supportsFastMode)
-                    throw new Error('Fast mode is unavailable for this Codex model.');
+            const checkAnalysisProvider = async (
+                provider: ExtensionSettings['aiProvider'],
+                codexModel: string,
+                codexFastMode: boolean,
+            ): Promise<void> => {
+                if (provider === 'codex') {
+                    const account = await runtime.subtitleApi.getCodexAccount(await getOrCreateInstallId());
+                    if (!account.available || !account.connected)
+                        throw new Error('Connect Codex in Settings before generating subtitles.');
+                    const model = account.models.find(model => model.id === codexModel);
+                    if (!model)
+                        throw new Error('Select an available Codex model before generating subtitles.');
+                    if (codexFastMode && !model.supportsFastMode)
+                        throw new Error('Fast mode is unavailable for this Codex model.');
+                }
+                else if (provider === 'claude') {
+                    if (!providers.claude.available)
+                        throw new Error('Install Claude Code CLI 2.1.280 or newer on the backend.');
+                }
+                else if (!providers[provider].configured) {
+                    throw new SubtitleApiError('provider_not_configured', 'Add the required provider keys in Settings before generating subtitles.', 422);
+                }
+            };
+            if (settings.initialAiProvider === 'local_fast_translator') {
+                if (!instanceSettings.localFastTranslator?.configured) {
+                    throw new SubtitleApiError('provider_unavailable', 'Local fast model is not ready. Start the local server or choose another Initial analysis provider.', 503);
+                }
+            } else if (settings.initialAiProvider !== 'auto') {
+                await checkAnalysisProvider(settings.initialAiProvider, settings.initialCodexModel, settings.initialCodexFastMode);
             }
-            else if (settings.aiProvider === 'claude') {
-                if (!providers.claude.available)
-                    throw new Error('Install Claude Code CLI 2.1.280 or newer on the backend.');
-            }
-            else if (!providers[settings.aiProvider].configured) {
-                throw new SubtitleApiError('provider_not_configured', 'Add the required provider keys in Settings before generating subtitles.', 422);
+            if (settings.refinementEnabled || settings.initialAiProvider === 'auto') {
+                await checkAnalysisProvider(settings.aiProvider, settings.codexModel, settings.codexFastMode);
             }
             const now = new Date().toISOString();
             if (!await isCurrentSession(session.sessionId)) {
@@ -158,7 +174,7 @@ export async function generateSubtitlesFromPanel(youtubeVideoId: string, tabId: 
             }
             await setTabOperation(activeTabId, { kind: 'generation', youtubeVideoId: pageStatus.videoId });
             generationStarted = true;
-            void generateSubtitlesForTab(activeTabId, pageStatus, settings, pageSnapshot, session, operation, currentState.type === 'ready', windowId)
+            void generateSubtitlesForTab(activeTabId, pageStatus, settings, pageSnapshot, session, operation, currentState.type === 'ready', windowId, instanceSettings)
                 .finally(() => {
                 if (runtime.tabOperations.get(activeTabId) !== operation)
                     return;
@@ -181,7 +197,7 @@ export async function generateSubtitlesFromPanel(youtubeVideoId: string, tabId: 
     }
 }
 
-export async function generateSubtitlesForTab(tabId: number, pageStatus: SupportedYoutubePageInfo, settings: ExtensionSettings, pageSnapshot: PageSnapshot, session: InstanceContext, operation: symbol, forceRegenerate: boolean, windowId?: number): Promise<void> {
+export async function generateSubtitlesForTab(tabId: number, pageStatus: SupportedYoutubePageInfo, settings: ExtensionSettings, pageSnapshot: PageSnapshot, session: InstanceContext, operation: symbol, forceRegenerate: boolean, windowId?: number, instanceSettings?: import('../contracts').InstanceSettings): Promise<void> {
     const sessionId = session.sessionId;
     let retainOperation = false;
     try {
@@ -193,6 +209,7 @@ export async function generateSubtitlesForTab(tabId: number, pageStatus: Support
             targetLanguage: settings.targetLanguage,
             aiProvider: settings.aiProvider,
             ...aiSelectionPayload(settings),
+            ...initialAiSelectionPayload(settings, instanceSettings),
             includeRomanization: settings.showRomanization,
             includeTranslation: settings.showTranslation,
         });
@@ -226,6 +243,7 @@ export async function generateSubtitlesForTab(tabId: number, pageStatus: Support
             targetLanguage: settings.targetLanguage,
             aiProvider: settings.aiProvider,
             ...aiSelectionPayload(settings),
+            ...initialAiSelectionPayload(settings, instanceSettings),
             includeRomanization: settings.showRomanization,
             includeTranslation: settings.showTranslation,
         });
@@ -764,4 +782,33 @@ export function aiSelectionPayload(settings: ExtensionSettings): Pick<CreateSubt
         return { aiModel: settings.claudeApiModel, ...(CLAUDE_FAST_MODELS.includes(settings.claudeApiModel) ? { aiFastMode: settings.claudeApiFastMode } : {}) };
     }
     return {};
+}
+
+export function initialAiSelectionPayload(
+    settings: ExtensionSettings,
+    instanceSettings?: import('../contracts').InstanceSettings,
+): Pick<CreateSubtitleJobRequest, 'initialAiProvider' | 'initialAiModel' | 'initialAiFastMode' | 'refinementEnabled'> {
+    const payload: Pick<CreateSubtitleJobRequest, 'initialAiProvider' | 'initialAiModel' | 'initialAiFastMode' | 'refinementEnabled'> = {};
+    if (settings.initialAiProvider === 'auto') {
+        if (instanceSettings?.localFastTranslator?.configured) {
+            payload.initialAiProvider = 'local_fast_translator';
+        }
+    } else {
+        payload.initialAiProvider = settings.initialAiProvider;
+        if (settings.initialAiProvider === 'codex') {
+            payload.initialAiModel = settings.initialCodexModel;
+            payload.initialAiFastMode = settings.initialCodexFastMode;
+        } else if (settings.initialAiProvider === 'claude') {
+            payload.initialAiModel = settings.initialClaudeModel;
+        } else if (settings.initialAiProvider === 'anthropic') {
+            payload.initialAiModel = settings.initialClaudeApiModel;
+            if (CLAUDE_FAST_MODELS.includes(settings.initialClaudeApiModel)) {
+                payload.initialAiFastMode = settings.initialClaudeApiFastMode;
+            }
+        }
+    }
+    if (!settings.refinementEnabled) {
+        payload.refinementEnabled = false;
+    }
+    return payload;
 }

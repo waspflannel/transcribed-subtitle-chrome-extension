@@ -42,8 +42,14 @@ class StreamingCompactTranslationService
             return [];
         }
 
+        $explicitInitial = is_string($job->initial_ai_provider) && $job->initial_ai_provider !== ''
+            ? $job->initial_ai_provider
+            : null;
         $selection = $this->selector->select($job);
-        if (in_array($selection->provider, ['codex', 'claude'], true)) {
+        $canUseCloudFallback = ! in_array($selection->provider, ['codex', 'claude'], true);
+        $preferLocal = $explicitInitial === LocalFastTranslationService::PROVIDER_ID
+            || ($explicitInitial === null && $canUseCloudFallback);
+        if (! $preferLocal && ! $canUseCloudFallback) {
             return [];
         }
 
@@ -67,18 +73,29 @@ class StreamingCompactTranslationService
         $buffer = '';
         $startedAtMs = (int) floor(microtime(true) * 1000);
 
-        $localTranslations = $this->tryLocalTranslation(
-            job: $job,
-            instructions: (string) $agent->instructions(),
-            prompt: $prompt,
-            validIndexes: $validIndexes,
-            onCueTranslated: $onCueTranslated,
-            includeRomanization: $includeRomanization,
-            onCueRomanized: $onCueRomanized,
-            startedAtMs: $startedAtMs,
-        );
-        if ($localTranslations !== null) {
-            return $localTranslations;
+        if ($preferLocal) {
+            $localTranslations = $this->tryLocalTranslation(
+                job: $job,
+                instructions: (string) $agent->instructions(),
+                prompt: $prompt,
+                validIndexes: $validIndexes,
+                onCueTranslated: $onCueTranslated,
+                includeRomanization: $includeRomanization,
+                onCueRomanized: $onCueRomanized,
+                startedAtMs: $startedAtMs,
+            );
+            if ($localTranslations !== null) {
+                return $localTranslations;
+            }
+            if ($explicitInitial === LocalFastTranslationService::PROVIDER_ID && (! $canUseCloudFallback || ! $job->isRefinementEnabled())) {
+                throw SubtitleProcessingException::providerUnavailable(
+                    'Local fast model is unavailable.',
+                    ['provider' => LocalFastTranslationService::PROVIDER_ID, 'reason' => 'local_fast_translator_unavailable'],
+                );
+            }
+            if (! $canUseCloudFallback) {
+                return [];
+            }
         }
 
         try {
