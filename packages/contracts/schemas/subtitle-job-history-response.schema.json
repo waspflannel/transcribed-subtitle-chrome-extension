@@ -449,7 +449,8 @@
           "enum": [
             "elevenlabs",
             "whisper_compatible",
-            "cohere_local"
+            "cohere_local",
+            "gemini_transcribe"
           ]
         },
         "transcriptionModel": {

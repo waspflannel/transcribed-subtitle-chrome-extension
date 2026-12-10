@@ -85,6 +85,14 @@ export const TRANSCRIPTION_PROVIDERS: readonly TranscriptionProviderSpec[] = [
     customEndpoint: false,
   },
   {
+    id: 'gemini_transcribe',
+    label: 'Gemini Transcribe 1',
+    defaultModel: 'gemini-transcribe-1',
+    hint: 'Gemini API key',
+    customizableModel: false,
+    customEndpoint: false,
+  },
+  {
     id: 'whisper_compatible',
     label: 'OpenAI Whisper / Compatible',
     defaultModel: 'whisper-1',

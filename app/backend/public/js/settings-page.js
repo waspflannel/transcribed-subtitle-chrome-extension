@@ -17,6 +17,7 @@
 
     const TRANSCRIPTION_PROVIDERS = [
         { id: 'elevenlabs', label: 'ElevenLabs', defaultModel: 'scribe_v3', customizableModel: false, customEndpoint: false },
+        { id: 'gemini_transcribe', label: 'Gemini Transcribe 1', defaultModel: 'gemini-transcribe-1', customizableModel: false, customEndpoint: false },
         { id: 'whisper_compatible', label: 'OpenAI Whisper / Compatible', defaultModel: 'whisper-1', defaultBaseUrl: 'https://api.openai.com/v1', customizableModel: true, customEndpoint: true },
     ];
 
@@ -435,7 +436,7 @@
                                     ? { apiKey: null, baseUrl: null, model: null, label: null }
                                     : { apiKey: null };
                                 const patch = {
-                                    ...(spec.id === 'whisper_compatible' && latestSettings?.transcriptionProvider === 'whisper_compatible'
+                                    ...((spec.id === 'whisper_compatible' || spec.id === 'gemini_transcribe') && latestSettings?.transcriptionProvider === spec.id
                                         ? { transcriptionProvider: 'elevenlabs' }
                                         : {}),
                                     providers: { [spec.id]: clearFields },
@@ -462,6 +463,7 @@
                     const subtitleEl = host.querySelector(`[data-provider-subtitle="${spec.id}"]`);
                     if (subtitleEl) {
                         if (spec.id === 'elevenlabs') subtitleEl.textContent = `${model || 'scribe_v3'} · API key`;
+                        else if (spec.id === 'gemini_transcribe') subtitleEl.textContent = `${model || 'gemini-transcribe-1'} · API key`;
                         else if (spec.customEndpoint) subtitleEl.textContent = [model || 'API key', baseUrl].filter(Boolean).join(' · ');
                         else subtitleEl.textContent = model || 'API key';
                     }
@@ -569,6 +571,8 @@
         if (activeTx === 'cohere_local') {
             const modelName = cohere?.model === 'cohere-transcribe-2.0' ? '2.0' : '2.0 Nano';
             transcriptionSummary.textContent = `Cohere ${modelName} (${cohere?.device || 'local'})`;
+        } else if (activeTx === 'gemini_transcribe') {
+            transcriptionSummary.textContent = 'Gemini Transcribe 1';
         } else if (activeTx === 'whisper_compatible') {
             const label = latestSettings.providers?.whisper_compatible?.label;
             transcriptionSummary.textContent = label && label !== 'OpenAI Whisper' ? label : 'OpenAI Whisper';

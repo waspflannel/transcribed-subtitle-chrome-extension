@@ -15,6 +15,10 @@ export function transcriptionSummaryLabel(state: PanelState | null): string {
     const model = settings.cohereLocal?.model === 'cohere-transcribe-2.0' ? '2.0' : '2.0 Nano';
     return t('Cohere {model}', { model });
   }
+  if (active === 'gemini_transcribe') {
+    const model = settings.providers.gemini_transcribe?.model || 'gemini-transcribe-1';
+    return `${t('Gemini Transcribe 1')} · ${model}`;
+  }
   if (active === 'whisper_compatible') {
     const provider = settings.providers.whisper_compatible;
     const label = provider?.label && provider.label !== 'OpenAI Whisper'
@@ -145,6 +149,8 @@ export function bindTranscriptionPicker(
         if (hintEl) {
           if (id === 'elevenlabs') {
             hintEl.textContent = `${providerState?.model || 'scribe_v3'} · ${t('API key')}`;
+          } else if (id === 'gemini_transcribe') {
+            hintEl.textContent = `${providerState?.model || 'gemini-transcribe-1'} · ${t('API key')}`;
           } else if (id === 'cohere_local') {
             const modelLabel = providerState?.model || t('Local ASR sidecar');
             const cohereState = settings?.cohereLocal;
@@ -210,7 +216,9 @@ export function bindTranscriptionPicker(
       transcriptionReadinessText.textContent = missing
         ? (activeTx === 'elevenlabs'
           ? t('Add an ElevenLabs API key in Settings before generating subtitles.')
-          : t('Configure an audio transcription provider in Settings before generating subtitles.'))
+          : activeTx === 'gemini_transcribe'
+            ? t('Add a Google Gemini API key in Settings before generating subtitles.')
+            : t('Configure an audio transcription provider in Settings before generating subtitles.'))
         : '';
     },
   };

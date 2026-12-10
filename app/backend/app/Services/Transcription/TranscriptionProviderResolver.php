@@ -14,12 +14,14 @@ class TranscriptionProviderResolver
     public function __construct(
         private readonly ElevenLabsScribeTranscriptionService $elevenlabs,
         private readonly CohereLocalTranscriptionService $cohere,
+        private readonly GeminiTranscribeService $geminiTranscribe,
     ) {}
 
     public function forProvider(string $provider): TranscriptionProvider
     {
         return match ($provider) {
             'cohere_local' => $this->cohere,
+            'gemini_transcribe' => $this->geminiTranscribe,
             default => $this->elevenlabs->forProvider($provider),
         };
     }
@@ -78,6 +80,14 @@ class TranscriptionProviderResolver
                 'Local Cohere ASR sidecar is not ready. Start the sidecar or configure ElevenLabs.',
                 ['provider' => 'cohere_local'],
             );
+        }
+
+        if ($provider === 'gemini_transcribe') {
+            return [
+                'provider' => 'gemini_transcribe',
+                'model' => $this->geminiTranscribe->defaultModel(),
+                'fallbackFrom' => null,
+            ];
         }
 
         $resolvedModel = $provider === 'whisper_compatible' && is_string($requestedModel) && trim($requestedModel) !== ''

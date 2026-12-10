@@ -428,7 +428,8 @@
       "enum": [
         "elevenlabs",
         "whisper_compatible",
-        "cohere_local"
+        "cohere_local",
+        "gemini_transcribe"
       ],
       "description": "Resolved speech-to-text provider pinned for this job."
     },

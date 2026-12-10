@@ -14,6 +14,7 @@ const settings: InstanceSettings = {
     mistral: { configured: false, model: 'mistral-small-latest' },
     xai: { configured: false, model: 'grok-3-mini' },
     elevenlabs: { configured: true, model: 'scribe_v3' },
+    gemini_transcribe: { configured: false, model: 'gemini-transcribe-1' },
     whisper_compatible: { configured: false, model: 'whisper-1', baseUrl: 'https://api.openai.com/v1', label: 'OpenAI Whisper' },
     claude: { configured: false, available: false },
     anthropic: { configured: false, model: 'claude-sonnet-5-5' },

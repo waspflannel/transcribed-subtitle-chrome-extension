@@ -86,11 +86,13 @@ class SubtitleWorkflowLogger
         $adapter = match ($provider) {
             'cohere_local' => 'cohere-local-http',
             'whisper_compatible' => 'whisper-http',
+            'gemini_transcribe' => 'gemini-transcribe-http',
             default => 'elevenlabs-http',
         };
         $model = $job->transcription_model ?: match ($provider) {
             'cohere_local' => (string) config('subtitles.cohere.model', 'cohere-transcribe-2.0-nano'),
             'whisper_compatible' => (string) config('ai.providers.whisper_compatible.models.transcription.default', 'whisper-1'),
+            'gemini_transcribe' => (string) config('ai.providers.gemini_transcribe.models.transcription.default', 'gemini-transcribe-1'),
             default => (string) config('ai.providers.'.Lab::ElevenLabs->value.'.models.transcription.default'),
         };
 

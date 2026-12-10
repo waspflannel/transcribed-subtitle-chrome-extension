@@ -50,6 +50,17 @@ return [
             'models' => ['text' => ['default' => 'gemini-2.5-flash']],
         ],
 
+        'gemini_transcribe' => [
+            'driver' => 'gemini_transcribe',
+            'key' => env('GEMINI_TRANSCRIBE_API_KEY', env('GEMINI_API_KEY')),
+            'url' => env('GEMINI_TRANSCRIBE_URL', env('GEMINI_URL', 'https://generativelanguage.googleapis.com')),
+            'models' => [
+                'transcription' => [
+                    'default' => env('GEMINI_TRANSCRIBE_MODEL', 'gemini-transcribe-1'),
+                ],
+            ],
+        ],
+
         'groq' => [
             'driver' => 'groq',
             'key' => env('GROQ_API_KEY'),

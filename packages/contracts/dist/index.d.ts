@@ -65,6 +65,10 @@ export interface InstanceSettings {
       configured: boolean;
       model: string;
     };
+    gemini_transcribe: {
+      configured: boolean;
+      model: string;
+    };
     claude: {
       configured: boolean;
       available: boolean;
@@ -86,7 +90,7 @@ export interface InstanceSettings {
       label: string;
     };
   };
-  transcriptionProvider: 'elevenlabs' | 'whisper_compatible' | 'cohere_local';
+  transcriptionProvider: 'elevenlabs' | 'whisper_compatible' | 'cohere_local' | 'gemini_transcribe';
   cohereLocal?: {
     available: boolean;
     configured: boolean;
@@ -111,12 +115,13 @@ export interface UpdateInstanceSettings {
     mistral?: CustomModelProvider;
     xai?: CustomModelProvider;
     elevenlabs?: KeyOnlyProvider;
+    gemini_transcribe?: KeyOnlyProvider;
     claude?: KeyOnlyProvider;
     anthropic?: CustomModelProvider;
     openai_compatible?: CustomEndpointProvider;
     whisper_compatible?: CustomEndpointProvider;
   };
-  transcriptionProvider?: 'elevenlabs' | 'whisper_compatible' | 'cohere_local';
+  transcriptionProvider?: 'elevenlabs' | 'whisper_compatible' | 'cohere_local' | 'gemini_transcribe';
   cohereModel?: 'cohere-transcribe-2.0' | 'cohere-transcribe-2.0-nano';
   retentionDays?: number | null;
 }
@@ -411,11 +416,11 @@ export type CreateSubtitleJobRequest = {
   /**
    * Preferred speech-to-text provider for this job.
    */
-  transcriptionProvider?: 'elevenlabs' | 'whisper_compatible' | 'cohere_local';
+  transcriptionProvider?: 'elevenlabs' | 'whisper_compatible' | 'cohere_local' | 'gemini_transcribe';
   /**
    * Optional transcription model pinned at job creation.
    */
-  transcriptionModel?: 'scribe_v3' | 'cohere-transcribe-2.0' | 'cohere-transcribe-2.0-nano';
+  transcriptionModel?: 'scribe_v3' | 'cohere-transcribe-2.0' | 'cohere-transcribe-2.0-nano' | 'gemini-transcribe-1';
 };
 
 // Source: schemas/learning-token-request.schema.json
@@ -968,7 +973,7 @@ export type JobResponse = {
   /**
    * Resolved speech-to-text provider pinned for this job.
    */
-  transcriptionProvider?: 'elevenlabs' | 'whisper_compatible' | 'cohere_local';
+  transcriptionProvider?: 'elevenlabs' | 'whisper_compatible' | 'cohere_local' | 'gemini_transcribe';
   /**
    * Resolved speech-to-text model pinned for this job.
    */
@@ -1345,7 +1350,7 @@ export type SubtitleJobHistoryItem = {
    * Pinned Codex fast mode. Absent on older jobs means false.
    */
   aiFastMode?: boolean;
-  transcriptionProvider?: 'elevenlabs' | 'whisper_compatible' | 'cohere_local';
+  transcriptionProvider?: 'elevenlabs' | 'whisper_compatible' | 'cohere_local' | 'gemini_transcribe';
   transcriptionModel?: string;
   qualityTier?: 'fast' | 'refined';
   refinementStatus?: 'none' | 'refining' | 'completed' | 'cancelled' | 'failed';

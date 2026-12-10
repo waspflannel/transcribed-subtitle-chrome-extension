@@ -25,6 +25,7 @@ function makeProviders(overrides: Partial<InstanceSettings['providers']> = {}): 
       mistral: { configured: false, model: 'mistral-small-latest' },
       xai: { configured: false, model: 'grok-3-mini' },
       elevenlabs: { configured: true, model: 'scribe_v3' },
+      gemini_transcribe: { configured: false, model: 'gemini-transcribe-1' },
       whisper_compatible: { configured: false, model: 'whisper-1', baseUrl: 'https://api.openai.com/v1', label: 'OpenAI Whisper' },
       claude: { configured: false, available: true },
       anthropic: { configured: true, model: 'claude-opus-5-5' },

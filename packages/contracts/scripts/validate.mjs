@@ -172,7 +172,7 @@ for (const allowPartial of [true, false, 'true', null]) {
 
 const instanceSettings = ajv.getSchema('instance-settings.schema.json');
 const updateSettings = ajv.getSchema('update-instance-settings.schema.json');
-const settings = { providers: { openai: { configured: true, model: 'm' }, cerebras: { configured: false, model: 'm' }, gemini: { configured: false, model: 'm' }, openrouter: { configured: true, model: 'openai/gpt-4.1-mini' }, groq: { configured: false, model: 'm' }, deepseek: { configured: false, model: 'm' }, mistral: { configured: false, model: 'm' }, xai: { configured: false, model: 'm' }, openai_compatible: { configured: false, model: '', baseUrl: null, label: 'Custom' }, whisper_compatible: { configured: false, model: 'whisper-1', baseUrl: 'https://api.openai.com/v1', label: 'OpenAI Whisper' }, elevenlabs: { configured: true, model: 'm' }, claude: { configured: true, available: true }, anthropic: { configured: false, model: 'claude-sonnet-5-5' } }, transcriptionProvider: 'elevenlabs', retentionDays: null };
+const settings = { providers: { openai: { configured: true, model: 'm' }, cerebras: { configured: false, model: 'm' }, gemini: { configured: false, model: 'm' }, openrouter: { configured: true, model: 'openai/gpt-4.1-mini' }, groq: { configured: false, model: 'm' }, deepseek: { configured: false, model: 'm' }, mistral: { configured: false, model: 'm' }, xai: { configured: false, model: 'm' }, openai_compatible: { configured: false, model: '', baseUrl: null, label: 'Custom' }, whisper_compatible: { configured: false, model: 'whisper-1', baseUrl: 'https://api.openai.com/v1', label: 'OpenAI Whisper' }, elevenlabs: { configured: true, model: 'm' }, gemini_transcribe: { configured: false, model: 'gemini-transcribe-1' }, claude: { configured: true, available: true }, anthropic: { configured: false, model: 'claude-sonnet-5-5' } }, transcriptionProvider: 'elevenlabs', retentionDays: null };
 if (!instanceSettings(settings)) throw new Error('Rejected valid instance settings');
 if (!instanceSettings({
   ...settings,
@@ -184,7 +184,7 @@ if (!updateSettings({ providers: { openrouter: { apiKey: 'or-key', model: 'anthr
 for (const unsafeModel of ['../etc', 'a..b', 'bad model', '']) {
   assertInvalid(updateSettings, { providers: { openrouter: { model: unsafeModel } } }, `unsafe model ${JSON.stringify(unsafeModel)}`);
 }
-for (const forbiddenModel of ['elevenlabs', 'claude']) {
+for (const forbiddenModel of ['elevenlabs', 'gemini_transcribe', 'claude']) {
   assertInvalid(updateSettings, { providers: { [forbiddenModel]: { model: 'custom' } } }, `model override on ${forbiddenModel}`);
 }
 for (const removed of [{ thinking: 'medium' }, { model: 'sonnet' }]) {

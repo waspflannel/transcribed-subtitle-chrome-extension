@@ -18,7 +18,7 @@ use Laravel\Ai\AiManager;
 
 class InstanceSettings
 {
-    public const TRANSCRIPTION_PROVIDERS = ['elevenlabs', 'whisper_compatible', 'cohere_local'];
+    public const TRANSCRIPTION_PROVIDERS = ['elevenlabs', 'whisper_compatible', 'cohere_local', 'gemini_transcribe'];
 
     public const PROVIDER_LABELS = [
         'openai' => 'OpenAI',
@@ -33,6 +33,7 @@ class InstanceSettings
         'whisper_compatible' => 'OpenAI Whisper',
         'anthropic' => 'Claude',
         'elevenlabs' => 'ElevenLabs',
+        'gemini_transcribe' => 'Gemini Transcribe 1',
         'claude' => 'Claude',
     ];
 
@@ -64,6 +65,7 @@ class InstanceSettings
         // Claude API: default model slug can be customized in Settings; jobs can also pin a slug.
         'anthropic' => ['key' => 'ai.providers.anthropic.key', 'model' => 'ai.providers.anthropic.models.text.default', 'customModel' => true, 'customEndpoint' => false],
         'elevenlabs' => ['key' => 'ai.providers.eleven.key', 'model' => 'ai.providers.eleven.models.transcription.default', 'customModel' => false, 'customEndpoint' => false],
+        'gemini_transcribe' => ['key' => 'ai.providers.gemini_transcribe.key', 'model' => 'ai.providers.gemini_transcribe.models.transcription.default', 'customModel' => false, 'customEndpoint' => false],
         // Each Claude job carries its own model, like Codex.
         'claude' => ['key' => 'claude-code.token', 'customModel' => false, 'customEndpoint' => false],
     ];
@@ -141,10 +143,24 @@ class InstanceSettings
                 ) || $changed;
             }
 
-            // Claude Code and whisper_compatible do not use Laravel AI SDK cached instances.
-            if ($changed && ! in_array($provider, ['claude', 'whisper_compatible'], true)) {
+            // Claude Code, whisper_compatible, and gemini_transcribe do not use Laravel AI SDK cached instances.
+            if ($changed && ! in_array($provider, ['claude', 'whisper_compatible', 'gemini_transcribe'], true)) {
                 app(AiManager::class)->forgetInstance($provider === 'elevenlabs' ? 'eleven' : $provider);
             }
+        }
+
+        // Reuse the configured Google Gemini API key for Gemini Transcribe 1 unless explicitly overridden or removed.
+        $storedGeminiTx = $values['providers']['gemini_transcribe'] ?? [];
+        if (! array_key_exists('apiKey', $storedGeminiTx)) {
+            $geminiKey = config('ai.providers.gemini.key');
+            $this->applyOverridableConfig(
+                'ai.providers.gemini_transcribe.key',
+                'ai.providers.gemini_transcribe._base_key',
+                'ai.providers.gemini_transcribe._applied_key',
+                is_string($geminiKey) && trim($geminiKey) !== '' ? $geminiKey : null,
+            );
+        } else {
+            config(['ai.providers.gemini_transcribe._applied_key' => null]);
         }
 
         $cohereModel = $values['cohereModel'] ?? null;
@@ -165,7 +181,7 @@ class InstanceSettings
 
         $configured = (string) config('subtitles.transcription.provider', 'elevenlabs');
 
-        if ($configured === 'cohere_local' || $configured === 'whisper_compatible') {
+        if (in_array($configured, ['cohere_local', 'whisper_compatible', 'gemini_transcribe'], true)) {
             return $configured;
         }
 

@@ -344,7 +344,8 @@
       "enum": [
         "elevenlabs",
         "whisper_compatible",
-        "cohere_local"
+        "cohere_local",
+        "gemini_transcribe"
       ],
       "description": "Preferred speech-to-text provider for this job."
     },
@@ -353,7 +354,8 @@
       "enum": [
         "scribe_v3",
         "cohere-transcribe-2.0",
-        "cohere-transcribe-2.0-nano"
+        "cohere-transcribe-2.0-nano",
+        "gemini-transcribe-1"
       ],
       "description": "Optional transcription model pinned at job creation."
     }

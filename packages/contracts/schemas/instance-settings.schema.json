@@ -162,6 +162,23 @@
             }
           }
         },
+        "gemini_transcribe": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "configured",
+            "model"
+          ],
+          "properties": {
+            "configured": {
+              "type": "boolean"
+            },
+            "model": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
         "claude": {
           "type": "object",
           "additionalProperties": false,
@@ -268,6 +285,7 @@
         "mistral",
         "xai",
         "elevenlabs",
+        "gemini_transcribe",
         "claude",
         "anthropic",
         "openai_compatible",
@@ -279,7 +297,8 @@
       "enum": [
         "elevenlabs",
         "whisper_compatible",
-        "cohere_local"
+        "cohere_local",
+        "gemini_transcribe"
       ]
     },
     "cohereLocal": {

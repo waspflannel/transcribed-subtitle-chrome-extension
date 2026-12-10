@@ -39,6 +39,7 @@
                     <div class="settings-row-body">
                         <div class="seg-group" role="group" aria-label="Default transcription">
                             <button type="button" class="seg-btn" data-transcription-choice="elevenlabs" aria-pressed="false">ElevenLabs</button>
+                            <button type="button" class="seg-btn" data-transcription-choice="gemini_transcribe" aria-pressed="false">Gemini Transcribe 1</button>
                             <button type="button" class="seg-btn" data-transcription-choice="whisper_compatible" aria-pressed="false">Whisper</button>
                             <button type="button" class="seg-btn" data-transcription-choice="cohere_local" aria-pressed="false">Cohere 2 (Local)</button>
                         </div>

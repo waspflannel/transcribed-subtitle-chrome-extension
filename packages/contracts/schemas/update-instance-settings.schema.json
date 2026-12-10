@@ -93,6 +93,7 @@
         "mistral": { "$ref": "#/$defs/customModelProvider" },
         "xai": { "$ref": "#/$defs/customModelProvider" },
         "elevenlabs": { "$ref": "#/$defs/keyOnlyProvider" },
+        "gemini_transcribe": { "$ref": "#/$defs/keyOnlyProvider" },
         "claude": { "$ref": "#/$defs/keyOnlyProvider" },
         "anthropic": { "$ref": "#/$defs/customModelProvider" },
         "openai_compatible": { "$ref": "#/$defs/customEndpointProvider" },
@@ -105,7 +106,8 @@
       "enum": [
         "elevenlabs",
         "whisper_compatible",
-        "cohere_local"
+        "cohere_local",
+        "gemini_transcribe"
       ]
     },
     "cohereModel": {

@@ -169,6 +169,7 @@ class VideoTranscriptCache
         $resolvedModel = trim((string) ($transcriptionModel ?: match ($transcriptionProvider) {
             'cohere_local' => config('subtitles.cohere.model', 'cohere-transcribe-2.0-nano'),
             'whisper_compatible' => config('ai.providers.whisper_compatible.models.transcription.default', 'whisper-1'),
+            'gemini_transcribe' => config('ai.providers.gemini_transcribe.models.transcription.default', 'gemini-transcribe-1'),
             default => config('ai.providers.'.Lab::ElevenLabs->value.'.models.transcription.default'),
         }));
 

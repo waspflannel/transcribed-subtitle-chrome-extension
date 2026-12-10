@@ -108,7 +108,7 @@ const apiMock = vi.hoisted(() => ({
   cancelSubtitleJob: vi.fn(),
   deleteSavedGeneration: vi.fn(),
   listSubtitleJobs: vi.fn(async () => ({ jobs: [] })),
-  getInstanceSettings: vi.fn(async () => ({ providers: { ...Object.fromEntries(['openai','cerebras','gemini','openrouter','groq','deepseek','mistral','xai','elevenlabs','anthropic'].map(name => [name, { configured: true, model: 'test-model' }])), claude: { configured: true, available: true }, openai_compatible: { configured: false, model: '', baseUrl: null, label: 'Custom' }, whisper_compatible: { configured: false, model: 'whisper-1', baseUrl: 'https://api.openai.com/v1', label: 'OpenAI Whisper' } } as Record<string, { configured: boolean; model?: string; available?: boolean; baseUrl?: string | null; label?: string }>, transcriptionProvider: 'elevenlabs' as 'elevenlabs' | 'whisper_compatible' | 'cohere_local', retentionDays: null })),
+  getInstanceSettings: vi.fn(async () => ({ providers: { ...Object.fromEntries(['openai','cerebras','gemini','openrouter','groq','deepseek','mistral','xai','elevenlabs','gemini_transcribe','anthropic'].map(name => [name, { configured: true, model: 'test-model' }])), claude: { configured: true, available: true }, openai_compatible: { configured: false, model: '', baseUrl: null, label: 'Custom' }, whisper_compatible: { configured: false, model: 'whisper-1', baseUrl: 'https://api.openai.com/v1', label: 'OpenAI Whisper' } } as Record<string, { configured: boolean; model?: string; available?: boolean; baseUrl?: string | null; label?: string }>, transcriptionProvider: 'elevenlabs' as 'elevenlabs' | 'whisper_compatible' | 'cohere_local' | 'gemini_transcribe', retentionDays: null })),
 }));
 
 const browserMock = vi.hoisted(() => {

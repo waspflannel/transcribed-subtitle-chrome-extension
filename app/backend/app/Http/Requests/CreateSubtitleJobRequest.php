@@ -53,6 +53,8 @@ class CreateSubtitleJobRequest extends FormRequest
                     $provider = $this->input('transcriptionProvider') ?: app(InstanceSettings::class)->transcriptionProvider();
                     if ($provider === 'elevenlabs' && $value !== 'scribe_v3') {
                         $fail('Invalid transcription model for ElevenLabs.');
+                    } elseif ($provider === 'gemini_transcribe' && $value !== 'gemini-transcribe-1') {
+                        $fail('Invalid transcription model for Gemini Transcribe 1.');
                     } elseif ($provider === 'cohere_local' && ! in_array($value, CohereLanguageSupport::MODELS, true)) {
                         $fail('Invalid transcription model for Cohere.');
                     }

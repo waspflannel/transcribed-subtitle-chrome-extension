@@ -510,6 +510,7 @@ it('shows configured flexible BYOK providers like OpenRouter in Watch AI and sav
         mistral: { configured: false, model: 'mistral-small-latest' },
         xai: { configured: false, model: 'grok-3-mini' },
         elevenlabs: { configured: true, model: 'scribe_v3' },
+        gemini_transcribe: { configured: false, model: 'gemini-transcribe-1' },
         whisper_compatible: { configured: true, model: 'whisper-large-v3', baseUrl: 'http://127.0.0.1:8080/v1', label: 'Local Whisper' },
         claude: { configured: false, available: false },
         anthropic: { configured: false, model: 'claude-sonnet-5-5' },
@@ -572,6 +573,7 @@ it('shows Watch Analysis (Initial analysis + Refinement) and Transcription picke
         mistral: { configured: false, model: 'mistral-small-latest' },
         xai: { configured: false, model: 'grok-3-mini' },
         elevenlabs: { configured: true, model: 'scribe_v3' },
+        gemini_transcribe: { configured: false, model: 'gemini-transcribe-1' },
         whisper_compatible: { configured: false, model: 'whisper-1', baseUrl: 'https://api.openai.com/v1', label: 'OpenAI Whisper' },
         claude: { configured: false, available: false },
         anthropic: { configured: false, model: 'claude-sonnet-5-5' },
@@ -600,7 +602,7 @@ it('shows Watch Analysis (Initial analysis + Refinement) and Transcription picke
           instanceSettings: {
             ...state.instanceSettings,
             ...(typeof request.patch.transcriptionProvider === 'string'
-              ? { transcriptionProvider: request.patch.transcriptionProvider as 'elevenlabs' | 'whisper_compatible' | 'cohere_local' }
+              ? { transcriptionProvider: request.patch.transcriptionProvider as 'elevenlabs' | 'whisper_compatible' | 'cohere_local' | 'gemini_transcribe' }
               : {}),
             ...(typeof request.patch.cohereModel === 'string' && state.instanceSettings.cohereLocal
               ? { cohereLocal: { ...state.instanceSettings.cohereLocal, model: request.patch.cohereModel } }
@@ -825,6 +827,7 @@ it('keeps standby local models selectable with clear Standby/Loaded/GPU+CPU labe
         mistral: { configured: false, model: 'mistral-small-latest' },
         xai: { configured: false, model: 'grok-3-mini' },
         elevenlabs: { configured: true, model: 'scribe_v3' },
+        gemini_transcribe: { configured: false, model: 'gemini-transcribe-1' },
         whisper_compatible: { configured: false, model: 'whisper-1', baseUrl: 'https://api.openai.com/v1', label: 'OpenAI Whisper' },
         claude: { configured: false, available: false },
         anthropic: { configured: false, model: 'claude-sonnet-5-5' },
