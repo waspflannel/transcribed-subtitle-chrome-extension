@@ -11,10 +11,6 @@ export function transcriptionSummaryLabel(state: PanelState | null): string {
   const settings = state?.instanceSettings;
   if (!settings) return '—';
   const active = settings.transcriptionProvider ?? 'elevenlabs';
-  if (active === 'cohere_local') {
-    const model = settings.cohereLocal?.model === 'cohere-transcribe-2.0' ? '2.0' : '2.0 Nano';
-    return t('Cohere {model}', { model });
-  }
   if (active === 'gemini_transcribe') {
     const model = settings.providers.gemini_transcribe?.model || 'gemini-transcribe-1';
     return `${t('Gemini Transcribe 1')} · ${model}`;
@@ -25,6 +21,22 @@ export function transcriptionSummaryLabel(state: PanelState | null): string {
       ? provider.label
       : t('OpenAI Whisper');
     return provider?.model ? `${label} · ${provider.model}` : label;
+  }
+  if (active === 'cohere_local') {
+    const provider = settings.providers.cohere_local;
+    const label = provider?.label && provider.label !== 'Cohere Transcribe 2 (2B)'
+      ? provider.label
+      : t('Cohere Transcribe 2 (2B)');
+    const model = provider?.model || 'cohere-transcribe-2.0';
+    return `${label} · ${model}`;
+  }
+  if (active === 'cohere_local_nano') {
+    const provider = settings.providers.cohere_local_nano;
+    const label = provider?.label && provider.label !== 'Cohere Transcribe 2 Nano'
+      ? provider.label
+      : t('Cohere Transcribe 2 Nano');
+    const model = provider?.model || 'cohere-transcribe-2.0-nano';
+    return `${label} · ${model}`;
   }
   const model = settings.providers.elevenlabs?.model || 'scribe_v3';
   return `${t('ElevenLabs')} · ${model}`;
@@ -47,13 +59,6 @@ export function bindTranscriptionPicker(
       <fieldset class="provider-list" data-transcription-picker>
         <legend class="sr-only" data-i18n="Audio transcription">${t('Audio transcription')}</legend>
       </fieldset>
-      <div class="stack" data-picker-cohere-options hidden>
-        <div class="seg full" role="group" aria-label="Cohere model" data-i18n-aria-label="Cohere model" data-picker-cohere-model-group>
-          <button type="button" data-picker-cohere-model="cohere-transcribe-2.0-nano" aria-pressed="true" data-i18n="2.0 Nano (Fast)">${t('2.0 Nano (Fast)')}</button>
-          <button type="button" data-picker-cohere-model="cohere-transcribe-2.0" aria-pressed="false" data-i18n="2.0 (2B)">${t('2.0 (2B)')}</button>
-        </div>
-        <p class="microcopy" data-picker-cohere-status></p>
-      </div>
       ${options.onOpenSettings ? `
         <button type="button" class="link-button add-provider-link" data-action="open-settings" data-i18n="Manage providers">${t('Manage providers')}</button>
       ` : ''}
@@ -65,9 +70,6 @@ export function bindTranscriptionPicker(
   `;
 
   const transcriptionList = root.querySelector<HTMLFieldSetElement>('[data-transcription-picker]')!;
-  const cohereOptions = root.querySelector<HTMLElement>('[data-picker-cohere-options]')!;
-  const cohereModelButtons = root.querySelectorAll<HTMLButtonElement>('[data-picker-cohere-model]');
-  const cohereStatus = root.querySelector<HTMLElement>('[data-picker-cohere-status]')!;
   const transcriptionReadiness = root.querySelector<HTMLElement>('[data-transcription-readiness]')!;
   const transcriptionReadinessText = root.querySelector<HTMLElement>('[data-transcription-readiness-text]')!;
 
@@ -80,14 +82,6 @@ export function bindTranscriptionPicker(
     if (!(target instanceof HTMLInputElement) || target.name !== prefix || !target.checked || busy) return;
     options.onChange({ transcriptionProvider: target.value as TranscriptionProviderId });
   });
-
-  for (const button of cohereModelButtons) {
-    button.addEventListener('click', () => {
-      const model = button.dataset.pickerCohereModel as 'cohere-transcribe-2.0' | 'cohere-transcribe-2.0-nano' | undefined;
-      if (!model || busy) return;
-      options.onChange({ transcriptionProvider: 'cohere_local', cohereModel: model });
-    });
-  }
 
   if (options.onOpenSettings) {
     for (const btn of root.querySelectorAll<HTMLButtonElement>('[data-action="open-settings"]')) {
@@ -103,9 +97,7 @@ export function bindTranscriptionPicker(
       const visibleTx = !settings
         ? TRANSCRIPTION_ENGINES.filter(item => item.id === 'elevenlabs')
         : TRANSCRIPTION_ENGINES.filter(item =>
-            item.id === activeTx || Boolean(item.id === 'cohere_local'
-              ? settings.cohereLocal?.available
-              : settings.providers[item.id]?.configured),
+            item.id === activeTx || Boolean(settings.providers[item.id]?.configured),
           );
 
       const txKey = JSON.stringify([interfaceLocale(), visibleTx.map(item => item.id)]);
@@ -133,9 +125,7 @@ export function bindTranscriptionPicker(
       for (const radio of txRadios) {
         const id = radio.value as TranscriptionProviderId;
         const spec = TRANSCRIPTION_ENGINES.find(item => item.id === id)!;
-        const providerState = id === 'cohere_local'
-          ? settings?.cohereLocal
-          : settings?.providers[id];
+        const providerState = settings?.providers[id];
         radio.checked = activeTx === id;
         radio.disabled = disabled;
 
@@ -151,17 +141,11 @@ export function bindTranscriptionPicker(
             hintEl.textContent = `${providerState?.model || 'scribe_v3'} · ${t('API key')}`;
           } else if (id === 'gemini_transcribe') {
             hintEl.textContent = `${providerState?.model || 'gemini-transcribe-1'} · ${t('API key')}`;
-          } else if (id === 'cohere_local') {
-            const modelLabel = providerState?.model || t('Local ASR sidecar');
-            const cohereState = settings?.cohereLocal;
-            hintEl.textContent = cohereState?.configured && cohereState.loaded === false
-              ? `${modelLabel} · ${t('Standby (loads on generate)')}`
-              : modelLabel;
           } else {
             const baseUrl = providerState && 'baseUrl' in providerState && typeof providerState.baseUrl === 'string'
               ? providerState.baseUrl
               : '';
-            hintEl.textContent = [providerState?.model || 'whisper-1', baseUrl].filter(Boolean).join(' · ');
+            hintEl.textContent = [providerState?.model || spec.defaultModel, baseUrl].filter(Boolean).join(' · ');
           }
         }
 
@@ -170,48 +154,13 @@ export function bindTranscriptionPicker(
         badge.classList.toggle('ok', ok);
         if (providerState === undefined) {
           badge.textContent = '—';
-        } else if (id === 'cohere_local') {
-          const loaded = settings?.cohereLocal?.loaded;
-          badge.textContent = !ok
-            ? t('Offline')
-            : loaded === false
-              ? `✓ ${t('Standby')}`
-              : loaded === true
-                ? `✓ ${t('Loaded')}`
-                : `✓ ${t('Ready')}`;
         } else {
-          badge.textContent = ok ? `✓ ${t('Ready')}` : t('No key');
+          badge.textContent = ok ? `✓ ${t('Ready')}` : (spec.customEndpoint ? t('Not configured') : t('No key'));
         }
       }
 
-      const cohere = settings?.cohereLocal;
-      cohereOptions.hidden = activeTx !== 'cohere_local';
-      for (const button of cohereModelButtons) {
-        button.disabled = disabled;
-        button.setAttribute('aria-pressed', String(button.dataset.pickerCohereModel === (cohere?.model ?? 'cohere-transcribe-2.0-nano')));
-      }
-      if (!cohereOptions.hidden) {
-        const fallbackSuffix = settings?.providers.elevenlabs.configured ? ` ${t('(ElevenLabs fallback active for others)')}` : '';
-        if (!cohere?.configured) {
-          cohereStatus.textContent = t('Start local Cohere ASR sidecar (-WithLocalAsr) or switch to ElevenLabs.');
-        } else if (cohere.loaded === false) {
-          cohereStatus.textContent = t('Local sidecar in standby ({backend}/{device}) · loads on generate · 14 native languages.', {
-            backend: cohere.backend ?? 'auto',
-            device: cohere.device ?? 'cpu',
-          }) + fallbackSuffix;
-        } else {
-          cohereStatus.textContent = t('Local sidecar ready ({backend}/{device}) · 14 native languages.', {
-            backend: cohere.backend ?? 'auto',
-            device: cohere.device ?? 'cpu',
-          }) + fallbackSuffix;
-        }
-      }
-
-      const activeState = activeTx === 'cohere_local'
-        ? settings?.cohereLocal
-        : settings?.providers[activeTx];
-      const missing = activeState !== undefined && !activeState.configured
-        && !(activeTx === 'cohere_local' && settings?.providers.elevenlabs.configured);
+      const activeState = settings?.providers[activeTx];
+      const missing = activeState !== undefined && !activeState.configured;
       transcriptionReadiness.hidden = !missing;
       transcriptionReadinessText.textContent = missing
         ? (activeTx === 'elevenlabs'

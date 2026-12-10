@@ -21,6 +21,7 @@ use App\Services\InstanceSettings;
 use App\Services\Languages\LanguageCatalog;
 use App\Services\LocalModelLifecycleService;
 use App\Services\Text\SubtitleText;
+use App\Services\Transcription\CohereLanguageSupport;
 use App\Services\Transcription\CohereLocalTranscriptionService;
 use App\Services\Transcription\ElevenLabsScribeTranscriptionService;
 use App\Services\Transcription\TimestampedTranscript;
@@ -148,7 +149,7 @@ class SubtitleGenerationPipeline
             }
             $provider = $this->transcriptionProviderForJob($job);
             $workDirectory = SubtitleAudioWorkspace::directory($runId);
-            $prefetchedAudio = $provider->providerId() === 'cohere_local'
+            $prefetchedAudio = CohereLanguageSupport::isCohereProvider($provider->providerId())
                 ? app(AudioPrefetchService::class)->copyPrefetchedAudio($job->youtube_video_id, $workDirectory)
                 : null;
             if ($prefetchedAudio !== null) {
@@ -164,7 +165,7 @@ class SubtitleGenerationPipeline
             );
 
             $chunkPlan = [];
-            $usesCohereSlices = $provider->providerId() === 'cohere_local' && $provider->supportsDirectAudioSlices();
+            $usesCohereSlices = CohereLanguageSupport::isCohereProvider($provider->providerId()) && $provider->supportsDirectAudioSlices();
             $inlineDirect = $usesCohereSlices
                 || (config('subtitles.audio_preparation.inline_direct_optimization', true)
                     && config('subtitles.audio_preparation.direct_chunks', false)
@@ -181,7 +182,7 @@ class SubtitleGenerationPipeline
             if (
                 $inlineDirect
                 && $prefetchedAudio !== null
-                && $provider->providerId() === 'cohere_local'
+                && CohereLanguageSupport::isCohereProvider($provider->providerId())
                 && $job->source_language === 'auto'
             ) {
                 $chunk0Bounds = $chunkPlan === []
@@ -359,7 +360,7 @@ class SubtitleGenerationPipeline
             // Direct seeking shifts WebM/Opus audio by its codec delay. Keep
             // that source on the whole-file normalization path.
             $provider = $this->transcriptionProviderForJob($job);
-            $usesCohereSlices = ($job->transcription_provider ?: 'elevenlabs') === 'cohere_local'
+            $usesCohereSlices = CohereLanguageSupport::isCohereProvider($job->transcription_provider ?: 'elevenlabs')
                 && $provider->supportsDirectAudioSlices();
             $directChunks = $usesCohereSlices
                 || (config('subtitles.audio_preparation.direct_chunks', false)
@@ -455,7 +456,7 @@ class SubtitleGenerationPipeline
             return;
         }
 
-        $useCohereBatches = ($job->transcription_provider ?: 'elevenlabs') === 'cohere_local'
+        $useCohereBatches = CohereLanguageSupport::isCohereProvider($job->transcription_provider ?: 'elevenlabs')
             && $provider instanceof CohereLocalTranscriptionService
             && $provider->supportsDirectAudioSlices()
             && $audio !== null
@@ -591,7 +592,7 @@ class SubtitleGenerationPipeline
         $this->telemetry->recordQueueWait($job, 'transcribing', null, $queuedAtMs);
 
         $provider = $this->transcriptionProviderForJob($job);
-        $directSlices = ($job->transcription_provider ?: 'elevenlabs') === 'cohere_local'
+        $directSlices = CohereLanguageSupport::isCohereProvider($job->transcription_provider ?: 'elevenlabs')
             && $provider->supportsDirectAudioSlices();
 
         if ($chunkAudio !== null && $audioEndSeconds !== null && ! $directSlices) {

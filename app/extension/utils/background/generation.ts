@@ -6,7 +6,7 @@ import type { CreateSubtitleJobRequest,JobResponse,SubtitleJobHistoryItem } from
 import { getInstanceContext,type InstanceContext } from '../instance-context';
 import { DEFAULT_SUBTITLE_STATE,type BackgroundRequest,type PageSnapshot,type PanelState,type PartialSubtitleTrack,type SubtitleState } from '../messages';
 import { getExtensionSettings,getOrCreateInstallId,setSubtitleRecoveryBlocked,waitForExtensionSettingsWrites } from '../settings';
-import { CLAUDE_FAST_MODELS,type ExtensionSettings } from '../settings-model';
+import { CLAUDE_FAST_MODELS, isCohereTranscriptionProvider, type ExtensionSettings } from '../settings-model';
 import { isCohereSupportedLanguage } from '../languages';
 import { parseYoutubePage } from '../youtube';
 import { activeReadyTrackMatches,tombstoneLyricsCorrectionState } from './corrections';
@@ -104,9 +104,9 @@ export async function generateSubtitlesFromPanel(youtubeVideoId: string, tabId: 
             const transcriptionProvider = instanceSettings.transcriptionProvider ?? 'elevenlabs';
             const cohereReady = Boolean(instanceSettings.cohereLocal?.configured);
             const cohereCoversLanguage = isCohereSupportedLanguage(settings.sourceLanguage);
-            if (transcriptionProvider === 'cohere_local') {
-                if (!cohereReady && !providers.elevenlabs.configured) {
-                    throw new SubtitleApiError('provider_unavailable', 'Start the local Cohere ASR sidecar or add an ElevenLabs API key in Settings.', 503);
+            if (isCohereTranscriptionProvider(transcriptionProvider)) {
+                if (!providers[transcriptionProvider]?.configured && !cohereReady && !providers.elevenlabs.configured) {
+                    throw new SubtitleApiError('provider_unavailable', 'Configure the Cohere Transcribe endpoint in Settings or add an ElevenLabs API key.', 503);
                 }
                 if (!cohereCoversLanguage && !providers.elevenlabs.configured) {
                     throw new SubtitleApiError('transcription_failed', 'Cohere Transcribe 2 does not support this language. Add an ElevenLabs key in Settings for fallback.', 422);

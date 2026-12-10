@@ -63,10 +63,13 @@ export const API_PROVIDERS: readonly ApiProviderSpec[] = [
 ] as const;
 
 export type TranscriptionProviderId = NonNullable<CreateSubtitleJobRequest['transcriptionProvider']>;
-type TranscriptionKeyProviderId = Exclude<TranscriptionProviderId, 'cohere_local'>;
+
+export function isCohereTranscriptionProvider(provider: string | null | undefined): provider is 'cohere_local' | 'cohere_local_nano' {
+  return provider === 'cohere_local' || provider === 'cohere_local_nano';
+}
 
 export interface TranscriptionProviderSpec {
-  id: TranscriptionKeyProviderId;
+  id: TranscriptionProviderId;
   label: string;
   defaultModel: string;
   defaultBaseUrl?: string;
@@ -101,12 +104,27 @@ export const TRANSCRIPTION_PROVIDERS: readonly TranscriptionProviderSpec[] = [
     customizableModel: true,
     customEndpoint: true,
   },
+  {
+    id: 'cohere_local',
+    label: 'Cohere Transcribe 2 (2B)',
+    defaultModel: 'cohere-transcribe-2.0',
+    defaultBaseUrl: 'http://127.0.0.1:8787',
+    hint: 'Local Cohere ASR endpoint',
+    customizableModel: true,
+    customEndpoint: true,
+  },
+  {
+    id: 'cohere_local_nano',
+    label: 'Cohere Transcribe 2 Nano',
+    defaultModel: 'cohere-transcribe-2.0-nano',
+    defaultBaseUrl: 'http://127.0.0.1:8787',
+    hint: 'Local Cohere ASR endpoint',
+    customizableModel: true,
+    customEndpoint: true,
+  },
 ] as const;
 
-export const TRANSCRIPTION_ENGINES = [
-  ...TRANSCRIPTION_PROVIDERS,
-  { id: 'cohere_local', label: 'Cohere Transcribe 2', hint: 'Local ASR sidecar', customEndpoint: false },
-] as const;
+export const TRANSCRIPTION_ENGINES = TRANSCRIPTION_PROVIDERS;
 
 export function isLoopbackEndpointUrl(value: string): boolean {
   return /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:\/|$)/i.test(value.trim());

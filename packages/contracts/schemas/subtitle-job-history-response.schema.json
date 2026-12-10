@@ -450,6 +450,7 @@
             "elevenlabs",
             "whisper_compatible",
             "cohere_local",
+            "cohere_local_nano",
             "gemini_transcribe"
           ]
         },

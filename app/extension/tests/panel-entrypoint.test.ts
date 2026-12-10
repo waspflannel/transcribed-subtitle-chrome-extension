@@ -512,6 +512,8 @@ it('shows configured flexible BYOK providers like OpenRouter in Watch AI and sav
         elevenlabs: { configured: true, model: 'scribe_v3' },
         gemini_transcribe: { configured: false, model: 'gemini-transcribe-1' },
         whisper_compatible: { configured: true, model: 'whisper-large-v3', baseUrl: 'http://127.0.0.1:8080/v1', label: 'Local Whisper' },
+        cohere_local: { configured: false, model: 'cohere-transcribe-2.0', baseUrl: null, label: 'Cohere Transcribe 2 (2B)' },
+        cohere_local_nano: { configured: false, model: 'cohere-transcribe-2.0-nano', baseUrl: null, label: 'Cohere Transcribe 2 Nano' },
         claude: { configured: false, available: false },
         anthropic: { configured: false, model: 'claude-sonnet-5-5' },
         openai_compatible: { configured: false, model: '', baseUrl: null, label: 'Custom' },
@@ -575,11 +577,13 @@ it('shows Watch Analysis (Initial analysis + Refinement) and Transcription picke
         elevenlabs: { configured: true, model: 'scribe_v3' },
         gemini_transcribe: { configured: false, model: 'gemini-transcribe-1' },
         whisper_compatible: { configured: false, model: 'whisper-1', baseUrl: 'https://api.openai.com/v1', label: 'OpenAI Whisper' },
+        cohere_local: { configured: true, model: 'cohere-transcribe-2.0', baseUrl: 'http://127.0.0.1:8787', label: 'Cohere Transcribe 2 (2B)' },
+        cohere_local_nano: { configured: true, model: 'cohere-transcribe-2.0-nano', baseUrl: 'http://127.0.0.1:8787', label: 'Cohere Transcribe 2 Nano' },
         claude: { configured: false, available: false },
         anthropic: { configured: false, model: 'claude-sonnet-5-5' },
         openai_compatible: { configured: true, model: 'Qwen3-14B-Q4_K_M', baseUrl: 'http://127.0.0.1:8788/v1', label: 'jinference' },
       },
-      transcriptionProvider: 'cohere_local',
+      transcriptionProvider: 'cohere_local_nano',
       cohereLocal: {
         available: true,
         configured: true,
@@ -602,7 +606,7 @@ it('shows Watch Analysis (Initial analysis + Refinement) and Transcription picke
           instanceSettings: {
             ...state.instanceSettings,
             ...(typeof request.patch.transcriptionProvider === 'string'
-              ? { transcriptionProvider: request.patch.transcriptionProvider as 'elevenlabs' | 'whisper_compatible' | 'cohere_local' | 'gemini_transcribe' }
+              ? { transcriptionProvider: request.patch.transcriptionProvider as 'elevenlabs' | 'whisper_compatible' | 'cohere_local' | 'cohere_local_nano' | 'gemini_transcribe' }
               : {}),
             ...(typeof request.patch.cohereModel === 'string' && state.instanceSettings.cohereLocal
               ? { cohereLocal: { ...state.instanceSettings.cohereLocal, model: request.patch.cohereModel } }
@@ -623,10 +627,10 @@ it('shows Watch Analysis (Initial analysis + Refinement) and Transcription picke
   expect(doc.querySelector('[data-sheet="transcription"] .row-key')?.textContent).toBe('Transcription');
   expect(doc.querySelector('[data-ai-initial-summary]')?.textContent).toBe('Initial: OpenAI API · gpt-6-luna');
   expect(doc.querySelector('[data-ai-refinement-summary]')?.textContent).toBe('Refinement: OpenAI API · gpt-6-luna');
-  expect(doc.querySelector('[data-watch-transcription-summary]')?.textContent).toBe('Cohere 2.0 Nano');
+  expect(doc.querySelector('[data-watch-transcription-summary]')?.textContent).toBe('Cohere Transcribe 2 Nano · cohere-transcribe-2.0-nano');
 
   // Settings summarizes configured backend providers and links out to /settings.
-  expect(doc.querySelector('[data-provider-settings-summary]')?.textContent).toBe('3 analysis ready · Cohere 2.0 Nano');
+  expect(doc.querySelector('[data-provider-settings-summary]')?.textContent).toBe('3 analysis ready · Cohere Transcribe 2 Nano · cohere-transcribe-2.0-nano');
 
   // Switching Initial analysis to custom local endpoint updates initialAiProvider without changing Refinement.
   const localEndpointInitial = doc.querySelector<HTMLInputElement>('input[name="generationInitialAiProvider"][value="openai_compatible"]')!;
@@ -646,11 +650,11 @@ it('shows Watch Analysis (Initial analysis + Refinement) and Transcription picke
   expect(doc.querySelector<HTMLElement>('[data-refinement-ai-picker]')!.hidden).toBe(true);
   expect(doc.querySelector('[data-ai-refinement-summary]')?.textContent).toBe('Refinement: Off');
 
-  // Watch Transcription sheet switches Cohere model and transcription provider.
-  doc.querySelector<HTMLButtonElement>('[data-picker-cohere-model="cohere-transcribe-2.0"]')!.click();
+  // Watch Transcription sheet switches between split Cohere 2B and ElevenLabs providers.
+  doc.querySelector<HTMLInputElement>('input[name="generationTranscriptionProvider"][value="cohere_local"]')!.click();
   await vi.advanceTimersByTimeAsync(0);
-  expect(savedInstancePatches).toContainEqual({ transcriptionProvider: 'cohere_local', cohereModel: 'cohere-transcribe-2.0' });
-  expect(doc.querySelector('[data-watch-transcription-summary]')?.textContent).toBe('Cohere 2.0');
+  expect(savedInstancePatches).toContainEqual({ transcriptionProvider: 'cohere_local' });
+  expect(doc.querySelector('[data-watch-transcription-summary]')?.textContent).toBe('Cohere Transcribe 2 (2B) · cohere-transcribe-2.0');
 
   doc.querySelector<HTMLInputElement>('input[name="generationTranscriptionProvider"][value="elevenlabs"]')!.click();
   await vi.advanceTimersByTimeAsync(0);
@@ -829,6 +833,8 @@ it('keeps standby local models selectable with clear Standby/Loaded/GPU+CPU labe
         elevenlabs: { configured: true, model: 'scribe_v3' },
         gemini_transcribe: { configured: false, model: 'gemini-transcribe-1' },
         whisper_compatible: { configured: false, model: 'whisper-1', baseUrl: 'https://api.openai.com/v1', label: 'OpenAI Whisper' },
+        cohere_local: { configured: true, model: 'cohere-transcribe-2.0', baseUrl: 'http://127.0.0.1:8787', label: 'Cohere Transcribe 2 (2B)' },
+        cohere_local_nano: { configured: false, model: 'cohere-transcribe-2.0-nano', baseUrl: null, label: 'Cohere Transcribe 2 Nano' },
         claude: { configured: false, available: false },
         anthropic: { configured: false, model: 'claude-sonnet-5-5' },
         openai_compatible: { configured: true, model: 'Qwen3-14B-Q4_K_M', baseUrl: 'http://127.0.0.1:8788/v1', label: 'jinference' },
@@ -860,9 +866,8 @@ it('keeps standby local models selectable with clear Standby/Loaded/GPU+CPU labe
   const cohereRadio = doc.querySelector<HTMLInputElement>('input[name="generationTranscriptionProvider"][value="cohere_local"]')!;
   const cohereBadge = doc.querySelector<HTMLElement>('[data-transcription-status="cohere_local"]')!;
   const cohereHint = doc.querySelector<HTMLElement>('[data-transcription-hint="cohere_local"]')!;
-  const cohereStatus = doc.querySelector<HTMLElement>('[data-picker-cohere-status]')!;
 
-  // Custom local endpoint and standby Cohere remain selectable with green ok badges.
+  // Custom local endpoint and configured Cohere 2B endpoint remain selectable with green ok badges.
   expect(customRadio.disabled).toBe(false);
   expect(customRadio.checked).toBe(true);
   expect(customBadge.textContent).toBe('✓ Ready');
@@ -871,13 +876,14 @@ it('keeps standby local models selectable with clear Standby/Loaded/GPU+CPU labe
 
   expect(cohereRadio.disabled).toBe(false);
   expect(cohereRadio.checked).toBe(true);
-  expect(cohereBadge.textContent).toBe('✓ Standby');
+  expect(cohereBadge.textContent).toBe('✓ Ready');
   expect(cohereBadge.classList.contains('ok')).toBe(true);
-  expect(cohereHint.textContent).toContain('Standby (loads on generate)');
-  expect(cohereStatus.textContent).toContain('Local sidecar in standby (transformers/cuda) · loads on generate');
+  expect(cohereHint.textContent).toContain('cohere-transcribe-2.0');
+  expect(cohereHint.textContent).toContain('http://127.0.0.1:8787');
+  expect(doc.querySelector('input[name="generationTranscriptionProvider"][value="cohere_local_nano"]')).toBeNull();
   expect(doc.querySelector<HTMLElement>('[data-transcription-readiness]')!.hidden).toBe(true);
 
-  // Port push from background local-models sync updates Cohere badge and status live.
+  // Port push from background local-models sync keeps configured Cohere 2B ready.
   portListener?.({
     type: 'background.instanceSettingsChanged',
     instanceSettings: {
@@ -885,8 +891,7 @@ it('keeps standby local models selectable with clear Standby/Loaded/GPU+CPU labe
       cohereLocal: { ...state.instanceSettings!.cohereLocal!, loaded: true },
     },
   });
-  expect(cohereBadge.textContent).toBe('✓ Loaded');
-  expect(cohereStatus.textContent).toContain('Local sidecar ready (transformers/cuda)');
+  expect(cohereBadge.textContent).toBe('✓ Ready');
 
   dom.window.close();
 });

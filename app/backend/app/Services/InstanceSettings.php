@@ -18,7 +18,7 @@ use Laravel\Ai\AiManager;
 
 class InstanceSettings
 {
-    public const TRANSCRIPTION_PROVIDERS = ['elevenlabs', 'whisper_compatible', 'cohere_local', 'gemini_transcribe'];
+    public const TRANSCRIPTION_PROVIDERS = ['elevenlabs', 'whisper_compatible', 'cohere_local', 'cohere_local_nano', 'gemini_transcribe'];
 
     public const PROVIDER_LABELS = [
         'openai' => 'OpenAI',
@@ -31,6 +31,8 @@ class InstanceSettings
         'xai' => 'xAI',
         'openai_compatible' => 'Custom',
         'whisper_compatible' => 'OpenAI Whisper',
+        'cohere_local' => 'Cohere Transcribe 2 (2B)',
+        'cohere_local_nano' => 'Cohere Transcribe 2 Nano',
         'anthropic' => 'Claude',
         'elevenlabs' => 'ElevenLabs',
         'gemini_transcribe' => 'Gemini Transcribe 1',
@@ -59,6 +61,22 @@ class InstanceSettings
             'model' => 'ai.providers.whisper_compatible.models.transcription.default',
             'url' => 'ai.providers.whisper_compatible.url',
             'label' => 'ai.providers.whisper_compatible.label',
+            'customModel' => true,
+            'customEndpoint' => true,
+        ],
+        'cohere_local' => [
+            'key' => 'ai.providers.cohere_local.key',
+            'model' => 'ai.providers.cohere_local.models.transcription.default',
+            'url' => 'ai.providers.cohere_local.url',
+            'label' => 'ai.providers.cohere_local.label',
+            'customModel' => true,
+            'customEndpoint' => true,
+        ],
+        'cohere_local_nano' => [
+            'key' => 'ai.providers.cohere_local_nano.key',
+            'model' => 'ai.providers.cohere_local_nano.models.transcription.default',
+            'url' => 'ai.providers.cohere_local_nano.url',
+            'label' => 'ai.providers.cohere_local_nano.label',
             'customModel' => true,
             'customEndpoint' => true,
         ],
@@ -143,8 +161,8 @@ class InstanceSettings
                 ) || $changed;
             }
 
-            // Claude Code, whisper_compatible, and gemini_transcribe do not use Laravel AI SDK cached instances.
-            if ($changed && ! in_array($provider, ['claude', 'whisper_compatible', 'gemini_transcribe'], true)) {
+            // Claude Code, whisper_compatible, cohere_local*, and gemini_transcribe do not use Laravel AI SDK cached instances.
+            if ($changed && ! in_array($provider, ['claude', 'whisper_compatible', 'cohere_local', 'cohere_local_nano', 'gemini_transcribe'], true)) {
                 app(AiManager::class)->forgetInstance($provider === 'elevenlabs' ? 'eleven' : $provider);
             }
         }
@@ -181,7 +199,7 @@ class InstanceSettings
 
         $configured = (string) config('subtitles.transcription.provider', 'elevenlabs');
 
-        if (in_array($configured, ['cohere_local', 'whisper_compatible', 'gemini_transcribe'], true)) {
+        if (in_array($configured, ['cohere_local', 'cohere_local_nano', 'whisper_compatible', 'gemini_transcribe'], true)) {
             return $configured;
         }
 
@@ -279,13 +297,19 @@ class InstanceSettings
         });
 
         $shouldSyncCohere = array_key_exists('transcriptionProvider', $patch)
-            || array_key_exists('cohereModel', $patch);
+            || array_key_exists('cohereModel', $patch)
+            || array_key_exists('cohere_local', $patch['providers'] ?? [])
+            || array_key_exists('cohere_local_nano', $patch['providers'] ?? []);
 
         if ($shouldSyncCohere) {
             $this->apply();
+            $activeTx = $this->transcriptionProvider();
+            $cohereSelected = CohereLanguageSupport::isCohereProvider($activeTx);
             app(LocalModelLifecycleService::class)->syncCoherePreference(
-                cohereSelected: $this->transcriptionProvider() === 'cohere_local',
-                cohereModel: app(CohereLocalTranscriptionService::class)->defaultModel(),
+                cohereSelected: $cohereSelected,
+                cohereModel: $cohereSelected
+                    ? app(CohereLocalTranscriptionService::class)->forProvider($activeTx)->defaultModel()
+                    : app(CohereLocalTranscriptionService::class)->defaultModel(),
             );
         }
 
@@ -300,14 +324,14 @@ class InstanceSettings
         bool $refinementEnabled = true,
     ): void {
         $effectiveTranscription = $transcriptionProvider ?? $this->transcriptionProvider();
-        if ($effectiveTranscription === 'cohere_local') {
+        if (CohereLanguageSupport::isCohereProvider($effectiveTranscription)) {
             if ($sourceLanguage !== null && ! CohereLanguageSupport::supports($sourceLanguage)) {
                 if (! config('subtitles.cohere.fallback_to_elevenlabs', true)) {
                     throw new SubtitleProcessingException('transcription_language_unsupported', 'Cohere Transcribe 2 does not support this language.', 422);
                 }
                 $this->requireProviderKey('elevenlabs');
             } else {
-                $health = app(CohereLocalTranscriptionService::class)->healthSummary();
+                $health = app(CohereLocalTranscriptionService::class)->forProvider($effectiveTranscription)->healthSummary();
                 if (! $health['configured'] && (! config('subtitles.cohere.fallback_to_elevenlabs', true) || blank(config('ai.providers.eleven.key')))) {
                     throw new SubtitleProcessingException('provider_unavailable', 'Local Cohere ASR sidecar is not ready. Start the sidecar or configure ElevenLabs.', 503);
                 }

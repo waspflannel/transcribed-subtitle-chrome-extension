@@ -19,9 +19,9 @@ class TranscriptionProviderResolver
 
     public function forProvider(string $provider): TranscriptionProvider
     {
-        return match ($provider) {
-            'cohere_local' => $this->cohere,
-            'gemini_transcribe' => $this->geminiTranscribe,
+        return match (true) {
+            CohereLanguageSupport::isCohereProvider($provider) => $this->cohere->forProvider($provider),
+            $provider === 'gemini_transcribe' => $this->geminiTranscribe,
             default => $this->elevenlabs->forProvider($provider),
         };
     }
@@ -42,18 +42,19 @@ class TranscriptionProviderResolver
             $provider = 'elevenlabs';
         }
 
-        if ($provider === 'cohere_local') {
+        if (CohereLanguageSupport::isCohereProvider($provider)) {
+            $cohereService = $this->cohere->forProvider($provider);
             $cohereHealthy = ! CohereLanguageSupport::supports($sourceLanguage)
                 ? false
-                : ($this->cohere->healthSummary()['configured'] ?? false);
+                : ($cohereService->healthSummary()['configured'] ?? false);
 
             if (CohereLanguageSupport::supports($sourceLanguage) && $cohereHealthy) {
                 $model = $requestedModel && in_array($requestedModel, CohereLanguageSupport::MODELS, true)
                     ? $requestedModel
-                    : $this->cohere->defaultModel();
+                    : $cohereService->defaultModel();
 
                 return [
-                    'provider' => 'cohere_local',
+                    'provider' => $provider,
                     'model' => $model,
                     'fallbackFrom' => null,
                 ];
@@ -63,7 +64,7 @@ class TranscriptionProviderResolver
                 return [
                     'provider' => 'elevenlabs',
                     'model' => $this->elevenlabs->forProvider('elevenlabs')->defaultModel(),
-                    'fallbackFrom' => 'cohere_local',
+                    'fallbackFrom' => $provider,
                 ];
             }
 
@@ -78,7 +79,7 @@ class TranscriptionProviderResolver
 
             throw SubtitleProcessingException::providerUnavailable(
                 'Local Cohere ASR sidecar is not ready. Start the sidecar or configure ElevenLabs.',
-                ['provider' => 'cohere_local'],
+                ['provider' => $provider],
             );
         }
 

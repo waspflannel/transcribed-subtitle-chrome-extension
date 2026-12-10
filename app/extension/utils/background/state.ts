@@ -6,7 +6,7 @@ import type { InstanceSettings,SubtitleJobHistoryItem,TrackResponse } from '../c
 import { getInstanceContext,type InstanceContext } from '../instance-context';
 import { DEFAULT_SUBTITLE_STATE,type BackgroundRequest,type ContentRequest,type PageSnapshot,type PanelState,type PrefetchState,type SubtitleState } from '../messages';
 import { getExtensionSettings,getOrCreateInstallId,isSubtitleRecoveryBlocked,updateExtensionSettings } from '../settings';
-import { type ExtensionSettings } from '../settings-model';
+import { isCohereTranscriptionProvider, type ExtensionSettings } from '../settings-model';
 import { parseYoutubePage,type YoutubePageInfo } from '../youtube';
 import { cancelLyricsCorrectionFromPanel,enrichLearningTokenFromContent,quickFixTokenFromPanel,submitLyricsCorrectionFromPanel,tombstoneLyricsCorrectionState } from './corrections';
 import { changeSavedGenerationFromPanel,clearCancelledGenerationState,ensureRecoveredGenerationMonitor,generateSubtitlesFromPanel,isGenerationInFlight,resolveCompletedSubtitleJob } from './generation';
@@ -147,7 +147,7 @@ export async function handleRuntimeMessage(message: BackgroundRequest, sender: B
             if (transcriptionChanged) {
                 clearAllPrefetchTracking();
                 runtime.videoAudioCacheStates.clear();
-                if (runtime.cachedInstanceSettings.transcriptionProvider === 'cohere_local') {
+                if (isCohereTranscriptionProvider(runtime.cachedInstanceSettings.transcriptionProvider)) {
                     if (fallbackResult.settings.speculativePrefetchEnabled) {
                         const activeTab = await getActiveTab(message.windowId);
                         const page = parseYoutubePage(activeTab?.url ?? '');
@@ -222,8 +222,13 @@ export function computeLocalModelSelection(
     _settings: Pick<ExtensionSettings, 'initialAiProvider'>,
     instanceSettings?: InstanceSettings,
 ): SyncLocalModelsRequest {
-    const cohereSelected = instanceSettings?.transcriptionProvider === 'cohere_local';
-    const cohereModel = cohereSelected ? (instanceSettings?.cohereLocal?.model ?? null) : null;
+    const txProvider = instanceSettings?.transcriptionProvider;
+    const cohereSelected = isCohereTranscriptionProvider(txProvider);
+    const cohereModel = cohereSelected
+        ? (instanceSettings?.providers[txProvider]?.model
+            || instanceSettings?.cohereLocal?.model
+            || (txProvider === 'cohere_local_nano' ? 'cohere-transcribe-2.0-nano' : 'cohere-transcribe-2.0'))
+        : null;
     return {
         cohereSelected,
         cohereModel,

@@ -109,6 +109,22 @@ return [
             'models' => ['transcription' => ['default' => env('WHISPER_COMPATIBLE_MODEL', 'whisper-1')]],
         ],
 
+        'cohere_local' => [
+            'driver' => 'cohere_local',
+            'key' => env('COHERE_LOCAL_API_KEY'),
+            'url' => env('COHERE_LOCAL_URL'),
+            'label' => env('COHERE_LOCAL_LABEL', 'Cohere Transcribe 2 (2B)'),
+            'models' => ['transcription' => ['default' => env('COHERE_LOCAL_MODEL', 'cohere-transcribe-2.0')]],
+        ],
+
+        'cohere_local_nano' => [
+            'driver' => 'cohere_local_nano',
+            'key' => env('COHERE_LOCAL_NANO_API_KEY'),
+            'url' => env('COHERE_LOCAL_NANO_URL'),
+            'label' => env('COHERE_LOCAL_NANO_LABEL', 'Cohere Transcribe 2 Nano'),
+            'models' => ['transcription' => ['default' => env('COHERE_LOCAL_NANO_MODEL', 'cohere-transcribe-2.0-nano')]],
+        ],
+
         'xai' => [
             'driver' => 'xai',
             'key' => env('XAI_API_KEY'),

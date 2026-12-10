@@ -451,7 +451,7 @@ class AudioPrefetchService
         }
 
         if (
-            ($chunk0['provider'] ?? null) !== 'cohere_local'
+            ! CohereLanguageSupport::isCohereProvider(is_string($chunk0['provider'] ?? null) ? $chunk0['provider'] : null)
             || ($chunk0['model'] ?? null) !== $model
             || ($chunk0['sourceLanguage'] ?? null) !== 'auto'
             || ! is_array($chunk0['payload'] ?? null)
@@ -628,7 +628,7 @@ class AudioPrefetchService
             $cohere = $cohereConfig['provider'];
             $model = $cohereConfig['model'];
 
-            $chunkPlan = app(ScribeAudioChunker::class)->plan($audio->durationSeconds, 'cohere_local');
+            $chunkPlan = app(ScribeAudioChunker::class)->plan($audio->durationSeconds, $cohere->providerId());
             $chunk0Bounds = $chunkPlan === []
                 ? ['audioStart' => 0.0, 'nominalStart' => 0.0, 'nominalEnd' => null, 'audioEnd' => null]
                 : $chunkPlan[0];
@@ -642,7 +642,7 @@ class AudioPrefetchService
             );
 
             $entry['chunk0'] = [
-                'provider' => 'cohere_local',
+                'provider' => $cohere->providerId(),
                 'model' => $model,
                 'sourceLanguage' => 'auto',
                 'audioStart' => (float) $chunk0Bounds['audioStart'],
@@ -673,7 +673,7 @@ class AudioPrefetchService
         $settings = app(InstanceSettings::class);
         $settings->apply();
 
-        return $settings->transcriptionProvider() === 'cohere_local';
+        return CohereLanguageSupport::isCohereProvider($settings->transcriptionProvider());
     }
 
     /**
@@ -687,7 +687,8 @@ class AudioPrefetchService
             return null;
         }
 
-        $cohere = app(CohereLocalTranscriptionService::class);
+        $activeProvider = app(InstanceSettings::class)->transcriptionProvider();
+        $cohere = app(CohereLocalTranscriptionService::class)->forProvider($activeProvider);
         $health = $cohere->healthSummary();
 
         if (($health['configured'] ?? false) !== true) {

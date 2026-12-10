@@ -5,6 +5,7 @@ namespace App\Services\Subtitles;
 use App\Exceptions\SubtitleProcessingException;
 use App\Models\SubtitleJob;
 use App\Services\InstanceSettings;
+use App\Services\Transcription\CohereLanguageSupport;
 use App\Support\ProviderEndpointUrl;
 use Closure;
 use Illuminate\Cache\Limiters\LimiterTimeoutException;
@@ -15,7 +16,7 @@ final class ProviderAdmission
 {
     public function run(string $provider, ?SubtitleJob $job, Closure $request): mixed
     {
-        if ($provider !== 'cohere_local') {
+        if (! CohereLanguageSupport::isCohereProvider($provider)) {
             app(InstanceSettings::class)->requireProviderKey($provider);
         }
         $activeRequest = function () use ($job, $request): mixed {
@@ -55,7 +56,7 @@ final class ProviderAdmission
         if ($provider === 'whisper_compatible' && ProviderEndpointUrl::isLoopback(config('ai.providers.whisper_compatible.url'))) {
             return max(1, (int) config('subtitles.providers.local_transcription_concurrency', 1));
         }
-        if ($provider === 'cohere_local') {
+        if (CohereLanguageSupport::isCohereProvider($provider)) {
             return max(1, (int) config('subtitles.cohere.max_inflight', 4));
         }
 

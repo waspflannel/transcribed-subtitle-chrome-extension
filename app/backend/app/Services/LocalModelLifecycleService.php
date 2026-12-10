@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\SubtitleJob;
+use App\Services\Transcription\CohereLanguageSupport;
 use App\Services\Transcription\CohereLocalTranscriptionService;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
@@ -84,7 +85,7 @@ class LocalModelLifecycleService
     {
         return SubtitleJob::query()
             ->whereIn('status', ['queued', 'running'])
-            ->where('transcription_provider', 'cohere_local')
+            ->whereIn('transcription_provider', CohereLanguageSupport::PROVIDERS)
             ->exists();
     }
 

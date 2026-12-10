@@ -5,7 +5,7 @@ import type { JobResponse,SubtitleJobHistoryItem } from '../contracts';
 import { getInstanceContext,type InstanceContext } from '../instance-context';
 import { DEFAULT_SUBTITLE_STATE,type PanelState } from '../messages';
 import { clearLocalExtensionState,getExtensionSettings,getOrCreateInstallId,isSubtitleRecoveryBlocked,setSubtitleRecoveryBlocked,updateExtensionSettings,waitForExtensionSettingsWrites,} from '../settings';
-import { type ExtensionSettings } from '../settings-model';
+import { isCohereTranscriptionProvider, type ExtensionSettings } from '../settings-model';
 import { parseYoutubePage,type YoutubePageInfo } from '../youtube';
 import { clearVideoTitles,getVideoTitles,rememberVideoTitle } from '../video-titles';
 import { resetLyricsCorrectionStatesForSession,syncLyricsCorrection } from './corrections';
@@ -441,7 +441,7 @@ export async function getPanelState(options: {
     const prefetchAllowed = settings.speculativePrefetchEnabled
         && pageStatus?.supported === true
         && subtitleState.type === 'no-track'
-        && runtime.cachedInstanceSettings?.transcriptionProvider === 'cohere_local';
+        && isCohereTranscriptionProvider(runtime.cachedInstanceSettings?.transcriptionProvider);
     if (prefetchAllowed && options.syncBackend && typeof runtime.subtitleApi.getPrefetchStatus === 'function') {
         const cachedPrefetch = runtime.videoPrefetchStates.get(pageStatus.videoId);
         if (!cachedPrefetch || cachedPrefetch.status === 'running') {

@@ -22,17 +22,45 @@ class CohereLocalTranscriptionService implements TranscriptionProvider
 {
     private const ADAPTER = 'cohere-local-http';
 
+    private ?string $pinnedProvider = null;
+
     public function __construct(
         private readonly WordPayloadNormalizer $payloadNormalizer,
     ) {}
 
     public function providerId(): string
     {
-        return 'cohere_local';
+        return $this->pinnedProvider ?? 'cohere_local';
+    }
+
+    public function forProvider(string $provider): self
+    {
+        $target = CohereLanguageSupport::isCohereProvider($provider) ? $provider : 'cohere_local';
+        if ($target === $this->providerId()) {
+            return $this;
+        }
+
+        $service = clone $this;
+        $service->pinnedProvider = $target;
+
+        return $service;
     }
 
     public function defaultModel(): string
     {
+        if ($this->pinnedProvider === 'cohere_local_nano') {
+            $model = trim((string) config('ai.providers.cohere_local_nano.models.transcription.default', 'cohere-transcribe-2.0-nano'));
+
+            return in_array($model, CohereLanguageSupport::MODELS, true) ? $model : 'cohere-transcribe-2.0-nano';
+        }
+
+        if ($this->pinnedProvider === 'cohere_local') {
+            $configured = trim((string) config('ai.providers.cohere_local.models.transcription.default', ''));
+            if ($configured !== '' && in_array($configured, CohereLanguageSupport::MODELS, true)) {
+                return $configured;
+            }
+        }
+
         $model = (string) config('subtitles.cohere.model', 'cohere-transcribe-2.0-nano');
 
         return in_array($model, CohereLanguageSupport::MODELS, true) ? $model : 'cohere-transcribe-2.0-nano';
@@ -462,13 +490,34 @@ class CohereLocalTranscriptionService implements TranscriptionProvider
 
     private function baseUrl(): string
     {
-        return rtrim(trim((string) config('subtitles.cohere.url', 'http://127.0.0.1:8787')), '/');
+        $providerUrl = trim((string) config('ai.providers.'.$this->providerId().'.url', ''));
+        $fallbackUrl = trim((string) config('subtitles.cohere.url', 'http://127.0.0.1:8787'));
+        $url = $providerUrl !== '' ? $providerUrl : ($fallbackUrl !== '' ? $fallbackUrl : 'http://127.0.0.1:8787');
+
+        // When Settings stores http://127.0.0.1:8787 and the backend runs in Docker (COHERE_ASR_URL uses host.docker.internal),
+        // route loopback URLs through host.docker.internal so container HTTP requests reach the host sidecar.
+        $fallbackHost = strtolower((string) parse_url($fallbackUrl, PHP_URL_HOST));
+        $host = strtolower((string) parse_url($url, PHP_URL_HOST));
+        if ($fallbackHost === 'host.docker.internal' && in_array($host, ['127.0.0.1', 'localhost', '::1', '[::1]'], true)) {
+            $parts = parse_url($url);
+            if (is_array($parts)) {
+                $scheme = $parts['scheme'] ?? 'http';
+                $port = isset($parts['port']) ? ':'.$parts['port'] : '';
+                $path = $parts['path'] ?? '';
+                $url = "{$scheme}://host.docker.internal{$port}{$path}";
+            }
+        }
+
+        return rtrim($url, '/');
     }
 
     private function client(int $timeoutSeconds): PendingRequest
     {
         $request = Http::timeout($timeoutSeconds)->connectTimeout(1);
-        $token = config('subtitles.cohere.token');
+        $providerToken = config('ai.providers.'.$this->providerId().'.key');
+        $token = is_string($providerToken) && trim($providerToken) !== ''
+            ? $providerToken
+            : config('subtitles.cohere.token');
         if (is_string($token) && trim($token) !== '') {
             $request = $request->withToken(trim($token));
         }

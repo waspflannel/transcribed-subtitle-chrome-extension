@@ -273,6 +273,68 @@
               "maxLength": 60
             }
           }
+        },
+        "cohere_local": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "configured",
+            "model",
+            "baseUrl",
+            "label"
+          ],
+          "properties": {
+            "configured": {
+              "type": "boolean"
+            },
+            "model": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "baseUrl": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 512
+            },
+            "label": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 60
+            }
+          }
+        },
+        "cohere_local_nano": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "configured",
+            "model",
+            "baseUrl",
+            "label"
+          ],
+          "properties": {
+            "configured": {
+              "type": "boolean"
+            },
+            "model": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "baseUrl": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 512
+            },
+            "label": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 60
+            }
+          }
         }
       },
       "required": [
@@ -289,7 +351,9 @@
         "claude",
         "anthropic",
         "openai_compatible",
-        "whisper_compatible"
+        "whisper_compatible",
+        "cohere_local",
+        "cohere_local_nano"
       ]
     },
     "transcriptionProvider": {
@@ -298,6 +362,7 @@
         "elevenlabs",
         "whisper_compatible",
         "cohere_local",
+        "cohere_local_nano",
         "gemini_transcribe"
       ]
     },

@@ -97,7 +97,9 @@
         "claude": { "$ref": "#/$defs/keyOnlyProvider" },
         "anthropic": { "$ref": "#/$defs/customModelProvider" },
         "openai_compatible": { "$ref": "#/$defs/customEndpointProvider" },
-        "whisper_compatible": { "$ref": "#/$defs/customEndpointProvider" }
+        "whisper_compatible": { "$ref": "#/$defs/customEndpointProvider" },
+        "cohere_local": { "$ref": "#/$defs/customEndpointProvider" },
+        "cohere_local_nano": { "$ref": "#/$defs/customEndpointProvider" }
       },
       "required": []
     },
@@ -107,6 +109,7 @@
         "elevenlabs",
         "whisper_compatible",
         "cohere_local",
+        "cohere_local_nano",
         "gemini_transcribe"
       ]
     },

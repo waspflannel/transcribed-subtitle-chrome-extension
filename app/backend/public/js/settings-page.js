@@ -19,6 +19,8 @@
         { id: 'elevenlabs', label: 'ElevenLabs', defaultModel: 'scribe_v3', customizableModel: false, customEndpoint: false },
         { id: 'gemini_transcribe', label: 'Gemini Transcribe 1', defaultModel: 'gemini-transcribe-1', customizableModel: false, customEndpoint: false },
         { id: 'whisper_compatible', label: 'OpenAI Whisper / Compatible', defaultModel: 'whisper-1', defaultBaseUrl: 'https://api.openai.com/v1', customizableModel: true, customEndpoint: true },
+        { id: 'cohere_local', label: 'Cohere Transcribe 2 (2B)', defaultModel: 'cohere-transcribe-2.0', defaultBaseUrl: 'http://127.0.0.1:8787', customizableModel: true, customEndpoint: true },
+        { id: 'cohere_local_nano', label: 'Cohere Transcribe 2 Nano', defaultModel: 'cohere-transcribe-2.0-nano', defaultBaseUrl: 'http://127.0.0.1:8787', customizableModel: true, customEndpoint: true },
     ];
 
     const isLoopbackUrl = (value) => /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:\/|$)/i.test((value || '').trim());
@@ -73,10 +75,7 @@
     const addTxForm = app.querySelector('[data-add-transcription-form]');
     const transcriptionSummary = app.querySelector('[data-transcription-summary]');
     const transcriptionBadge = app.querySelector('[data-transcription-badge]');
-    const cohereModelGroup = app.querySelector('[data-cohere-model-group]');
-    const cohereStatus = app.querySelector('[data-cohere-status]');
     const transcriptionButtons = app.querySelectorAll('[data-transcription-choice]');
-    const cohereModelButtons = app.querySelectorAll('[data-cohere-model]');
 
     const configuredHost = app.querySelector('[data-configured-providers]');
     const addDisclosure = app.querySelector('[data-add-provider-disclosure]');
@@ -120,7 +119,7 @@
     const setBusy = (next) => {
         busy = next;
         for (const btn of app.querySelectorAll(
-            '[data-provider-form] button, [data-add-provider-form] button, [data-add-transcription-form] button, [data-retention-form] button, [data-transcription-choice], [data-cohere-model]',
+            '[data-provider-form] button, [data-add-provider-form] button, [data-add-transcription-form] button, [data-retention-form] button, [data-transcription-choice]',
         )) {
             btn.disabled = next;
         }
@@ -195,7 +194,7 @@
 
             if (spec.customEndpoint) {
                 const rawLabel = typeof providerState?.label === 'string' ? providerState.label.trim() : '';
-                const savedLabel = rawLabel && !['Custom', 'OpenAI Whisper'].includes(rawLabel) ? rawLabel : '';
+                const savedLabel = rawLabel && !['Custom', 'OpenAI Whisper', 'Cohere Transcribe 2 (2B)', 'Cohere Transcribe 2 Nano'].includes(rawLabel) ? rawLabel : '';
                 const savedBaseUrl = typeof providerState?.baseUrl === 'string'
                     ? providerState.baseUrl
                     : (spec.defaultBaseUrl || '');
@@ -436,7 +435,7 @@
                                     ? { apiKey: null, baseUrl: null, model: null, label: null }
                                     : { apiKey: null };
                                 const patch = {
-                                    ...((spec.id === 'whisper_compatible' || spec.id === 'gemini_transcribe') && latestSettings?.transcriptionProvider === spec.id
+                                    ...(['whisper_compatible', 'gemini_transcribe', 'cohere_local', 'cohere_local_nano'].includes(spec.id) && latestSettings?.transcriptionProvider === spec.id
                                         ? { transcriptionProvider: 'elevenlabs' }
                                         : {}),
                                     providers: { [spec.id]: clearFields },
@@ -454,7 +453,7 @@
                 for (const spec of configuredSpecs) {
                     const providerState = settings.providers?.[spec.id];
                     const rawLabel = typeof providerState?.label === 'string' ? providerState.label.trim() : '';
-                    const savedLabel = rawLabel && !['Custom', 'OpenAI Whisper'].includes(rawLabel) ? rawLabel : '';
+                    const savedLabel = rawLabel && !['Custom', 'OpenAI Whisper', 'Cohere Transcribe 2 (2B)', 'Cohere Transcribe 2 Nano'].includes(rawLabel) ? rawLabel : '';
                     const titleEl = host.querySelector(`[data-provider-title="${spec.id}"]`);
                     if (titleEl) titleEl.textContent = spec.customEndpoint && savedLabel ? savedLabel : spec.label;
 
@@ -514,14 +513,6 @@
         });
     }
 
-    for (const button of cohereModelButtons) {
-        button.addEventListener('click', () => {
-            const model = button.dataset.cohereModel;
-            if (!model || busy) return;
-            void saveSettings({ transcriptionProvider: 'cohere_local', cohereModel: model }, 'Cohere model updated.');
-        });
-    }
-
     claudeForm.addEventListener('submit', (event) => {
         event.preventDefault();
         const apiKey = claudeKeyInput.value.trim();
@@ -559,51 +550,26 @@
         }
 
         const activeTx = latestSettings.transcriptionProvider || 'elevenlabs';
-        const cohere = latestSettings.cohereLocal;
         for (const button of transcriptionButtons) {
             button.setAttribute('aria-pressed', String(button.dataset.transcriptionChoice === activeTx));
         }
-        cohereModelGroup.hidden = activeTx !== 'cohere_local';
-        for (const button of cohereModelButtons) {
-            button.setAttribute('aria-pressed', String(button.dataset.cohereModel === cohere?.model));
-        }
 
-        if (activeTx === 'cohere_local') {
-            const modelName = cohere?.model === 'cohere-transcribe-2.0' ? '2.0' : '2.0 Nano';
-            transcriptionSummary.textContent = `Cohere ${modelName} (${cohere?.device || 'local'})`;
+        const activeTxSpec = TRANSCRIPTION_PROVIDERS.find((item) => item.id === activeTx);
+        const activeTxState = latestSettings.providers?.[activeTx];
+        if (activeTxSpec?.customEndpoint) {
+            const customLabel = typeof activeTxState?.label === 'string' ? activeTxState.label.trim() : '';
+            transcriptionSummary.textContent = customLabel || activeTxSpec.label;
         } else if (activeTx === 'gemini_transcribe') {
             transcriptionSummary.textContent = 'Gemini Transcribe 1';
-        } else if (activeTx === 'whisper_compatible') {
-            const label = latestSettings.providers?.whisper_compatible?.label;
-            transcriptionSummary.textContent = label && label !== 'OpenAI Whisper' ? label : 'OpenAI Whisper';
         } else {
             transcriptionSummary.textContent = 'ElevenLabs Scribe';
         }
 
-        const txReady = activeTx === 'cohere_local'
-            ? Boolean(cohere?.configured)
-            : Boolean(latestSettings.providers?.[activeTx]?.configured);
+        const txReady = Boolean(activeTxState?.configured);
         transcriptionBadge.classList.toggle('ok', txReady);
-        if (activeTx === 'cohere_local') {
-            transcriptionBadge.textContent = !txReady
-                ? '✕ Offline'
-                : cohere?.loaded === false
-                    ? '✓ Standby'
-                    : cohere?.loaded === true
-                        ? '✓ Loaded'
-                        : '✓ Ready';
-        } else {
-            transcriptionBadge.textContent = txReady ? '✓ Ready' : '✕ No key';
-        }
-
-        const fallbackSuffix = latestSettings.providers?.elevenlabs?.configured
-            ? ' (ElevenLabs fallback active for others)'
-            : '';
-        cohereStatus.textContent = !cohere?.configured
-            ? 'Start local Cohere ASR sidecar (-WithLocalAsr) or switch to ElevenLabs.'
-            : cohere.loaded === false
-                ? `Local sidecar in standby (${cohere.backend || 'auto'}/${cohere.device || 'cpu'}) · loads on generate · 14 native languages.${fallbackSuffix}`
-                : `Local sidecar ready (${cohere.backend || 'auto'}/${cohere.device || 'cpu'}) · 14 native languages.${fallbackSuffix}`;
+        transcriptionBadge.textContent = txReady
+            ? '✓ Ready'
+            : (activeTxSpec?.customEndpoint ? '✕ Not configured' : '✕ No key');
 
         configuredTxList.render(latestSettings);
         configuredAnalysisList.render(latestSettings);

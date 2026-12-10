@@ -3,6 +3,7 @@
 namespace App\Services\Audio;
 
 use App\Exceptions\SubtitleProcessingException;
+use App\Services\Transcription\CohereLanguageSupport;
 use App\Support\ChildProcessEnvironment;
 use Illuminate\Contracts\Process\ProcessResult;
 use Illuminate\Support\Facades\File;
@@ -26,9 +27,10 @@ class ScribeAudioChunker
      */
     public function plan(int $durationSeconds, ?string $provider = null): array
     {
-        $prefix = $provider === 'cohere_local' ? 'subtitles.cohere.chunking' : 'subtitles.transcription.chunking';
+        $isCohere = CohereLanguageSupport::isCohereProvider($provider);
+        $prefix = $isCohere ? 'subtitles.cohere.chunking' : 'subtitles.transcription.chunking';
         $minAudioSeconds = (int) config($prefix.'.min_audio_seconds', 45);
-        $targetSeconds = max($provider === 'cohere_local' ? 6 : 10, (int) config($prefix.'.target_seconds', 20));
+        $targetSeconds = max($isCohere ? 6 : 10, (int) config($prefix.'.target_seconds', 20));
         $overlapSeconds = max(0.0, (float) config($prefix.'.overlap_seconds', 2.0));
         $maxChunks = (int) config($prefix.'.max_chunks', 0);
 

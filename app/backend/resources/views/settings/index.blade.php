@@ -41,19 +41,15 @@
                             <button type="button" class="seg-btn" data-transcription-choice="elevenlabs" aria-pressed="false">ElevenLabs</button>
                             <button type="button" class="seg-btn" data-transcription-choice="gemini_transcribe" aria-pressed="false">Gemini Transcribe 1</button>
                             <button type="button" class="seg-btn" data-transcription-choice="whisper_compatible" aria-pressed="false">Whisper</button>
-                            <button type="button" class="seg-btn" data-transcription-choice="cohere_local" aria-pressed="false">Cohere 2 (Local)</button>
+                            <button type="button" class="seg-btn" data-transcription-choice="cohere_local" aria-pressed="false">Cohere 2B</button>
+                            <button type="button" class="seg-btn" data-transcription-choice="cohere_local_nano" aria-pressed="false">Cohere Nano</button>
                         </div>
-                        <div class="seg-group" role="group" aria-label="Cohere model" data-cohere-model-group hidden>
-                            <button type="button" class="seg-btn" data-cohere-model="cohere-transcribe-2.0-nano" aria-pressed="false">2.0 Nano (Fast)</button>
-                            <button type="button" class="seg-btn" data-cohere-model="cohere-transcribe-2.0" aria-pressed="false">2.0 (2B)</button>
-                        </div>
-                        <p class="settings-microcopy" data-cohere-status></p>
                     </div>
                 </details>
 
                 <details class="settings-row-disclosure add-disclosure" data-add-transcription-disclosure>
                     <summary class="settings-row-summary">
-                        <span class="settings-add-title">+ Add API key</span>
+                        <span class="settings-add-title">+ Add provider</span>
                     </summary>
                     <form class="settings-form" data-add-transcription-form>
                         <label class="settings-field">
@@ -97,7 +93,7 @@
 
                 <details class="settings-row-disclosure add-disclosure" data-add-provider-disclosure>
                     <summary class="settings-row-summary">
-                        <span class="settings-add-title">+ Add API key</span>
+                        <span class="settings-add-title">+ Add provider</span>
                     </summary>
                     <form class="settings-form" data-add-provider-form>
                         <label class="settings-field">

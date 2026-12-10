@@ -16,6 +16,8 @@ const settings: InstanceSettings = {
     elevenlabs: { configured: true, model: 'scribe_v3' },
     gemini_transcribe: { configured: false, model: 'gemini-transcribe-1' },
     whisper_compatible: { configured: false, model: 'whisper-1', baseUrl: 'https://api.openai.com/v1', label: 'OpenAI Whisper' },
+    cohere_local: { configured: false, model: 'cohere-transcribe-2.0', baseUrl: null, label: 'Cohere Transcribe 2 (2B)' },
+    cohere_local_nano: { configured: false, model: 'cohere-transcribe-2.0-nano', baseUrl: null, label: 'Cohere Transcribe 2 Nano' },
     claude: { configured: false, available: false },
     anthropic: { configured: false, model: 'claude-sonnet-5-5' },
     openai_compatible: { configured: false, model: '', baseUrl: null, label: 'Custom' },

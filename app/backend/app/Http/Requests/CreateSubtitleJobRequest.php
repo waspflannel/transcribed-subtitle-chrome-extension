@@ -55,7 +55,7 @@ class CreateSubtitleJobRequest extends FormRequest
                         $fail('Invalid transcription model for ElevenLabs.');
                     } elseif ($provider === 'gemini_transcribe' && $value !== 'gemini-transcribe-1') {
                         $fail('Invalid transcription model for Gemini Transcribe 1.');
-                    } elseif ($provider === 'cohere_local' && ! in_array($value, CohereLanguageSupport::MODELS, true)) {
+                    } elseif (CohereLanguageSupport::isCohereProvider($provider) && ! in_array($value, CohereLanguageSupport::MODELS, true)) {
                         $fail('Invalid transcription model for Cohere.');
                     }
                 },
