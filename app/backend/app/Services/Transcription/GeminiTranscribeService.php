@@ -9,7 +9,10 @@ use App\Services\Audio\TemporaryAudioFile;
 use App\Services\Languages\LanguageCatalog;
 use App\Services\Subtitles\ProviderAdmission;
 use App\Support\ProviderEndpointUrl;
+use GuzzleHttp\Exception\ConnectException;
+use GuzzleHttp\Exception\TransferException;
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\Pool;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use Throwable;
@@ -104,19 +107,7 @@ class GeminiTranscribeService implements TranscriptionProvider
 
         $mimeType = $this->normalizedMimeType($audio->mimeType);
         $timeout = max(10, (int) config('subtitles.transcription.timeout_seconds', 600));
-
-        $transcriptionConfig = [
-            'mode' => [
-                'type' => 'verbatim',
-                'timestamp_granularities' => ['word'],
-            ],
-        ];
-        if ($sourceLanguage !== 'auto') {
-            $iso = LanguageCatalog::iso639_1($sourceLanguage);
-            if ($iso !== null) {
-                $transcriptionConfig['language_codes'] = [$iso];
-            }
-        }
+        $transcriptionConfig = $this->buildTranscriptionConfig($sourceLanguage);
 
         try {
             $audioInput = $this->buildAudioInput($audio, $mimeType, $baseUrl, $apiKey, $timeout, $model, $resolved);
@@ -170,6 +161,215 @@ class GeminiTranscribeService implements TranscriptionProvider
             );
         }
 
+        return $this->validateAndNormalizeResponse($response, $model);
+    }
+
+    /**
+     * Transcribe multiple audio slices concurrently over a shared HTTP/2 connection
+     * pool for inline payloads (<= MAX_INLINE_BYTES), falling back to transcribeChunk()
+     * for oversized slices that require the Gemini Files API.
+     *
+     * @param  list<array{chunkIndex: int, audio: TemporaryAudioFile, startSeconds?: ?float, endSeconds?: ?float}>  $slices
+     * @return array<int, array<string, mixed>>
+     */
+    public function transcribeChunksPool(
+        array $slices,
+        string $sourceLanguage,
+        ?SubtitleJob $job = null,
+    ): array {
+        if ($slices === []) {
+            return [];
+        }
+
+        ['apiKey' => $apiKey, 'model' => $defaultModel, 'baseUrl' => $baseUrl] = $this->geminiConfig();
+        $model = $job?->transcription_model ?: $defaultModel;
+        $endpoint = $this->interactionsUrl($baseUrl);
+
+        $resolved = ProviderEndpointUrl::resolveAndValidate($endpoint);
+        if ($resolved === false) {
+            throw SubtitleProcessingException::transcriptionFailed('Gemini Transcribe URL failed security validation.', [
+                'provider' => $this->providerId(),
+                'adapter' => self::ADAPTER,
+                'model' => $model,
+            ]);
+        }
+
+        $timeout = max(10, (int) config('subtitles.transcription.timeout_seconds', 600));
+        $transcriptionConfig = $this->buildTranscriptionConfig($sourceLanguage);
+
+        $inlinePayloads = [];
+        $oversizedSlices = [];
+
+        foreach ($slices as $slice) {
+            $chunkIndex = (int) $slice['chunkIndex'];
+            $audio = $slice['audio'];
+            $this->assertSupportedAudioMime($audio);
+
+            $bytes = @file_get_contents($audio->path);
+            if (! is_string($bytes) || $bytes === '') {
+                throw SubtitleProcessingException::transcriptionFailed('Audio file is unavailable for transcription.', [
+                    'provider' => $this->providerId(),
+                    'adapter' => self::ADAPTER,
+                    'model' => $model,
+                    'reason' => 'unreadable_audio',
+                ]);
+            }
+
+            if (strlen($bytes) > self::MAX_INLINE_BYTES) {
+                $oversizedSlices[$chunkIndex] = $slice;
+
+                continue;
+            }
+
+            $inlinePayloads[$chunkIndex] = [
+                'model' => $model,
+                'input' => [[
+                    'type' => 'audio',
+                    'data' => base64_encode($bytes),
+                    'mime_type' => $this->normalizedMimeType($audio->mimeType),
+                ]],
+                'generation_config' => [
+                    'transcription_config' => $transcriptionConfig,
+                ],
+                'store' => false,
+            ];
+        }
+
+        $poolResponses = [];
+        if ($inlinePayloads !== []) {
+            try {
+                $poolResponses = app(ProviderAdmission::class)->run(
+                    $this->providerId(),
+                    $job,
+                    function () use ($inlinePayloads, $endpoint, $apiKey, $timeout, $resolved): array {
+                        return Http::pool(function (Pool $pool) use ($inlinePayloads, $endpoint, $apiKey, $timeout, $resolved): void {
+                            foreach ($inlinePayloads as $chunkIndex => $requestPayload) {
+                                $request = $pool->as('chunk_'.$chunkIndex)
+                                    ->timeout($timeout)
+                                    ->withoutRedirecting()
+                                    ->acceptJson()
+                                    ->withHeaders([
+                                        'x-goog-api-key' => $apiKey,
+                                    ]);
+
+                                if (is_array($resolved)) {
+                                    $request = $request->withOptions([
+                                        'curl' => [
+                                            CURLOPT_RESOLVE => ["{$resolved['host']}:{$resolved['port']}:{$resolved['ip']}"],
+                                        ],
+                                    ]);
+                                }
+
+                                $request->post($endpoint, $requestPayload);
+                            }
+                        });
+                    },
+                );
+            } catch (ConnectionException|ConnectException|TransferException $exception) {
+                throw SubtitleProcessingException::providerUnavailable(
+                    context: [
+                        'provider' => $this->providerId(),
+                        'adapter' => self::ADAPTER,
+                        'model' => $model,
+                    ],
+                    previous: $exception,
+                );
+            } catch (SubtitleProcessingException $exception) {
+                throw $exception;
+            } catch (Throwable $exception) {
+                throw SubtitleProcessingException::transcriptionFailed(
+                    context: [
+                        'provider' => $this->providerId(),
+                        'adapter' => self::ADAPTER,
+                        'model' => $model,
+                        'exception' => $exception::class,
+                    ],
+                    previous: $exception,
+                );
+            }
+        }
+
+        $results = [];
+        foreach ($slices as $slice) {
+            $chunkIndex = (int) $slice['chunkIndex'];
+
+            if (isset($oversizedSlices[$chunkIndex])) {
+                $results[$chunkIndex] = $this->transcribeChunk(
+                    audio: $slice['audio'],
+                    sourceLanguage: $sourceLanguage,
+                    job: $job,
+                    startSeconds: $slice['startSeconds'] ?? null,
+                    endSeconds: $slice['endSeconds'] ?? null,
+                );
+
+                continue;
+            }
+
+            $poolItem = $poolResponses['chunk_'.$chunkIndex] ?? null;
+            if ($poolItem instanceof ConnectionException || $poolItem instanceof ConnectException || $poolItem instanceof TransferException) {
+                throw SubtitleProcessingException::providerUnavailable(
+                    context: [
+                        'provider' => $this->providerId(),
+                        'adapter' => self::ADAPTER,
+                        'model' => $model,
+                    ],
+                    previous: $poolItem,
+                );
+            }
+            if ($poolItem instanceof SubtitleProcessingException) {
+                throw $poolItem;
+            }
+            if ($poolItem instanceof Throwable) {
+                throw SubtitleProcessingException::transcriptionFailed(
+                    context: [
+                        'provider' => $this->providerId(),
+                        'adapter' => self::ADAPTER,
+                        'model' => $model,
+                        'exception' => $poolItem::class,
+                    ],
+                    previous: $poolItem,
+                );
+            }
+            if (! $poolItem instanceof Response) {
+                throw SubtitleProcessingException::transcriptionFailed('Gemini Transcribe pool request did not return a response.', [
+                    'provider' => $this->providerId(),
+                    'adapter' => self::ADAPTER,
+                    'model' => $model,
+                ]);
+            }
+
+            $results[$chunkIndex] = $this->validateAndNormalizeResponse($poolItem, $model);
+        }
+
+        return $results;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function buildTranscriptionConfig(string $sourceLanguage): array
+    {
+        $transcriptionConfig = [
+            'mode' => [
+                'type' => 'verbatim',
+                'timestamp_granularities' => ['word'],
+            ],
+        ];
+        if ($sourceLanguage !== 'auto') {
+            $iso = LanguageCatalog::iso639_1($sourceLanguage);
+            if ($iso !== null) {
+                $transcriptionConfig['language_codes'] = [$iso];
+            }
+        }
+
+        return $transcriptionConfig;
+    }
+
+    /**
+     * @return array{language_code?: string, language_probability?: float, words: array<int, array{text: string, type: string, start?: float, end?: float, logprob?: float}>}
+     */
+    private function validateAndNormalizeResponse(Response $response, string $model): array
+    {
         if ($response->failed()) {
             $context = [
                 'provider' => $this->providerId(),

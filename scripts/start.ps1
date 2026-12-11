@@ -3,8 +3,8 @@ param(
     [switch]$Local,
     [string]$Php,
     [ValidateRange(1, 65535)][int]$Port = 8001,
-    [ValidateRange(1, 256)][int]$GenerationWorkers = 4,
-    [ValidateRange(1, 256)][int]$BatchWorkers = 8,
+    [ValidateRange(1, 256)][int]$GenerationWorkers = 16,
+    [ValidateRange(1, 256)][int]$BatchWorkers = 16,
     [switch]$FullWorkers,
     [switch]$Restart,
     [switch]$Migrate,
@@ -703,7 +703,7 @@ $live = if ($Restart) { @{ BackendRunning = $false; WorkerCount = 0 } } else { G
 
 $skipBackend = (-not $Restart) -and [bool]$live.BackendRunning
 $skipWorkers = (-not $Restart) -and ([int]$live.WorkerCount -gt 0)
-$useDockerBackend = (-not $UsePhpServe) -and ($recordedBackendMode -ne 'php-serve')
+$useDockerBackend = (-not $UsePhpServe) -and ((-not $skipBackend) -or ($recordedBackendMode -ne 'php-serve'))
 $skipDockerInfra = $dockerReady -and (-not $Restart)
 $runMigrate = (-not $dockerReady) -or $Migrate
 
@@ -738,11 +738,12 @@ if (-not $skipBackend) {
         DB_PASSWORD = "subtitle"
         DB_SCHEMA = "public"
         DB_SSLMODE = "prefer"
-        CACHE_STORE = "database"
+        CACHE_STORE = "redis"
         QUEUE_CONNECTION = "redis"
         SUBTITLE_QUEUE_CONNECTION = "redis"
         SUBTITLE_GENERATION_QUEUE = "subtitle-generation"
         SUBTITLE_BATCH_QUEUE = "subtitle-batch"
+        SUBTITLE_AUDIO_STREAM_COPY_M4A_CHUNKS = "true"
         SUBTITLE_CONCURRENCY_CACHE_STORE = "subtitle_concurrency"
         SUBTITLE_CONCURRENCY_REDIS_CONNECTION = "cache"
         SUBTITLE_CONCURRENCY_REDIS_LOCK_CONNECTION = "cache"

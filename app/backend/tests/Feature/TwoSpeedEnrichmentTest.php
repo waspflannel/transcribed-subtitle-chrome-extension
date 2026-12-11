@@ -17,7 +17,6 @@ use App\Services\Text\LocalCueRomanizer;
 use App\Services\Transcription\TimestampedTranscript;
 use App\Services\Transcription\TimestampedTranscriptSegment;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Tests\TestCase;
@@ -248,14 +247,15 @@ class TwoSpeedEnrichmentTest extends TestCase
         Http::fake([
             '127.0.0.1:8787/v1/nlp/prepare' => Http::response([
                 'cues' => [
-                    ['cueId' => 'cue-0001', 'index' => 0, 'tokens' => [['index' => 0, 'text' => 'مرحبا']]],
-                    ['cueId' => 'cue-0002', 'index' => 1, 'tokens' => [['index' => 0, 'text' => 'أهلا']]],
-                    ['cueId' => 'cue-0003', 'index' => 2, 'tokens' => [['index' => 0, 'text' => 'شكرا']]],
+                    ['cueId' => 'cue-0001', 'index' => 0, 'tokens' => [['index' => 0, 'text' => '你好']]],
+                    ['cueId' => 'cue-0002', 'index' => 1, 'tokens' => [['index' => 0, 'text' => '歡迎']]],
+                    ['cueId' => 'cue-0003', 'index' => 2, 'tokens' => [['index' => 0, 'text' => '多謝']]],
                 ],
             ]),
         ]);
 
-        $job = SubtitleJob::factory()->create([
+        // Spaced non-sidecar-romanized scripts (like Arabic) skip /v1/nlp/prepare completely.
+        $arabicJob = SubtitleJob::factory()->create([
             'source_language' => 'auto',
             'detected_source_language' => 'ara',
             'target_language' => 'eng',
@@ -267,16 +267,39 @@ class TwoSpeedEnrichmentTest extends TestCase
 
         CompactTranslationAgent::fake([
             "0\tHello\tmarḥaba\n1\tWelcome\tahlan\n2\tThanks\tshukran\n",
+            "0\tHello\tnei5 hou2\n1\tWelcome\tfun1 jing4\n2\tThanks\tdo1 ze6\n",
         ]);
 
-        $result = app(SubtitleRefinementPipeline::class)->buildFastCues($job, [
+        $arabicResult = app(SubtitleRefinementPipeline::class)->buildFastCues($arabicJob, [
             ['cueId' => 'cue-0001', 'index' => 0, 'startMs' => 0, 'endMs' => 1000, 'sourceText' => 'مرحبا', 'translatedText' => '', 'tokens' => []],
             ['cueId' => 'cue-0002', 'index' => 1, 'startMs' => 1000, 'endMs' => 2000, 'sourceText' => 'أهلا', 'translatedText' => '', 'tokens' => []],
             ['cueId' => 'cue-0003', 'index' => 2, 'startMs' => 2000, 'endMs' => 3000, 'sourceText' => 'شكرا', 'translatedText' => '', 'tokens' => []],
         ]);
 
+        Http::assertNothingSent();
+        $this->assertSame('marḥaba', $arabicResult->cues[0]['romanization']);
+        $this->assertSame('shukran', $arabicResult->cues[2]['romanization']);
+
+        // Unspaced non-sidecar-romanized scripts (like Cantonese) call /v1/nlp/prepare once per batch
+        // for tokenization without issuing per-cue romanization retries.
+        $cantoneseJob = SubtitleJob::factory()->create([
+            'source_language' => 'auto',
+            'detected_source_language' => 'yue',
+            'target_language' => 'eng',
+            'status' => 'running',
+            'stage' => 'tokenizing',
+            'include_romanization' => true,
+            'include_translation' => true,
+        ]);
+
+        $cantoneseResult = app(SubtitleRefinementPipeline::class)->buildFastCues($cantoneseJob, [
+            ['cueId' => 'cue-0001', 'index' => 0, 'startMs' => 0, 'endMs' => 1000, 'sourceText' => '你好', 'translatedText' => '', 'tokens' => []],
+            ['cueId' => 'cue-0002', 'index' => 1, 'startMs' => 1000, 'endMs' => 2000, 'sourceText' => '歡迎', 'translatedText' => '', 'tokens' => []],
+            ['cueId' => 'cue-0003', 'index' => 2, 'startMs' => 2000, 'endMs' => 3000, 'sourceText' => '多謝', 'translatedText' => '', 'tokens' => []],
+        ]);
+
         Http::assertSentCount(1);
-        $this->assertSame('marḥaba', $result->cues[0]['romanization']);
-        $this->assertSame('shukran', $result->cues[2]['romanization']);
+        $this->assertSame('nei5 hou2', $cantoneseResult->cues[0]['romanization']);
+        $this->assertSame('do1 ze6', $cantoneseResult->cues[2]['romanization']);
     }
 }

@@ -56,6 +56,101 @@ class YouTubeAudioSource
         }
     }
 
+    public function acquireSlice(
+        string $youtubeUrl,
+        string $workDirectory,
+        float $startSeconds,
+        float $durationSeconds,
+        ?string $videoId = null,
+    ): ?TemporaryAudioFile {
+        if (! is_finite($startSeconds) || ! is_finite($durationSeconds) || $durationSeconds <= 0) {
+            return null;
+        }
+
+        $startSeconds = max(0.0, $startSeconds);
+        $slicePath = null;
+        $started = null;
+
+        try {
+            File::ensureDirectoryExists($workDirectory, 0700);
+            [$metadata, $totalDurationSeconds] = $this->metadataForAcquire($youtubeUrl, $videoId);
+            if ($startSeconds >= $totalDurationSeconds) {
+                return null;
+            }
+
+            $source = $this->validatedDirectAudioSource($metadata);
+            if ($source === null) {
+                return null;
+            }
+
+            $effectiveDuration = min($durationSeconds, (float) $totalDurationSeconds - $startSeconds);
+            $slicePath = rtrim($workDirectory, DIRECTORY_SEPARATOR).DIRECTORY_SEPARATOR.sprintf(
+                'direct-slice-%d-%d.m4a',
+                (int) round($startSeconds * 1000),
+                (int) round($effectiveDuration * 1000),
+            );
+            $started = hrtime(true);
+
+            $result = Process::timeout(15)
+                ->env($this->processEnvironment())
+                ->run([
+                    (string) config('subtitles.audio_preparation.ffmpeg_binary', 'ffmpeg'),
+                    '-hide_banner',
+                    '-nostdin',
+                    '-y',
+                    '-rw_timeout',
+                    '15000000',
+                    '-protocol_whitelist',
+                    'https,tls,tcp',
+                    '-tls_verify',
+                    '1',
+                    '-ss',
+                    number_format($startSeconds, 3, '.', ''),
+                    '-t',
+                    number_format($effectiveDuration, 3, '.', ''),
+                    '-headers',
+                    $source['headers'],
+                    '-i',
+                    $source['url'],
+                    '-vn',
+                    '-c:a',
+                    'copy',
+                    '-avoid_negative_ts',
+                    'make_zero',
+                    $slicePath,
+                ]);
+
+            if ($result->successful() && File::isFile($slicePath) && ($sizeBytes = File::size($slicePath)) > 0) {
+                Log::info('backend.youtube_direct_slice_download', [
+                    'success' => true,
+                    'duration_ms' => (int) round((hrtime(true) - $started) / 1_000_000),
+                ]);
+
+                return new TemporaryAudioFile(
+                    path: $slicePath,
+                    directory: $workDirectory,
+                    durationSeconds: max(1, (int) round($effectiveDuration)),
+                    sizeBytes: $sizeBytes,
+                    mimeType: 'audio/mp4',
+                );
+            }
+        } catch (Throwable) {
+            // Process exceptions or validation failures may involve signed URLs; return null cleanly without logging URLs.
+        }
+
+        if ($slicePath !== null) {
+            File::delete($slicePath);
+        }
+        if ($started !== null) {
+            Log::info('backend.youtube_direct_slice_download', [
+                'success' => false,
+                'duration_ms' => (int) round((hrtime(true) - $started) / 1_000_000),
+            ]);
+        }
+
+        return null;
+    }
+
     /**
      * @return array{array<string, mixed>, int}
      */

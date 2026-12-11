@@ -12,6 +12,15 @@ class LocalCueRomanizer
 {
     private const CIRCUIT_KEY = 'cohere_sidecar_nlp_circuit_open';
 
+    private const SIDECAR_ROMANIZATION_LANGUAGES = ['jpn', 'zho', 'cmn'];
+
+    public static function supportsSidecarRomanization(string $language): bool
+    {
+        $normalized = LanguageCatalog::normalizeCode($language) ?? strtolower(trim($language));
+
+        return in_array($normalized, self::SIDECAR_ROMANIZATION_LANGUAGES, true);
+    }
+
     public function romanize(string $sourceText, string $language, bool $allowSidecar = true): ?string
     {
         $cleaned = SubtitleText::collapseWhitespace($sourceText);
@@ -19,7 +28,7 @@ class LocalCueRomanizer
             return null;
         }
 
-        if ($allowSidecar) {
+        if ($allowSidecar && self::supportsSidecarRomanization($language)) {
             $sidecarResult = $this->romanizeViaSidecar($cleaned, $language);
             if ($sidecarResult !== null) {
                 return $sidecarResult;
@@ -55,6 +64,9 @@ class LocalCueRomanizer
 
     private function romanizeViaSidecar(string $text, string $language): ?string
     {
+        if (! self::supportsSidecarRomanization($language)) {
+            return null;
+        }
         if (! config('subtitles.two_speed.sidecar_nlp_enabled', true)) {
             return null;
         }

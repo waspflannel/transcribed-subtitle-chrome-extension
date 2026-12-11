@@ -50,12 +50,13 @@ return [
     'caption_fast_path' => [
         'enabled' => (bool) env('SUBTITLE_CAPTION_FAST_PATH', true),
         'max_vtt_bytes' => (int) env('SUBTITLE_CAPTION_FAST_PATH_MAX_VTT_BYTES', 524288),
+        'speed0_preview_enabled' => (bool) env('SUBTITLE_SPEED0_PREVIEW_ENABLED', true),
     ],
 
     'audio_preparation' => [
         'direct_chunks' => (bool) env('SUBTITLE_AUDIO_DIRECT_CHUNKS', true),
         'inline_direct_optimization' => (bool) env('SUBTITLE_AUDIO_INLINE_DIRECT_OPTIMIZATION', true),
-        'stream_copy_m4a_chunks' => (bool) env('SUBTITLE_AUDIO_STREAM_COPY_M4A_CHUNKS', false),
+        'stream_copy_m4a_chunks' => (bool) env('SUBTITLE_AUDIO_STREAM_COPY_M4A_CHUNKS', true),
         'ffmpeg_binary' => env('FFMPEG_BINARY', 'ffmpeg'),
         'ffmpeg_timeout_seconds' => (int) env('SUBTITLE_AUDIO_PREP_FFMPEG_TIMEOUT_SECONDS', 600),
     ],
@@ -137,6 +138,8 @@ return [
         // Small batches return sooner and let later cues run in parallel.
         'cue_batch_char_budget' => (int) env('SUBTITLE_ENRICHMENT_CUE_BATCH_CHAR_BUDGET', 250),
         'cue_batch_max_cues' => (int) env('SUBTITLE_ENRICHMENT_CUE_BATCH_MAX_CUES', 5),
+        'speed1_cue_batch_char_budget' => (int) env('SUBTITLE_SPEED1_CUE_BATCH_CHAR_BUDGET', 450),
+        'speed1_cue_batch_max_cues' => (int) env('SUBTITLE_SPEED1_CUE_BATCH_MAX_CUES', 8),
     ],
 
     'providers' => [
@@ -144,6 +147,7 @@ return [
         'claude_concurrency' => (int) env('SUBTITLE_CLAUDE_CONCURRENCY', 3),
         'local_llm_concurrency' => (int) env('SUBTITLE_LOCAL_LLM_CONCURRENCY', 2),
         'local_transcription_concurrency' => (int) env('SUBTITLE_LOCAL_TRANSCRIPTION_CONCURRENCY', 1),
+        'local_block_seconds' => (int) env('SUBTITLE_LOCAL_PROVIDER_BLOCK_SECONDS', 5),
         'concurrency_cache_store' => env('SUBTITLE_CONCURRENCY_CACHE_STORE', 'subtitle_concurrency'),
         'release_delay_seconds' => (int) env('SUBTITLE_CONCURRENCY_RELEASE_DELAY_SECONDS', 2),
         'lease_seconds' => (int) env('SUBTITLE_CONCURRENCY_LEASE_SECONDS', 660),

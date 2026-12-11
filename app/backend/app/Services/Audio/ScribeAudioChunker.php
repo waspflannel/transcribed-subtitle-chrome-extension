@@ -139,14 +139,11 @@ class ScribeAudioChunker
      */
     public function extractChunk(TemporaryAudioFile $audio, int $index, float $startSeconds, float $endSeconds): TemporaryAudioFile
     {
-        $streamCopyM4a = $audio->mimeType === 'audio/mp4'
-            && config('subtitles.audio_preparation.stream_copy_m4a_chunks', false);
-        $chunkPath = $audio->directory.DIRECTORY_SEPARATOR.sprintf(
-            $streamCopyM4a ? 'transcribe-chunk-%03d.m4a' : 'transcribe-chunk-%03d.flac',
-            $index,
-        );
-        $command = $streamCopyM4a
-            ? [
+        $duration = $endSeconds - $startSeconds;
+
+        if ($this->shouldStreamCopyM4a($audio)) {
+            $m4aChunkPath = $this->chunkPath($audio->directory, $index, true);
+            $m4aCommand = [
                 $this->ffmpegBinary(),
                 '-hide_banner',
                 '-nostdin',
@@ -154,7 +151,7 @@ class ScribeAudioChunker
                 '-ss',
                 $this->formatSeconds($startSeconds),
                 '-t',
-                $this->formatSeconds($endSeconds - $startSeconds),
+                $this->formatSeconds($duration),
                 '-i',
                 $audio->path,
                 '-vn',
@@ -162,31 +159,48 @@ class ScribeAudioChunker
                 'copy',
                 '-avoid_negative_ts',
                 'make_zero',
-                $chunkPath,
-            ]
-            : [
-                $this->ffmpegBinary(),
-                '-hide_banner',
-                '-nostdin',
-                '-y',
-                '-ss',
-                $this->formatSeconds($startSeconds),
-                '-t',
-                $this->formatSeconds($endSeconds - $startSeconds),
-                '-i',
-                $audio->path,
-                '-vn',
-                '-ac',
-                '1',
-                '-ar',
-                '16000',
-                '-c:a',
-                'flac',
-                $chunkPath,
+                $m4aChunkPath,
             ];
-        $this->runFfmpeg($command, $index, $endSeconds - $startSeconds, $audio->directory);
 
-        if (! File::isFile($chunkPath) || File::size($chunkPath) < 1) {
+            if ($this->tryRunFfmpeg($m4aCommand, $duration, $audio->directory)
+                && File::isFile($m4aChunkPath)
+                && ($m4aSize = File::size($m4aChunkPath)) >= 1) {
+                return new TemporaryAudioFile(
+                    path: $m4aChunkPath,
+                    directory: $audio->directory,
+                    durationSeconds: (int) round($duration),
+                    sizeBytes: $m4aSize,
+                    mimeType: 'audio/mp4',
+                );
+            }
+
+            File::delete($m4aChunkPath);
+        }
+
+        $flacChunkPath = $this->chunkPath($audio->directory, $index, false);
+        $flacCommand = [
+            $this->ffmpegBinary(),
+            '-hide_banner',
+            '-nostdin',
+            '-y',
+            '-ss',
+            $this->formatSeconds($startSeconds),
+            '-t',
+            $this->formatSeconds($duration),
+            '-i',
+            $audio->path,
+            '-vn',
+            '-ac',
+            '1',
+            '-ar',
+            '16000',
+            '-c:a',
+            'flac',
+            $flacChunkPath,
+        ];
+        $this->runFfmpeg($flacCommand, $index, $duration, $audio->directory);
+
+        if (! File::isFile($flacChunkPath) || ($flacSize = File::size($flacChunkPath)) < 1) {
             throw $this->failure('Transcription audio chunk is empty.', [
                 'reason' => 'empty_chunk',
                 'chunk_index' => $index,
@@ -194,12 +208,155 @@ class ScribeAudioChunker
         }
 
         return new TemporaryAudioFile(
-            path: $chunkPath,
+            path: $flacChunkPath,
             directory: $audio->directory,
-            durationSeconds: (int) round($endSeconds - $startSeconds),
-            sizeBytes: File::size($chunkPath),
-            mimeType: $streamCopyM4a ? 'audio/mp4' : 'audio/flac',
+            durationSeconds: (int) round($duration),
+            sizeBytes: $flacSize,
+            mimeType: 'audio/flac',
         );
+    }
+
+    /**
+     * Extract multiple bounded audio slices in a single FFmpeg pass, falling
+     * back to per-slice extraction for any missing or empty output.
+     *
+     * @param  list<array{chunkIndex: int, startSeconds?: float, endSeconds?: float, audioStartSeconds?: float, audioEndSeconds?: float}>  $slices
+     * @return array<int, TemporaryAudioFile>
+     */
+    public function extractChunksBatch(TemporaryAudioFile $audio, array $slices): array
+    {
+        if ($slices === []) {
+            return [];
+        }
+
+        $streamCopyM4a = $this->shouldStreamCopyM4a($audio);
+        $command = [
+            $this->ffmpegBinary(),
+            '-hide_banner',
+            '-nostdin',
+            '-y',
+            '-i',
+            $audio->path,
+        ];
+        $normalizedSlices = [];
+        $totalSeconds = 0.0;
+
+        foreach ($slices as $slice) {
+            $chunkIndex = (int) $slice['chunkIndex'];
+            $startSeconds = (float) ($slice['startSeconds'] ?? $slice['audioStartSeconds'] ?? 0.0);
+            $endSeconds = (float) ($slice['endSeconds'] ?? $slice['audioEndSeconds'] ?? $audio->durationSeconds);
+            $duration = $endSeconds - $startSeconds;
+            $chunkPath = $this->chunkPath($audio->directory, $chunkIndex, $streamCopyM4a);
+
+            $normalizedSlices[] = [
+                'chunkIndex' => $chunkIndex,
+                'startSeconds' => $startSeconds,
+                'endSeconds' => $endSeconds,
+                'duration' => $duration,
+                'path' => $chunkPath,
+            ];
+
+            if ($duration <= 0) {
+                continue;
+            }
+
+            $totalSeconds += $duration;
+            File::delete($chunkPath);
+
+            if ($streamCopyM4a) {
+                array_push(
+                    $command,
+                    '-ss',
+                    $this->formatSeconds($startSeconds),
+                    '-t',
+                    $this->formatSeconds($duration),
+                    '-vn',
+                    '-c:a',
+                    'copy',
+                    '-avoid_negative_ts',
+                    'make_zero',
+                    $chunkPath,
+                );
+            } else {
+                array_push(
+                    $command,
+                    '-ss',
+                    $this->formatSeconds($startSeconds),
+                    '-t',
+                    $this->formatSeconds($duration),
+                    '-vn',
+                    '-ac',
+                    '1',
+                    '-ar',
+                    '16000',
+                    '-c:a',
+                    'flac',
+                    $chunkPath,
+                );
+            }
+        }
+
+        if (count($command) > 6) {
+            $this->tryRunFfmpeg($command, max(1.0, $totalSeconds), $audio->directory);
+        }
+
+        $results = [];
+        foreach ($normalizedSlices as $item) {
+            $chunkPath = $item['path'];
+            if ($item['duration'] > 0 && File::isFile($chunkPath) && ($sizeBytes = File::size($chunkPath)) >= 1) {
+                $results[$item['chunkIndex']] = new TemporaryAudioFile(
+                    path: $chunkPath,
+                    directory: $audio->directory,
+                    durationSeconds: (int) round($item['duration']),
+                    sizeBytes: $sizeBytes,
+                    mimeType: $streamCopyM4a ? 'audio/mp4' : 'audio/flac',
+                );
+
+                continue;
+            }
+
+            File::delete($chunkPath);
+            $results[$item['chunkIndex']] = $this->extractChunk(
+                $audio,
+                $item['chunkIndex'],
+                $item['startSeconds'],
+                $item['endSeconds'],
+            );
+        }
+
+        return $results;
+    }
+
+    private function shouldStreamCopyM4a(TemporaryAudioFile $audio): bool
+    {
+        return $audio->mimeType === 'audio/mp4'
+            && (bool) config('subtitles.audio_preparation.stream_copy_m4a_chunks', true);
+    }
+
+    private function chunkPath(string $directory, int $index, bool $streamCopyM4a): string
+    {
+        return $directory.DIRECTORY_SEPARATOR.sprintf(
+            $streamCopyM4a ? 'transcribe-chunk-%03d.m4a' : 'transcribe-chunk-%03d.flac',
+            $index,
+        );
+    }
+
+    /**
+     * @param  array<int, string>  $command
+     */
+    private function tryRunFfmpeg(array $command, float $chunkSeconds, string $workDirectory): bool
+    {
+        $timeoutSeconds = self::extractionTimeoutSeconds($chunkSeconds);
+
+        try {
+            $result = Process::timeout($timeoutSeconds)
+                ->env(ChildProcessEnvironment::isolated($workDirectory.DIRECTORY_SEPARATOR.'process-temp'))
+                ->run($command);
+
+            return $result->successful();
+        } catch (Throwable) {
+            return false;
+        }
     }
 
     /**

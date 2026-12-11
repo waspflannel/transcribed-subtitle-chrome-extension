@@ -121,7 +121,7 @@ class AudioPrefetchService
             return false;
         }
 
-        return $this->isLocalCohereSelected($sourceLanguage);
+        return $this->isAudioPrefetchProviderConfigured($sourceLanguage);
     }
 
     public function markQueuedIfLocalEligible(string $youtubeVideoId, string $sourceLanguage = 'auto'): bool
@@ -134,7 +134,7 @@ class AudioPrefetchService
             return false;
         }
 
-        if ($this->resolveEligibleCohereConfig($sourceLanguage) === null) {
+        if (! $this->resolvePrefetchPlan($sourceLanguage)['audioEligible']) {
             return false;
         }
 
@@ -211,8 +211,9 @@ class AudioPrefetchService
 
     /**
      * Warm metadata for a YouTube video ahead of clicking Generate.
-     * When local Cohere ASR is the active healthy provider and no job is running,
-     * also speculatively download local audio and pre-transcribe chunk 0 ($0 API cost).
+     * When any configured ASR provider is active and no job is running,
+     * speculatively download $0 local M4A audio; when local Cohere ASR is
+     * active and healthy, also pre-transcribe chunk 0 ($0 API cost).
      *
      * @return array{youtubeVideoId: string, cached: bool, available: bool, durationSeconds?: int}
      */
@@ -302,7 +303,7 @@ class AudioPrefetchService
                     $this->put($youtubeVideoId, $entry);
                 }
 
-                $entry = $this->warmLocalCohereArtifacts($youtubeVideoId, $youtubeUrl, $sourceLanguage, $entry);
+                $entry = $this->warmLocalArtifacts($youtubeVideoId, $youtubeUrl, $sourceLanguage, $entry);
 
                 $this->clearRunning($youtubeVideoId);
                 $status = $this->status($youtubeVideoId);
@@ -400,7 +401,12 @@ class AudioPrefetchService
         $destinationPath = rtrim($workDirectory, DIRECTORY_SEPARATOR).DIRECTORY_SEPARATOR.basename($realSource);
 
         try {
-            if (! File::copy($realSource, $destinationPath) || ! File::isFile($destinationPath)) {
+            if (File::exists($destinationPath)) {
+                File::delete($destinationPath);
+            }
+
+            $linkedOrCopied = @link($realSource, $destinationPath) || File::copy($realSource, $destinationPath);
+            if (! $linkedOrCopied || ! File::isFile($destinationPath)) {
                 File::delete($destinationPath);
 
                 return null;
@@ -548,7 +554,7 @@ class AudioPrefetchService
      * @param  array<string, mixed>  $entry
      * @return array<string, mixed>
      */
-    private function warmLocalCohereArtifacts(
+    private function warmLocalArtifacts(
         string $youtubeVideoId,
         string $youtubeUrl,
         string $sourceLanguage,
@@ -567,10 +573,12 @@ class AudioPrefetchService
             return $entry;
         }
 
-        $cohereConfig = $this->resolveEligibleCohereConfig($sourceLanguage);
-        if ($cohereConfig === null) {
+        $plan = $this->resolvePrefetchPlan($sourceLanguage);
+        if (! $plan['audioEligible']) {
             return $entry;
         }
+
+        $cohereConfig = $plan['cohere'];
 
         $this->markRunning($youtubeVideoId);
 
@@ -610,7 +618,7 @@ class AudioPrefetchService
             return $entry;
         }
 
-        if (! $this->isLocalChunk0Enabled()) {
+        if ($cohereConfig === null || ! $this->isLocalChunk0Enabled()) {
             return $entry;
         }
 
@@ -664,16 +672,52 @@ class AudioPrefetchService
         return $entry;
     }
 
-    private function isLocalCohereSelected(string $sourceLanguage): bool
+    private function isAudioPrefetchProviderConfigured(string $sourceLanguage): bool
     {
-        if (! CohereLanguageSupport::supports($sourceLanguage)) {
-            return false;
-        }
-
         $settings = app(InstanceSettings::class);
         $settings->apply();
+        $activeProvider = $settings->transcriptionProvider();
 
-        return CohereLanguageSupport::isCohereProvider($settings->transcriptionProvider());
+        if (CohereLanguageSupport::isCohereProvider($activeProvider)) {
+            return CohereLanguageSupport::supports($sourceLanguage);
+        }
+
+        return $this->isNonCohereProviderConfigured($settings, $activeProvider);
+    }
+
+    /**
+     * @return array{audioEligible: bool, cohere: array{provider: CohereLocalTranscriptionService, model: string}|null}
+     */
+    private function resolvePrefetchPlan(string $sourceLanguage): array
+    {
+        $settings = app(InstanceSettings::class);
+        $settings->apply();
+        $activeProvider = $settings->transcriptionProvider();
+
+        if (CohereLanguageSupport::isCohereProvider($activeProvider)) {
+            $cohere = $this->resolveEligibleCohereConfig($sourceLanguage, $activeProvider);
+
+            return [
+                'audioEligible' => $cohere !== null,
+                'cohere' => $cohere,
+            ];
+        }
+
+        return [
+            'audioEligible' => $this->isNonCohereProviderConfigured($settings, $activeProvider),
+            'cohere' => null,
+        ];
+    }
+
+    private function isNonCohereProviderConfigured(InstanceSettings $settings, string $provider): bool
+    {
+        try {
+            $settings->requireProviderKey($provider);
+
+            return true;
+        } catch (Throwable) {
+            return false;
+        }
     }
 
     /**
@@ -681,13 +725,12 @@ class AudioPrefetchService
      *
      * @return array{provider: CohereLocalTranscriptionService, model: string}|null
      */
-    private function resolveEligibleCohereConfig(string $sourceLanguage): ?array
+    private function resolveEligibleCohereConfig(string $sourceLanguage, string $activeProvider): ?array
     {
-        if (! $this->isLocalCohereSelected($sourceLanguage)) {
+        if (! CohereLanguageSupport::supports($sourceLanguage) || ! CohereLanguageSupport::isCohereProvider($activeProvider)) {
             return null;
         }
 
-        $activeProvider = app(InstanceSettings::class)->transcriptionProvider();
         $cohere = app(CohereLocalTranscriptionService::class)->forProvider($activeProvider);
         $health = $cohere->healthSummary();
 

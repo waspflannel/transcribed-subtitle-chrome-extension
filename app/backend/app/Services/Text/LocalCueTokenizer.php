@@ -31,7 +31,7 @@ class LocalCueTokenizer
             return [];
         }
 
-        $needsSidecar = $includeRomanization;
+        $needsSidecar = $includeRomanization && LocalCueRomanizer::supportsSidecarRomanization($sourceLanguage);
         if (! $needsSidecar) {
             foreach ($cues as $cue) {
                 if ($this->isUnspaced((string) ($cue['sourceText'] ?? ''), $sourceLanguage)) {
@@ -190,7 +190,7 @@ class LocalCueTokenizer
 
     private function isUnspaced(string $text, string $language): bool
     {
-        $normalized = LanguageCatalog::normalizeCode($language) ?? $language;
+        $normalized = LanguageCatalog::normalizeCode($language) ?? strtolower(trim($language));
         if (in_array($normalized, self::UNSPACED_LANGUAGES, true)) {
             return true;
         }

@@ -390,12 +390,18 @@ class LocalSpeculativeAudioPrefetchTest extends TestCase
             && $merge->runId === $job->run_id);
     }
 
-    public function test_elevenlabs_and_whisper_providers_keep_prefetch_strictly_metadata_only(): void
+    public function test_cloud_providers_prefetch_free_local_audio_when_configured_and_skip_paid_chunk0(): void
     {
+        // Unconfigured cloud providers keep prefetch strictly metadata-only.
+        config([
+            'ai.providers.eleven.key' => '',
+            'ai.providers.whisper_compatible.key' => '',
+        ]);
+
         foreach (['elevenlabs', 'whisper_compatible'] as $provider) {
             config(['subtitles.transcription.provider' => $provider]);
 
-            $videoId = $provider === 'elevenlabs' ? 'elevenVid01' : 'whisprVid01';
+            $videoId = $provider === 'elevenlabs' ? 'elevenUnk01' : 'whisprUnk01';
             $videoUrl = 'https://www.youtube.com/watch?v='.$videoId;
 
             $audioSource = Mockery::mock(YouTubeAudioSource::class);
@@ -414,6 +420,47 @@ class LocalSpeculativeAudioPrefetchTest extends TestCase
             $cached = app(AudioPrefetchService::class)->get($videoId);
             $this->assertNotNull($cached);
             $this->assertArrayNotHasKey('audio', $cached);
+            $this->assertArrayNotHasKey('chunk0', $cached);
+        }
+
+        // Configured cloud providers warm $0 local M4A audio while strictly skipping paid chunk0 ASR.
+        config([
+            'ai.providers.eleven.key' => 'test-elevenlabs-key',
+            'ai.providers.whisper_compatible.key' => 'test-whisper-key',
+        ]);
+
+        foreach (['elevenlabs', 'whisper_compatible'] as $provider) {
+            config(['subtitles.transcription.provider' => $provider]);
+
+            $videoId = $provider === 'elevenlabs' ? 'elevenVid01' : 'whisprVid01';
+            $videoUrl = 'https://www.youtube.com/watch?v='.$videoId;
+
+            $audioSource = Mockery::mock(YouTubeAudioSource::class);
+            $audioSource->shouldReceive('extractValidatedMetadata')
+                ->once()
+                ->with($videoUrl)
+                ->andReturn([['duration' => 120, 'ext' => 'm4a', 'vcodec' => 'none'], 120]);
+            $audioSource->shouldReceive('acquire')
+                ->once()
+                ->andReturnUsing(function (string $url, string $workDir): TemporaryAudioFile {
+                    File::ensureDirectoryExists($workDir);
+                    $path = $workDir.DIRECTORY_SEPARATOR.'direct-audio.m4a';
+                    File::put($path, 'cloud-prefetched-m4a');
+
+                    return new TemporaryAudioFile($path, $workDir, 120, strlen('cloud-prefetched-m4a'), 'audio/mp4');
+                });
+            $this->app->instance(YouTubeAudioSource::class, $audioSource);
+
+            $result = app(AudioPrefetchService::class)->prefetch($videoId, $videoUrl);
+
+            $this->assertTrue($result['cached']);
+            $this->assertTrue($result['audioReady']);
+            $this->assertFalse($result['chunk0Ready']);
+            $this->assertSame(120, $result['durationSeconds']);
+
+            $cached = app(AudioPrefetchService::class)->get($videoId);
+            $this->assertNotNull($cached);
+            $this->assertIsArray($cached['audio'] ?? null);
             $this->assertArrayNotHasKey('chunk0', $cached);
         }
 
@@ -787,12 +834,13 @@ class LocalSpeculativeAudioPrefetchTest extends TestCase
             ]);
     }
 
-    public function test_switching_from_elevenlabs_back_to_cohere_local_upgrades_metadata_prefetch(): void
+    public function test_switching_from_unconfigured_provider_to_cohere_local_upgrades_metadata_prefetch(): void
     {
         config([
             'queue.default' => 'sync',
             'subtitles.queue.connection' => 'sync',
             'subtitles.transcription.provider' => 'elevenlabs',
+            'ai.providers.eleven.key' => '',
         ]);
 
         $videoId = 'upgrade1234';
@@ -857,6 +905,7 @@ class LocalSpeculativeAudioPrefetchTest extends TestCase
         config([
             'subtitles.transcription.provider' => 'cohere_local',
             'subtitles.cohere.model' => 'cohere-transcribe-2.0-nano',
+            'ai.providers.cohere_local.models.transcription.default' => 'cohere-transcribe-2.0-nano',
         ]);
 
         $videoId = 'cacheVid123';
