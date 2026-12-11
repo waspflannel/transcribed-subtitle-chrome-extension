@@ -47,7 +47,86 @@ class SubtitleJobArtifactStore
 
     public const ANALYZED_CUES = 'analyzed_cues';
 
+    public const ANALYZED_CUES_STREAM = 'analyzed_cues_stream';
+
+    public const SPEED0_PREVIEW_CUES = 'speed0_preview_cues';
+
+    public const PLAYHEAD_PARTIAL_CUES = 'playhead_partial_cues';
+
     public const PARTIAL_TRACK = 'partial_track';
+
+    /**
+     * @param  array<int, array<string, mixed>>  $cues
+     */
+    public function putSpeed0PreviewCues(SubtitleJob $job, array $cues): void
+    {
+        $existing = $this->hasArtifact($job, self::SPEED0_PREVIEW_CUES)
+            ? $this->payload($job, self::SPEED0_PREVIEW_CUES)
+            : [];
+
+        $this->put($job, self::SPEED0_PREVIEW_CUES, [
+            'cues' => array_values($cues),
+            'revision' => ((int) ($existing['revision'] ?? 0)) + 1,
+        ]);
+    }
+
+    /**
+     * @return array<int, array<string, mixed>>
+     */
+    public function speed0PreviewCues(SubtitleJob $job): array
+    {
+        if (! $this->hasArtifact($job, self::SPEED0_PREVIEW_CUES)) {
+            return [];
+        }
+
+        $cues = $this->payload($job, self::SPEED0_PREVIEW_CUES)['cues'] ?? null;
+
+        return is_array($cues) ? array_values($cues) : [];
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>>  $cues
+     */
+    public function putPlayheadPartialCues(SubtitleJob $job, array $cues): void
+    {
+        $existing = $this->hasArtifact($job, self::PLAYHEAD_PARTIAL_CUES)
+            ? $this->payload($job, self::PLAYHEAD_PARTIAL_CUES)
+            : [];
+
+        $this->put($job, self::PLAYHEAD_PARTIAL_CUES, [
+            'cues' => array_values($cues),
+            'revision' => ((int) ($existing['revision'] ?? 0)) + 1,
+        ]);
+    }
+
+    /**
+     * @return array<int, array<string, mixed>>
+     */
+    public function playheadPartialCues(SubtitleJob $job): array
+    {
+        if (! $this->hasArtifact($job, self::PLAYHEAD_PARTIAL_CUES)) {
+            return [];
+        }
+
+        $cues = $this->payload($job, self::PLAYHEAD_PARTIAL_CUES)['cues'] ?? null;
+
+        return is_array($cues) ? array_values($cues) : [];
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>>  $cues
+     */
+    public function putStreamingCueBatchProgress(SubtitleJob $job, int $batchIndex, array $cues): void
+    {
+        $existing = $this->hasArtifact($job, self::ANALYZED_CUES_STREAM, $batchIndex)
+            ? $this->payload($job, self::ANALYZED_CUES_STREAM, $batchIndex)
+            : [];
+
+        $this->put($job, self::ANALYZED_CUES_STREAM, [
+            'cues' => array_values($cues),
+            'revision' => ((int) ($existing['revision'] ?? 0)) + 1,
+        ], $batchIndex);
+    }
 
     public function putCreatorCaptions(SubtitleJob $job, ?array $captions): void
     {
@@ -184,6 +263,47 @@ class SubtitleJobArtifactStore
 
         if (! $contiguousPrefix && count($chunks) !== $expectedCount) {
             $this->failMissingArtifact(self::TRANSCRIPT_CHUNK);
+        }
+
+        return $chunks;
+    }
+
+    /**
+     * Every currently persisted transcript chunk keyed by its chronological chunkIndex,
+     * including non-prefix chunks that finished ahead of chunk 0.
+     *
+     * @return array<int, array{chunkIndex: int, payload: array<string, mixed>, nextAudioStartSeconds: float|null, audioStartSeconds: float, nominalStartSeconds: float, nominalEndSeconds: float|null}>
+     */
+    public function availableTranscriptChunksByIndex(SubtitleJob $job): array
+    {
+        $artifacts = SubtitleJobArtifact::query()
+            ->where('subtitle_job_id', $job->id)
+            ->where('artifact_type', self::TRANSCRIPT_CHUNK)
+            ->where('run_id', $job->run_id)
+            ->orderBy('batch_index')
+            ->get();
+
+        $chunks = [];
+
+        foreach ($artifacts as $artifact) {
+            $payload = $artifact->payload;
+            $chunkPayload = is_array($payload) ? ($payload['payload'] ?? null) : null;
+            if (! is_array($chunkPayload)) {
+                continue;
+            }
+
+            $chunkIndex = (int) $artifact->batch_index;
+            $nominalEnd = $payload['nominalEndSeconds'] ?? null;
+            $nextAudioStart = $payload['nextAudioStartSeconds'] ?? null;
+
+            $chunks[$chunkIndex] = [
+                'chunkIndex' => $chunkIndex,
+                'payload' => $chunkPayload,
+                'nextAudioStartSeconds' => is_numeric($nextAudioStart) ? (float) $nextAudioStart : null,
+                'audioStartSeconds' => (float) ($payload['audioStartSeconds'] ?? 0.0),
+                'nominalStartSeconds' => (float) ($payload['nominalStartSeconds'] ?? 0.0),
+                'nominalEndSeconds' => is_numeric($nominalEnd) ? (float) $nominalEnd : null,
+            ];
         }
 
         return $chunks;
@@ -477,9 +597,6 @@ class SubtitleJobArtifactStore
             return [];
         }
 
-        $charBudget = $this->batchCharBudget();
-        $maxCues = $this->maxCuesPerBatch();
-
         $plan = [];
         $start = 0;
         $chars = 0;
@@ -487,6 +604,9 @@ class SubtitleJobArtifactStore
         foreach ($cues as $index => $cue) {
             $length = mb_strlen(is_string($cue['sourceText'] ?? null) ? $cue['sourceText'] : '');
             $size = $index - $start;
+            $isOpening = $start === 0 && ($cues[0]['index'] ?? 0) === 0;
+            $charBudget = $this->batchCharBudget($job, $forPlayback, $isOpening);
+            $maxCues = $this->maxCuesPerBatch($job, $forPlayback, $isOpening);
 
             // Close the current batch before adding a cue that would push it
             // past the character budget or the max cue count -- but never emit
@@ -536,13 +656,14 @@ class SubtitleJobArtifactStore
                 + ($job?->include_translation ? mb_strlen($text) : 0)
                 + ($job?->include_romanization ? 4 * $nonLatin : 0);
         }, $cues);
-        $partition = function (int $budget) use ($weights, $lengths, $cues, $forPlayback): array {
+        $partition = function (int $budget) use ($weights, $lengths, $cues, $job, $forPlayback): array {
             $result = [];
             $start = $chars = $work = 0;
             foreach ($weights as $index => $weight) {
+                $isOpening = $start === 0 && ($cues[0]['index'] ?? 0) === 0;
                 if ($index > $start && ($work + $weight > $budget
-                    || $chars + $lengths[$index] > $this->batchCharBudget()
-                    || $index - $start >= $this->maxCuesPerBatch()
+                    || $chars + $lengths[$index] > $this->batchCharBudget($job, $forPlayback, $isOpening)
+                    || $index - $start >= $this->maxCuesPerBatch($job, $forPlayback, $isOpening)
                     || ($forPlayback && $this->exceedsPlaybackBatch($cues[$start], $cues[$index], $index - $start + 1)))) {
                     $result[] = [$start, $index - 1];
                     $start = $index;
@@ -594,13 +715,21 @@ class SubtitleJobArtifactStore
         $this->failMissingArtifact($artifactType);
     }
 
-    private function batchCharBudget(): int
+    private function batchCharBudget(?SubtitleJob $job = null, bool $forPlayback = false, bool $isOpening = false): int
     {
+        if ($forPlayback && ! $isOpening && $job?->usesTwoSpeedPipeline()) {
+            return max(1, (int) config('subtitles.enrichment.speed1_cue_batch_char_budget', 450));
+        }
+
         return max(1, (int) config('subtitles.enrichment.cue_batch_char_budget', 250));
     }
 
-    private function maxCuesPerBatch(): int
+    private function maxCuesPerBatch(?SubtitleJob $job = null, bool $forPlayback = false, bool $isOpening = false): int
     {
+        if ($forPlayback && ! $isOpening && $job?->usesTwoSpeedPipeline()) {
+            return max(1, (int) config('subtitles.enrichment.speed1_cue_batch_max_cues', 8));
+        }
+
         return max(1, (int) config('subtitles.enrichment.cue_batch_max_cues', 5));
     }
 

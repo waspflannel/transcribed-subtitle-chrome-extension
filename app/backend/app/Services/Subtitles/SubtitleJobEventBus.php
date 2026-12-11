@@ -68,8 +68,9 @@ class SubtitleJobEventBus
             return;
         }
 
-        for ($tick = 1; $tick < $maxSeconds && ! connection_aborted(); $tick++) {
-            sleep(1);
+        $maxTicks = max(1, $maxSeconds * 5);
+        for ($tick = 1; $tick < $maxTicks && ! connection_aborted(); $tick++) {
+            usleep(200_000);
             [$update, $terminal] = $emitIfChanged();
             if ($update !== null) {
                 yield $update;
@@ -113,7 +114,7 @@ class SubtitleJobEventBus
                 try {
                     $message = $pubsub->current();
                     if ($message === null) {
-                        usleep(50_000);
+                        usleep(20_000);
                         $pubsub->next();
 
                         continue;
@@ -216,7 +217,7 @@ class SubtitleJobEventBus
                 ...(! blank($username) ? ['username' => $username] : []),
                 ...(! blank($password) ? ['password' => $password] : []),
                 'timeout' => (float) ($config['timeout'] ?? 2.0),
-                'read_write_timeout' => 1.0,
+                'read_write_timeout' => 0.5,
             ], $prefix !== '' ? ['prefix' => $prefix] : []);
         } catch (Throwable) {
             return null;

@@ -24,6 +24,7 @@ use App\Services\Text\SubtitleText;
 use App\Services\Transcription\CohereLanguageSupport;
 use App\Services\Transcription\CohereLocalTranscriptionService;
 use App\Services\Transcription\ElevenLabsScribeTranscriptionService;
+use App\Services\Transcription\ScribeTranscriptNormalizer;
 use App\Services\Transcription\TimestampedTranscript;
 use App\Services\Transcription\TranscriptionProvider;
 use App\Services\Transcription\TranscriptionProviderResolver;
@@ -149,9 +150,7 @@ class SubtitleGenerationPipeline
             }
             $provider = $this->transcriptionProviderForJob($job);
             $workDirectory = SubtitleAudioWorkspace::directory($runId);
-            $prefetchedAudio = CohereLanguageSupport::isCohereProvider($provider->providerId())
-                ? app(AudioPrefetchService::class)->copyPrefetchedAudio($job->youtube_video_id, $workDirectory)
-                : null;
+            $prefetchedAudio = app(AudioPrefetchService::class)->copyPrefetchedAudio($job->youtube_video_id, $workDirectory);
             if ($prefetchedAudio !== null) {
                 Log::info('backend.audio_prefetch_hit', [
                     'job_id' => $job->public_id,
@@ -456,6 +455,11 @@ class SubtitleGenerationPipeline
             return;
         }
 
+        $playheadOrdered = ! $job->use_creator_captions && ($job->playhead_seconds ?? 0) > 0 && count($pendingSlices) > 1;
+        if ($playheadOrdered) {
+            $pendingSlices = array_values($this->chunker->orderChunksForPlayhead($pendingSlices, $job->playhead_seconds));
+        }
+
         $useCohereBatches = CohereLanguageSupport::isCohereProvider($job->transcription_provider ?: 'elevenlabs')
             && $provider instanceof CohereLocalTranscriptionService
             && $provider->supportsDirectAudioSlices()
@@ -466,8 +470,8 @@ class SubtitleGenerationPipeline
             $chain = [];
             $tailSlices = $pendingSlices;
 
-            // Always run opening chunk 0 solo first when still pending so first-cue latency is never blocked behind tail batches.
-            if ($pendingSlices[0]['chunkIndex'] === 0) {
+            // Always run the lead slice (opening chunk 0, or the playhead chunk) solo first so first-cue latency is never blocked behind tail batches.
+            if ($pendingSlices[0]['chunkIndex'] === 0 || $playheadOrdered) {
                 $first = $pendingSlices[0];
                 $chain[] = new TranscribeSubtitleAudioChunk(
                     subtitleJobId: $job->id,
@@ -514,8 +518,59 @@ class SubtitleGenerationPipeline
                 }
             }
 
-            // Chain [chunk 0 (if pending), tail batch 1, tail batch 2, ...] inside the transcription batch so chunk 0
+            // Chain [lead slice (if pending), tail batch 1, tail batch 2, ...] inside the transcription batch so the lead slice
             // runs first without competing for the single local GPU while prefix analysis fans out in parallel.
+            $this->batchDispatcher->dispatchTranscription($job, [$chain], $plan['startedAtMs']);
+            $this->artifacts->putTranscriptionPlan($job, [...$plan, 'dispatched' => true]);
+
+            return;
+        }
+
+        if (method_exists($provider, 'transcribeChunksPool') && $audio !== null && count($pendingSlices) > 1) {
+            $first = $pendingSlices[0];
+            $chain = [
+                new TranscribeSubtitleAudioChunk(
+                    subtitleJobId: $job->id,
+                    chunkIndex: $first['chunkIndex'],
+                    chunkCount: $chunkCount,
+                    runId: $job->run_id,
+                    chunkAudio: $audio,
+                    audioStartSeconds: $first['audioStartSeconds'],
+                    nominalStartSeconds: $first['nominalStartSeconds'],
+                    nominalEndSeconds: $first['nominalEndSeconds'],
+                    nextAudioStartSeconds: $first['nextAudioStartSeconds'],
+                    audioEndSeconds: $first['audioEndSeconds'],
+                ),
+            ];
+
+            foreach (array_chunk(array_slice($pendingSlices, 1), 10) as $group) {
+                $allBounded = count(array_filter($group, static fn (array $slice): bool => $slice['audioEndSeconds'] !== null)) === count($group);
+                if ($allBounded) {
+                    $chain[] = new TranscribeSubtitleAudioChunkBatch(
+                        subtitleJobId: $job->id,
+                        chunkCount: $chunkCount,
+                        runId: $job->run_id,
+                        chunkAudio: $audio,
+                        slices: $group,
+                    );
+                } else {
+                    foreach ($group as $slice) {
+                        $chain[] = new TranscribeSubtitleAudioChunk(
+                            subtitleJobId: $job->id,
+                            chunkIndex: $slice['chunkIndex'],
+                            chunkCount: $chunkCount,
+                            runId: $job->run_id,
+                            chunkAudio: $audio,
+                            audioStartSeconds: $slice['audioStartSeconds'],
+                            nominalStartSeconds: $slice['nominalStartSeconds'],
+                            nominalEndSeconds: $slice['nominalEndSeconds'],
+                            nextAudioStartSeconds: $slice['nextAudioStartSeconds'],
+                            audioEndSeconds: $slice['audioEndSeconds'],
+                        );
+                    }
+                }
+            }
+
             $this->batchDispatcher->dispatchTranscription($job, [$chain], $plan['startedAtMs']);
             $this->artifacts->putTranscriptionPlan($job, [...$plan, 'dispatched' => true]);
 
@@ -640,6 +695,9 @@ class SubtitleGenerationPipeline
             nextAudioStartSeconds: $nextAudioStartSeconds,
         );
         $this->publishTranscribedPrefix($subtitleJobId, $runId);
+        if ($chunkIndex > 0) {
+            $this->publishPlayheadPartialCues($subtitleJobId, $runId);
+        }
     }
 
     /**
@@ -699,9 +757,12 @@ class SubtitleGenerationPipeline
         $this->telemetry->recordQueueWait($job, 'transcribing', null, $queuedAtMs);
 
         $provider = $this->transcriptionProviderForJob($job);
-        $requestStartedAtMs = $this->telemetry->currentTimeMs();
+        $directSlices = CohereLanguageSupport::isCohereProvider($job->transcription_provider ?: 'elevenlabs')
+            && $provider->supportsDirectAudioSlices();
+        $chunkBytesByIndex = [];
 
-        if ($provider instanceof CohereLocalTranscriptionService) {
+        if ($provider instanceof CohereLocalTranscriptionService && $directSlices) {
+            $requestStartedAtMs = $this->telemetry->currentTimeMs();
             $batchRequest = array_map(
                 static fn (array $slice): array => [
                     'chunk_index' => (int) $slice['chunkIndex'],
@@ -717,24 +778,109 @@ class SubtitleGenerationPipeline
                 job: $job,
             );
         } else {
-            $payloadsByIndex = [];
-            foreach ($pendingSlices as $slice) {
-                $payloadsByIndex[(int) $slice['chunkIndex']] = $provider->transcribeChunk(
-                    $chunkAudio,
-                    $job->source_language,
-                    job: $job,
-                    startSeconds: (float) $slice['audioStartSeconds'],
-                    endSeconds: (float) $slice['audioEndSeconds'],
-                );
+            $extractedByIndex = [];
+            $cleanupFiles = [];
+
+            try {
+                if (! $directSlices) {
+                    $preparationStartedAtMs = $this->telemetry->currentTimeMs();
+                    if (method_exists($this->chunker, 'extractChunksBatch')) {
+                        $extractionSlices = array_map(
+                            static fn (array $slice): array => [
+                                'chunkIndex' => (int) $slice['chunkIndex'],
+                                'startSeconds' => (float) $slice['audioStartSeconds'],
+                                'endSeconds' => (float) $slice['audioEndSeconds'],
+                            ],
+                            $pendingSlices,
+                        );
+                        $extractedByIndex = $this->chunker->extractChunksBatch($chunkAudio, $extractionSlices);
+                    } else {
+                        foreach ($pendingSlices as $slice) {
+                            $idx = (int) $slice['chunkIndex'];
+                            $extractedByIndex[$idx] = $this->chunker->extractChunk(
+                                $chunkAudio,
+                                $idx,
+                                (float) $slice['audioStartSeconds'],
+                                (float) $slice['audioEndSeconds'],
+                            );
+                        }
+                    }
+
+                    $cleanupFiles = array_values($extractedByIndex);
+                    $job = $this->loadRunningJob($subtitleJobId, $runId);
+                    if ($job === null) {
+                        return;
+                    }
+
+                    foreach ($pendingSlices as $slice) {
+                        $idx = (int) $slice['chunkIndex'];
+                        $sliceAudio = $extractedByIndex[$idx] ?? $chunkAudio;
+                        $chunkBytesByIndex[$idx] = $sliceAudio->sizeBytes;
+                        $this->telemetry->recordAudioChunkPrepared($job, $idx, $preparationStartedAtMs, $sliceAudio->sizeBytes);
+                    }
+                }
+
+                $requestStartedAtMs = $this->telemetry->currentTimeMs();
+
+                if (method_exists($provider, 'transcribeChunksPool')) {
+                    $poolSlices = array_map(
+                        static function (array $slice) use ($extractedByIndex, $chunkAudio, $directSlices): array {
+                            $idx = (int) $slice['chunkIndex'];
+
+                            return [
+                                'chunkIndex' => $idx,
+                                'audio' => $extractedByIndex[$idx] ?? $chunkAudio,
+                                'startSeconds' => $directSlices ? (float) $slice['audioStartSeconds'] : 0.0,
+                                'endSeconds' => $directSlices ? (float) $slice['audioEndSeconds'] : null,
+                            ];
+                        },
+                        $pendingSlices,
+                    );
+                    $payloadsByIndex = $provider->transcribeChunksPool($poolSlices, $job->source_language, $job);
+                } elseif ($provider instanceof CohereLocalTranscriptionService) {
+                    $batchRequest = array_map(
+                        static fn (array $slice): array => [
+                            'chunk_index' => (int) $slice['chunkIndex'],
+                            'start_seconds' => (float) $slice['audioStartSeconds'],
+                            'end_seconds' => (float) $slice['audioEndSeconds'],
+                        ],
+                        $pendingSlices,
+                    );
+                    $payloadsByIndex = $provider->transcribeBatch(
+                        audio: $chunkAudio,
+                        sourceLanguage: $job->source_language,
+                        slices: $batchRequest,
+                        job: $job,
+                    );
+                } else {
+                    $payloadsByIndex = [];
+                    foreach ($pendingSlices as $slice) {
+                        $idx = (int) $slice['chunkIndex'];
+                        $payloadsByIndex[$idx] = $provider->transcribeChunk(
+                            $extractedByIndex[$idx] ?? $chunkAudio,
+                            $job->source_language,
+                            job: $job,
+                            startSeconds: $directSlices ? (float) $slice['audioStartSeconds'] : 0.0,
+                            endSeconds: $directSlices ? (float) $slice['audioEndSeconds'] : null,
+                        );
+                    }
+                }
+            } finally {
+                foreach ($cleanupFiles as $tempFile) {
+                    if ($tempFile instanceof TemporaryAudioFile && $tempFile->path !== $chunkAudio->path) {
+                        @unlink($tempFile->path);
+                    }
+                }
             }
         }
 
         foreach ($pendingSlices as $slice) {
+            $idx = (int) $slice['chunkIndex'];
             $this->telemetry->recordTranscriptionChunkCompleted(
                 $job,
-                (int) $slice['chunkIndex'],
+                $idx,
                 $requestStartedAtMs,
-                $chunkAudio->sizeBytes,
+                $chunkBytesByIndex[$idx] ?? $chunkAudio->sizeBytes,
             );
         }
 
@@ -758,6 +904,7 @@ class SubtitleGenerationPipeline
         }
 
         $this->publishTranscribedPrefix($subtitleJobId, $runId);
+        $this->publishPlayheadPartialCues($subtitleJobId, $runId);
     }
 
     private function publishTranscribedPrefix(int $subtitleJobId, string $runId): void
@@ -767,7 +914,10 @@ class SubtitleGenerationPipeline
             && (! empty($captions['text']) || ! empty($captions['deferred']))) {
             return;
         }
-        DB::transaction(function () use ($subtitleJobId, $runId): void {
+
+        $shouldAnalyzeBatchZeroInline = false;
+
+        DB::transaction(function () use ($subtitleJobId, $runId, &$shouldAnalyzeBatchZeroInline): void {
             $job = $this->lockRunningJob($subtitleJobId, $runId);
             if ($job === null || $job->stage !== 'transcribing') {
                 return;
@@ -789,10 +939,196 @@ class SubtitleGenerationPipeline
             }
             if ($indexes[0] === 0) {
                 $this->telemetry->recordFirstCueAvailable($job);
+                if ($job->usesTwoSpeedPipeline()) {
+                    $shouldAnalyzeBatchZeroInline = true;
+                }
             }
             $this->dispatchAnalysisIndexes($job, $indexes);
             DB::afterCommit(fn () => app(SubtitleJobEventBus::class)->publish($job->public_id));
         }, attempts: 5);
+
+        if ($shouldAnalyzeBatchZeroInline) {
+            try {
+                app(SubtitleCueBatchProcessor::class)->analyzeCueBatch($subtitleJobId, 0, $runId, bestEffort: true);
+            } catch (Throwable) {
+                // Queued AnalyzeSubtitleCueBatch(0) remains the durable retry fallback.
+            }
+        }
+    }
+
+    /**
+     * Publish transient out-of-order playhead cues when a mid-video playhead slice
+     * completes ahead of the contiguous prefix starting at chunk 0.
+     */
+    private function publishPlayheadPartialCues(int $subtitleJobId, string $runId): void
+    {
+        $job = $this->loadRunningJob($subtitleJobId, $runId);
+        if ($job === null || $job->stage !== 'transcribing' || $job->use_creator_captions || ($job->playhead_seconds ?? 0) <= 0) {
+            return;
+        }
+
+        if (($captions = $this->artifacts->creatorCaptions($job))
+            && (! empty($captions['text']) || ! empty($captions['deferred']))) {
+            return;
+        }
+
+        $allChunks = $this->artifacts->availableTranscriptChunksByIndex($job);
+        if ($allChunks === []) {
+            return;
+        }
+
+        $contiguousPrefixEndIndex = -1;
+        while (isset($allChunks[$contiguousPrefixEndIndex + 1])) {
+            $contiguousPrefixEndIndex++;
+        }
+
+        $nonPrefixChunks = array_values(array_filter(
+            $allChunks,
+            static fn (array $chunk): bool => $chunk['chunkIndex'] > $contiguousPrefixEndIndex,
+        ));
+        if ($nonPrefixChunks === []) {
+            return;
+        }
+
+        $nonPrefixChunks = array_values($this->chunker->orderChunksForPlayhead($nonPrefixChunks, $job->playhead_seconds));
+        $hadPlayheadArtifact = $this->artifacts->hasArtifact($job, SubtitleJobArtifactStore::PLAYHEAD_PARTIAL_CUES);
+        $existingByCueId = [];
+        if ($hadPlayheadArtifact) {
+            foreach ($this->artifacts->playheadPartialCues($job) as $existingCue) {
+                if (is_string($existingCue['cueId'] ?? null)) {
+                    $existingByCueId[$existingCue['cueId']] = $existingCue;
+                }
+            }
+        }
+
+        $normalizer = app(ScribeTranscriptNormalizer::class);
+        $translatedLeadSlice = false;
+        $playheadCues = [];
+
+        foreach ($nonPrefixChunks as $chunk) {
+            $chunkIndex = $chunk['chunkIndex'];
+            $audioStart = $chunk['audioStartSeconds'];
+            $nominalStart = $chunk['nominalStartSeconds'];
+            $nominalEnd = $chunk['nominalEndSeconds'];
+            $rawWords = $chunk['payload']['words'] ?? null;
+
+            if (! is_array($rawWords) || $rawWords === []) {
+                continue;
+            }
+
+            $boundedWords = [];
+            foreach ($rawWords as $token) {
+                if (! is_array($token) || ($token['type'] ?? null) !== 'word') {
+                    continue;
+                }
+                if (! is_numeric($token['start'] ?? null) || ! is_numeric($token['end'] ?? null)) {
+                    continue;
+                }
+
+                $absStart = (float) $token['start'] + $audioStart;
+                $absEnd = (float) $token['end'] + $audioStart;
+                if ($absEnd <= $absStart || $absStart < $nominalStart) {
+                    continue;
+                }
+                if ($nominalEnd !== null && $absEnd > $nominalEnd) {
+                    continue;
+                }
+
+                $boundedWords[] = [
+                    ...$token,
+                    'start' => $absStart,
+                    'end' => $absEnd,
+                ];
+            }
+
+            if ($boundedWords === []) {
+                continue;
+            }
+
+            $detectedChunkLanguage = LanguageCatalog::normalizeCode($chunk['payload']['language_code'] ?? null)
+                ?? $job->detected_source_language;
+            if ($job->source_language === 'auto' && $detectedChunkLanguage === null) {
+                continue;
+            }
+
+            try {
+                $chunkTranscript = $normalizer->normalize(
+                    payload: [
+                        'words' => $boundedWords,
+                        ...($detectedChunkLanguage !== null ? ['language_code' => $detectedChunkLanguage] : []),
+                    ],
+                    requestedSourceLanguage: $job->source_language,
+                    durationSeconds: is_int($job->video_duration_seconds) ? (float) $job->video_duration_seconds : null,
+                );
+                $sliceCues = $this->tracks->draftCues($chunkTranscript);
+            } catch (Throwable) {
+                continue;
+            }
+
+            if ($sliceCues === []) {
+                continue;
+            }
+
+            foreach ($sliceCues as $pos => &$cue) {
+                $cueId = sprintf('playhead-%d-%d', $chunkIndex, $pos);
+                $cue['cueId'] = $cueId;
+                $cue['index'] = $pos;
+
+                $existing = $existingByCueId[$cueId] ?? null;
+                if (is_array($existing) && ($existing['sourceText'] ?? null) === $cue['sourceText']) {
+                    if (is_string($existing['translatedText'] ?? null) && $existing['translatedText'] !== '') {
+                        $cue['translatedText'] = $existing['translatedText'];
+                    }
+                    if (is_string($existing['romanization'] ?? null) && $existing['romanization'] !== '') {
+                        $cue['romanization'] = $existing['romanization'];
+                    }
+                    if (is_array($existing['tokens'] ?? null) && $existing['tokens'] !== []) {
+                        $cue['tokens'] = $existing['tokens'];
+                    }
+                }
+            }
+            unset($cue);
+
+            if (! $hadPlayheadArtifact && ! $translatedLeadSlice && $job->usesTwoSpeedPipeline()) {
+                $translatedLeadSlice = true;
+                $window = array_slice($sliceCues, 0, 5);
+                try {
+                    $previewJob = (clone $job)->forceFill([
+                        'detected_source_language' => $job->detected_source_language ?: $detectedChunkLanguage,
+                    ]);
+                    $enriched = app(SubtitleRefinementPipeline::class)->buildFastCues($previewJob, $window);
+                    $enrichedById = [];
+                    foreach ($enriched->cues as $enrichedCue) {
+                        if (is_string($enrichedCue['cueId'] ?? null)) {
+                            $enrichedById[$enrichedCue['cueId']] = $enrichedCue;
+                        }
+                    }
+                    foreach ($sliceCues as $pos => $cue) {
+                        if (isset($enrichedById[$cue['cueId']])) {
+                            $sliceCues[$pos] = $enrichedById[$cue['cueId']];
+                        }
+                    }
+                } catch (Throwable) {
+                    // Best-effort inline playhead translation; source cues still stream immediately.
+                }
+            }
+
+            array_push($playheadCues, ...$sliceCues);
+        }
+
+        if ($playheadCues === []) {
+            return;
+        }
+
+        usort($playheadCues, static fn (array $a, array $b): int => ((int) $a['startMs']) <=> ((int) $b['startMs']));
+
+        $current = $this->loadRunningJob($subtitleJobId, $runId);
+        if ($current === null || $current->stage !== 'transcribing') {
+            return;
+        }
+
+        $this->artifacts->putPlayheadPartialCues($current, $playheadCues);
+        app(SubtitleJobEventBus::class)->publish($current->public_id);
     }
 
     /**
