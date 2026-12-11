@@ -241,15 +241,172 @@ describe('bindWebVttTrackToVideo', () => {
         onCueChange: (change) => changes.push({ cueId: change.activeCue?.cueId ?? null }),
       });
 
+      video.appendedTrack!.track.setLoadedCues([new FakeTextCue(0.5, 2.1, 'hola', 'cue-0001')]);
+
       expect(createObjectURL).toHaveBeenCalledTimes(1);
       expect(binding.appendCues?.({ youtubeVideoId: 'dQw4w9WgXcQ', sourceLanguage: 'spa', cues: [firstCue, secondCue] })).toBe(true);
       expect(createObjectURL).toHaveBeenCalledTimes(1);
       expect(video.appendedTrack!.track.addedCues).toHaveLength(1);
       expect(video.appendedTrack!.track.addedCues[0]?.id).toBe('cue-0002');
+      expect(video.appendedTrack!.track.removedCues).toHaveLength(0);
 
       video.appendedTrack!.track.activeCues = new FakeCueList([new FakeTextCue(2.4, 4.0, 'adios', 'cue-0002')]);
       video.appendedTrack!.track.dispatchEvent(new Event('cuechange'));
       expect(changes).toContainEqual({ cueId: 'cue-0002' });
+
+      binding();
+    } finally {
+      (globalThis as { VTTCue?: unknown }).VTTCue = originalVttCue;
+    }
+  });
+
+  it('returns false from appendCues when initial Blob cues have not finished loading into textTrack.cues', () => {
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:test-track');
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+    const originalVttCue = (globalThis as { VTTCue?: unknown }).VTTCue;
+    (globalThis as { VTTCue?: unknown }).VTTCue = FakeTextCue;
+    try {
+      const video = new FakeVideoElement();
+      const firstCue = { cueId: 'cue-0001', index: 0, startMs: 500, endMs: 2100, sourceText: 'hola' };
+      const secondCue = { cueId: 'cue-0002', index: 1, startMs: 2400, endMs: 4000, sourceText: 'adios' };
+
+      const binding = bindWebVttTrackToVideo({
+        video: video as unknown as HTMLVideoElement,
+        track: { youtubeVideoId: 'dQw4w9WgXcQ', sourceLanguage: 'spa', cues: [firstCue] },
+        onCueChange: () => undefined,
+      });
+
+      // textTrack.cues is still null (unloaded): caller should safely rebind.
+      expect(binding.appendCues?.({ youtubeVideoId: 'dQw4w9WgXcQ', sourceLanguage: 'spa', cues: [firstCue, secondCue] })).toBe(false);
+      expect(video.appendedTrack!.track.addedCues).toHaveLength(0);
+
+      binding();
+    } finally {
+      (globalThis as { VTTCue?: unknown }).VTTCue = originalVttCue;
+    }
+  });
+
+  it('inserts out-of-order playhead cues and prefix cues in-place without removing unchanged cues', () => {
+    const createObjectURL = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:test-track');
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+    const originalVttCue = (globalThis as { VTTCue?: unknown }).VTTCue;
+    (globalThis as { VTTCue?: unknown }).VTTCue = FakeTextCue;
+    try {
+      const video = new FakeVideoElement();
+      const playheadCue = { cueId: 'playhead-3-0', index: 0, startMs: 30000, endMs: 32500, sourceText: 'en el medio', translatedText: 'in the middle' };
+      const prefixCue1 = { cueId: 'cue-0001', index: 0, startMs: 500, endMs: 2100, sourceText: 'inicio uno', translatedText: 'start one' };
+      const prefixCue2 = { cueId: 'cue-0002', index: 1, startMs: 2400, endMs: 4000, sourceText: 'inicio dos', translatedText: 'start two' };
+      const reindexedPlayheadCue = { ...playheadCue, index: 2 };
+      const changes: { cueId: string | null; translatedText?: string }[] = [];
+
+      const binding = bindWebVttTrackToVideo({
+        video: video as unknown as HTMLVideoElement,
+        track: { youtubeVideoId: 'dQw4w9WgXcQ', sourceLanguage: 'spa', cues: [playheadCue] },
+        onCueChange: (change) => changes.push({ cueId: change.activeCue?.cueId ?? null, translatedText: change.activeCue?.translatedText }),
+      });
+
+      video.appendedTrack!.track.setLoadedCues([new FakeTextCue(30, 32.5, 'en el medio', 'playhead-3-0')]);
+      video.appendedTrack!.track.activeCues = new FakeCueList([new FakeTextCue(30, 32.5, 'en el medio', 'playhead-3-0')]);
+
+      expect(
+        binding.appendCues?.({
+          youtubeVideoId: 'dQw4w9WgXcQ',
+          sourceLanguage: 'spa',
+          cues: [prefixCue1, prefixCue2, reindexedPlayheadCue],
+        }),
+      ).toBe(true);
+
+      expect(createObjectURL).toHaveBeenCalledTimes(1);
+      expect(video.appendedTrack!.removed).toBe(false);
+      expect(video.appendedTrack!.track.removedCues).toHaveLength(0);
+      expect(video.appendedTrack!.track.addedCues.map((cue) => cue.id)).toEqual(['cue-0001', 'cue-0002']);
+      expect(changes.at(-1)).toEqual({ cueId: 'playhead-3-0', translatedText: 'in the middle' });
+
+      video.appendedTrack!.track.activeCues = new FakeCueList([new FakeTextCue(0.5, 2.1, 'inicio uno', 'cue-0001')]);
+      video.appendedTrack!.track.dispatchEvent(new Event('cuechange'));
+      expect(changes.at(-1)).toEqual({ cueId: 'cue-0001', translatedText: 'start one' });
+
+      binding();
+    } finally {
+      (globalThis as { VTTCue?: unknown }).VTTCue = originalVttCue;
+    }
+  });
+
+  it('replaces Speed-0 preview cues with Speed-1 verbatim cues in-place via removeCue and addCue', () => {
+    const createObjectURL = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:test-track');
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+    const originalVttCue = (globalThis as { VTTCue?: unknown }).VTTCue;
+    (globalThis as { VTTCue?: unknown }).VTTCue = FakeTextCue;
+    try {
+      const video = new FakeVideoElement();
+      type TestPartialCue = {
+        cueId: string;
+        index: number;
+        startMs: number;
+        endMs: number;
+        sourceText: string;
+        translatedText?: string;
+      };
+      const preview0: TestPartialCue = { cueId: 'preview-cue-0', index: 0, startMs: 0, endMs: 2500, sourceText: 'auto caption one' };
+      const preview1: TestPartialCue = { cueId: 'preview-cue-1', index: 1, startMs: 2500, endMs: 5000, sourceText: 'auto caption two' };
+      const preview2: TestPartialCue = { cueId: 'preview-cue-2', index: 2, startMs: 5000, endMs: 7500, sourceText: 'auto caption three' };
+      const verbatim0: TestPartialCue = { cueId: 'cue-0001', index: 0, startMs: 200, endMs: 4800, sourceText: 'Verbatim merged sentence.', translatedText: 'Phrase fusionnee.' };
+      const changes: { cueId: string | null; sourceText?: string; translatedText?: string }[] = [];
+
+      const binding = bindWebVttTrackToVideo({
+        video: video as unknown as HTMLVideoElement,
+        track: { youtubeVideoId: 'dQw4w9WgXcQ', sourceLanguage: 'eng', cues: [preview0, preview1, preview2] },
+        onCueChange: (change) =>
+          changes.push({
+            cueId: change.activeCue?.cueId ?? null,
+            sourceText: change.activeCue?.sourceText,
+            translatedText: change.activeCue?.translatedText,
+          }),
+      });
+
+      video.appendedTrack!.track.setLoadedCues([
+        new FakeTextCue(0, 2.5, 'auto caption one', 'preview-cue-0'),
+        new FakeTextCue(2.5, 5, 'auto caption two', 'preview-cue-1'),
+        new FakeTextCue(5, 7.5, 'auto caption three', 'preview-cue-2'),
+      ]);
+
+      // Replace two preview cues with one merged verbatim cue (net cue count shrinks from 3 -> 2!).
+      expect(
+        binding.appendCues?.({
+          youtubeVideoId: 'dQw4w9WgXcQ',
+          sourceLanguage: 'eng',
+          cues: [verbatim0, { ...preview2, index: 1 }],
+        }),
+      ).toBe(true);
+
+      expect(createObjectURL).toHaveBeenCalledTimes(1);
+      expect(video.appendedTrack!.removed).toBe(false);
+      expect(video.appendedTrack!.track.removedCues.map((cue) => cue.id)).toEqual(['preview-cue-0', 'preview-cue-1']);
+      expect(video.appendedTrack!.track.addedCues.map((cue) => cue.id)).toEqual(['cue-0001']);
+
+      // Subsequent update that modifies the dynamically added cue's timing/text also updates in-place.
+      const refined0 = { ...verbatim0, endMs: 4950, sourceText: 'Verbatim merged sentence!' };
+      const verbatim1 = { cueId: 'cue-0002', index: 1, startMs: 5000, endMs: 7450, sourceText: 'Verbatim third.', translatedText: 'Troisieme.' };
+      video.appendedTrack!.track.activeCues = new FakeCueList([new FakeTextCue(0.2, 4.95, 'Verbatim merged sentence!', 'cue-0001')]);
+      expect(
+        binding.appendCues?.({
+          youtubeVideoId: 'dQw4w9WgXcQ',
+          sourceLanguage: 'eng',
+          cues: [refined0, verbatim1],
+        }),
+      ).toBe(true);
+
+      expect(video.appendedTrack!.track.removedCues.map((cue) => cue.id)).toEqual([
+        'preview-cue-0',
+        'preview-cue-1',
+        'cue-0001',
+        'preview-cue-2',
+      ]);
+      expect(changes.at(-1)).toEqual({
+        cueId: 'cue-0001',
+        sourceText: 'Verbatim merged sentence!',
+        translatedText: 'Phrase fusionnee.',
+      });
 
       binding();
     } finally {
@@ -389,8 +546,25 @@ class FakeTextTrack extends EventTarget {
 
   public addedCues: FakeTextCue[] = [];
 
+  public removedCues: FakeTextCue[] = [];
+
+  private liveCues: FakeTextCue[] = [];
+
+  public setLoadedCues(cues: FakeTextCue[]): void {
+    this.liveCues = [...cues];
+    this.cues = new FakeCueList(this.liveCues);
+  }
+
   public addCue(cue: FakeTextCue): void {
     this.addedCues.push(cue);
+    this.liveCues.push(cue);
+    this.cues = new FakeCueList(this.liveCues);
+  }
+
+  public removeCue(cue: FakeTextCue): void {
+    this.removedCues.push(cue);
+    this.liveCues = this.liveCues.filter((candidate) => candidate !== cue);
+    this.cues = new FakeCueList(this.liveCues);
   }
 }
 

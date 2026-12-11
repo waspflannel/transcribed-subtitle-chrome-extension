@@ -59,6 +59,7 @@ export function bindWebVttTrackToVideo<TCue extends WebVttBindableCue>(
   trackElement.src = objectUrl;
 
   const textTrack = trackElement.track;
+  const managedCues = new Map<string, { cue: WebVttBindableCue; vttCue: VTTCue }>();
 
   const emitCueChange = (): void => {
     if (disposed) {
@@ -90,8 +91,27 @@ export function bindWebVttTrackToVideo<TCue extends WebVttBindableCue>(
   video.append(trackElement);
   emitCueChange();
 
+  const findLiveTextCue = (cueId: string): TextTrackCue | undefined => {
+    const managed = managedCues.get(cueId);
+    if (managed) {
+      return managed.vttCue;
+    }
+    const cueList = textTrack.cues;
+    if (!cueList) {
+      return undefined;
+    }
+    for (let index = 0; index < cueList.length; index += 1) {
+      const candidate = cueList[index];
+      if (candidate && candidate.id === cueId) {
+        return candidate;
+      }
+    }
+    return undefined;
+  };
+
   const cleanup: WebVttTrackBinding<TCue> = () => {
     disposed = true;
+    managedCues.clear();
     textTrack.removeEventListener('cuechange', emitCueChange);
     trackElement.removeEventListener('load', handleLoad);
     trackElement.removeEventListener('error', handleError);
@@ -100,33 +120,66 @@ export function bindWebVttTrackToVideo<TCue extends WebVttBindableCue>(
   };
 
   cleanup.appendCues = (nextTrack: WebVttBindableTrack<TCue>): boolean => {
-    if (disposed || typeof VTTCue !== 'function' || typeof textTrack.addCue !== 'function') {
+    if (
+      disposed
+      || typeof VTTCue !== 'function'
+      || typeof textTrack.addCue !== 'function'
+      || typeof textTrack.removeCue !== 'function'
+    ) {
       return false;
     }
+    if (track.cues.length > 0 && (!textTrack.cues || textTrack.cues.length === 0)) {
+      return false;
+    }
+
     const shifted = offsetTrackTiming(nextTrack, timingOffsetSeconds);
-    if (shifted.cues.length <= track.cues.length) {
-      return false;
+    const prevById = new Map<string, WebVttBindableCue>();
+    for (const cue of track.cues) {
+      prevById.set(cue.cueId, cue);
     }
-    for (let index = 0; index < track.cues.length; index += 1) {
-      const prevCue = track.cues[index];
-      const nextCue = shifted.cues[index];
-      if (
-        !prevCue
-        || !nextCue
-        || prevCue.cueId !== nextCue.cueId
-        || prevCue.startMs !== nextCue.startMs
-        || prevCue.endMs !== nextCue.endMs
-        || prevCue.sourceText !== nextCue.sourceText
-      ) {
+    const nextById = new Map<string, WebVttBindableCue>();
+    for (const cue of shifted.cues) {
+      if (nextById.has(cue.cueId)) {
         return false;
       }
+      nextById.set(cue.cueId, cue);
     }
-    const added = shifted.cues.slice(track.cues.length);
-    for (const cue of added) {
-      const vttCue = new VTTCue(cue.startMs / 1000, cue.endMs / 1000, webVttCueText(cue.sourceText));
-      vttCue.id = cue.cueId;
-      textTrack.addCue(vttCue);
+
+    const removals: Array<{ cueId: string; textCue: TextTrackCue }> = [];
+    for (const [cueId, prevCue] of prevById) {
+      const nextCue = nextById.get(cueId);
+      const changed = !nextCue
+        || prevCue.startMs !== nextCue.startMs
+        || prevCue.endMs !== nextCue.endMs
+        || prevCue.sourceText !== nextCue.sourceText;
+      if (changed) {
+        const textCue = findLiveTextCue(cueId);
+        if (!textCue) {
+          return false;
+        }
+        removals.push({ cueId, textCue });
+      }
     }
+
+    for (const { cueId, textCue } of removals) {
+      textTrack.removeCue(textCue);
+      managedCues.delete(cueId);
+    }
+
+    for (const cue of shifted.cues) {
+      const prevCue = prevById.get(cue.cueId);
+      const addedOrChanged = !prevCue
+        || prevCue.startMs !== cue.startMs
+        || prevCue.endMs !== cue.endMs
+        || prevCue.sourceText !== cue.sourceText;
+      if (addedOrChanged) {
+        const vttCue = new VTTCue(cue.startMs / 1000, cue.endMs / 1000, webVttCueText(cue.sourceText));
+        vttCue.id = cue.cueId;
+        textTrack.addCue(vttCue);
+        managedCues.set(cue.cueId, { cue, vttCue });
+      }
+    }
+
     track = shifted;
     emitCueChange();
     return true;

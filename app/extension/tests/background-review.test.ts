@@ -90,6 +90,19 @@ const storageMock = vi.hoisted(() => {
   };
 });
 
+const defaultInstanceSettings = () => ({
+  providers: {
+    ...Object.fromEntries(['openai','cerebras','gemini','openrouter','groq','deepseek','mistral','xai','elevenlabs','gemini_transcribe','anthropic'].map(name => [name, { configured: true, model: 'test-model' }])),
+    claude: { configured: true, available: true },
+    openai_compatible: { configured: false, model: '', baseUrl: null, label: 'Custom' },
+    whisper_compatible: { configured: false, model: 'whisper-1', baseUrl: 'https://api.openai.com/v1', label: 'OpenAI Whisper' },
+    cohere_local: { configured: false, model: 'cohere-transcribe-2.0', baseUrl: null, label: 'Cohere Transcribe 2 (2B)' },
+    cohere_local_nano: { configured: false, model: 'cohere-transcribe-2.0-nano', baseUrl: null, label: 'Cohere Transcribe 2 Nano' },
+  } as Record<string, { configured: boolean; model?: string; available?: boolean; baseUrl?: string | null; label?: string }>,
+  transcriptionProvider: 'elevenlabs' as 'elevenlabs' | 'whisper_compatible' | 'cohere_local' | 'cohere_local_nano' | 'gemini_transcribe',
+  retentionDays: null as number | null,
+});
+
 const apiMock = vi.hoisted(() => ({
   getCodexAccount: vi.fn<() => Promise<CodexAccount>>(),
   loginCodex: vi.fn(),
@@ -102,13 +115,14 @@ const apiMock = vi.hoisted(() => ({
   syncLocalModels: vi.fn(),
   enrichLearningToken: vi.fn(),
   createSubtitleJob: vi.fn(),
+  streamSubtitleJob: vi.fn<(...args: unknown[]) => AsyncGenerator<any> | undefined>(() => undefined),
   getSubtitleJob: vi.fn(),
   getLyricsCorrectionStatus: vi.fn(),
   startLyricsCorrection: vi.fn(),
   cancelSubtitleJob: vi.fn(),
   deleteSavedGeneration: vi.fn(),
   listSubtitleJobs: vi.fn(async () => ({ jobs: [] })),
-  getInstanceSettings: vi.fn(async () => ({ providers: { ...Object.fromEntries(['openai','cerebras','gemini','openrouter','groq','deepseek','mistral','xai','elevenlabs','gemini_transcribe','anthropic'].map(name => [name, { configured: true, model: 'test-model' }])), claude: { configured: true, available: true }, openai_compatible: { configured: false, model: '', baseUrl: null, label: 'Custom' }, whisper_compatible: { configured: false, model: 'whisper-1', baseUrl: 'https://api.openai.com/v1', label: 'OpenAI Whisper' }, cohere_local: { configured: false, model: 'cohere-transcribe-2.0', baseUrl: null, label: 'Cohere Transcribe 2 (2B)' }, cohere_local_nano: { configured: false, model: 'cohere-transcribe-2.0-nano', baseUrl: null, label: 'Cohere Transcribe 2 Nano' } } as Record<string, { configured: boolean; model?: string; available?: boolean; baseUrl?: string | null; label?: string }>, transcriptionProvider: 'elevenlabs' as 'elevenlabs' | 'whisper_compatible' | 'cohere_local' | 'cohere_local_nano' | 'gemini_transcribe', retentionDays: null })),
+  getInstanceSettings: vi.fn(async () => ({ providers: { ...Object.fromEntries(['openai','cerebras','gemini','openrouter','groq','deepseek','mistral','xai','elevenlabs','gemini_transcribe','anthropic'].map(name => [name, { configured: true, model: 'test-model' }])), claude: { configured: true, available: true }, openai_compatible: { configured: false, model: '', baseUrl: null, label: 'Custom' }, whisper_compatible: { configured: false, model: 'whisper-1', baseUrl: 'https://api.openai.com/v1', label: 'OpenAI Whisper' }, cohere_local: { configured: false, model: 'cohere-transcribe-2.0', baseUrl: null, label: 'Cohere Transcribe 2 (2B)' }, cohere_local_nano: { configured: false, model: 'cohere-transcribe-2.0-nano', baseUrl: null, label: 'Cohere Transcribe 2 Nano' } } as Record<string, { configured: boolean; model?: string; available?: boolean; baseUrl?: string | null; label?: string }>, transcriptionProvider: 'elevenlabs' as 'elevenlabs' | 'whisper_compatible' | 'cohere_local' | 'cohere_local_nano' | 'gemini_transcribe', retentionDays: null as number | null })),
 }));
 
 const browserMock = vi.hoisted(() => {
@@ -189,7 +203,13 @@ vi.mock('../utils/api', () => ({
     createSubtitleJob(...args: unknown[]) { return apiMock.createSubtitleJob(...args); }
     getLyricsCorrectionStatus(...args: unknown[]) { return apiMock.getLyricsCorrectionStatus(...args); }
     startLyricsCorrection(...args: unknown[]) { return apiMock.startLyricsCorrection(...args); }
-    async *streamSubtitleJob() { throw new Error('Stream unavailable in polling fixture'); }
+    streamSubtitleJob(...args: unknown[]) {
+      const custom = apiMock.streamSubtitleJob(...args);
+      if (custom) return custom;
+      return (async function* () {
+        throw new Error('Stream unavailable in polling fixture');
+      })();
+    }
     getSubtitleJob(...args: unknown[]) { return apiMock.getSubtitleJob(...args); }
     cancelSubtitleJob(...args: unknown[]) { return apiMock.cancelSubtitleJob(...args); }
     deleteSavedGeneration(...args: unknown[]) { return apiMock.deleteSavedGeneration(...args); }
@@ -334,6 +354,7 @@ beforeEach(() => {
   browserMock.reset();
   apiMock.enrichLearningToken.mockReset();
   apiMock.createSubtitleJob.mockReset();
+  apiMock.streamSubtitleJob.mockReset().mockImplementation(() => undefined);
   apiMock.getSubtitleJob.mockReset();
   apiMock.getLyricsCorrectionStatus.mockReset().mockResolvedValue({ status: 'completed' });
   apiMock.startLyricsCorrection.mockReset();
@@ -345,6 +366,7 @@ beforeEach(() => {
   apiMock.disconnectCodex.mockReset();
   apiMock.updateInstanceSettings.mockReset();
   apiMock.syncLocalModels.mockReset();
+  apiMock.getInstanceSettings.mockReset().mockImplementation(async () => defaultInstanceSettings());
 });
 
 afterEach(() => {
@@ -385,9 +407,9 @@ describe('background entrypoint review regressions', () => {
     browserMock.tabs.set(1, { id: 1, windowId: 1, active: true, url: `https://www.youtube.com/watch?v=${VIDEO_A}` });
     const providers = await apiMock.getInstanceSettings();
     providers.providers.openai!.configured = false;
+    apiMock.getInstanceSettings.mockResolvedValue(providers);
     const listener = await loadBackground();
     await dispatch(listener, { type: 'panel.updateSettings', patch: { aiProvider: 'codex', codexModel: 'test-model', codexFastMode: true } }, {});
-    apiMock.getInstanceSettings.mockResolvedValueOnce(providers);
     apiMock.createSubtitleJob.mockResolvedValue({ ...job(VIDEO_A, 'codex-job'), status: 'completed', track: track(VIDEO_A, 'codex-job') });
     await dispatch(listener, generationRequest(), {});
     await waitFor(() => apiMock.createSubtitleJob.mock.calls.length === 1);
@@ -409,15 +431,15 @@ describe('background entrypoint review regressions', () => {
   it.each(['disconnected', 'unavailable', 'missing-model', 'unsupported-fast', 'missing-transcription'])('blocks Codex generation when %s', async failure => {
     seedBaseState();
     browserMock.tabs.set(1, { id: 1, windowId: 1, active: true, url: `https://www.youtube.com/watch?v=${VIDEO_A}` });
+    if (failure === 'missing-transcription') {
+      const providers = await apiMock.getInstanceSettings();
+      providers.providers.elevenlabs!.configured = false;
+      apiMock.getInstanceSettings.mockResolvedValue(providers);
+    }
     const listener = await loadBackground();
     await dispatch(listener, { type: 'panel.updateSettings', patch: { aiProvider: 'codex', codexModel: 'test-model', codexFastMode: true } }, {});
     apiMock.getCodexAccount.mockResolvedValue({ available: failure !== 'unavailable', connected: failure !== 'disconnected', login: null,
       models: failure === 'missing-model' ? [] : [{ id: 'test-model', name: 'Test model', supportsFastMode: failure !== 'unsupported-fast' }] });
-    if (failure === 'missing-transcription') {
-      const providers = await apiMock.getInstanceSettings();
-      providers.providers.elevenlabs!.configured = false;
-      apiMock.getInstanceSettings.mockResolvedValueOnce(providers);
-    }
     expect(await dispatch(listener, generationRequest(), {})).toMatchObject({ ok: false });
     expect(apiMock.createSubtitleJob).not.toHaveBeenCalled();
   });
@@ -1654,7 +1676,7 @@ describe('undoable deletes', () => {
 });
 
 describe('speculative prefetch debounce', () => {
-  it('debounces watch-page prefetch by 1.5s and cancels superseded or closed tabs', async () => {
+  it('debounces watch-page prefetch by 600ms and cancels superseded or closed tabs', async () => {
     vi.useFakeTimers();
     seedBaseState();
     browserMock.tabs.set(1, { id: 1, windowId: 1, active: true, url: `https://www.youtube.com/watch?v=${VIDEO_A}` });
@@ -1663,19 +1685,19 @@ describe('speculative prefetch debounce', () => {
     await dispatch(listener, { type: 'content.getState', revalidateSavedGeneration: false }, sender(1));
     expect(apiMock.prefetchSubtitleAudio).not.toHaveBeenCalled();
 
-    // Advance 1s (below 1.5s debounce), then rapidly skip to VIDEO_B on the same tab.
-    await vi.advanceTimersByTimeAsync(1000);
+    // Advance 400ms (below 600ms debounce), then rapidly skip to VIDEO_B on the same tab.
+    await vi.advanceTimersByTimeAsync(400);
     expect(apiMock.prefetchSubtitleAudio).not.toHaveBeenCalled();
 
     browserMock.tabs.set(1, { id: 1, windowId: 1, active: true, url: `https://www.youtube.com/watch?v=${VIDEO_B}` });
     await dispatch(listener, { type: 'content.getState', revalidateSavedGeneration: false }, sender(1));
 
-    // Another 1s passes (2s since VIDEO_A, 1s since VIDEO_B): VIDEO_A was cancelled, VIDEO_B still pending.
-    await vi.advanceTimersByTimeAsync(1000);
+    // Another 400ms passes (800ms since VIDEO_A, 400ms since VIDEO_B): VIDEO_A was cancelled, VIDEO_B still pending.
+    await vi.advanceTimersByTimeAsync(400);
     expect(apiMock.prefetchSubtitleAudio).not.toHaveBeenCalled();
 
-    // Another 500ms passes (1.5s since VIDEO_B): only VIDEO_B is prefetched.
-    await vi.advanceTimersByTimeAsync(500);
+    // Another 200ms passes (600ms since VIDEO_B): only VIDEO_B is prefetched.
+    await vi.advanceTimersByTimeAsync(200);
     expect(apiMock.prefetchSubtitleAudio).toHaveBeenCalledTimes(1);
     expect(apiMock.prefetchSubtitleAudio).toHaveBeenCalledWith(
       expect.any(String),
@@ -1683,7 +1705,7 @@ describe('speculative prefetch debounce', () => {
       `https://www.youtube.com/watch?v=${VIDEO_B}`,
     );
 
-    // Closing a tab before the 1.5s debounce cancels its pending prefetch.
+    // Closing a tab before the 600ms debounce cancels its pending prefetch.
     apiMock.prefetchSubtitleAudio.mockClear();
     browserMock.tabs.set(2, { id: 2, windowId: 1, active: false, url: `https://www.youtube.com/watch?v=${VIDEO_A}` });
     await dispatch(listener, { type: 'content.getState', revalidateSavedGeneration: false }, sender(2));
@@ -1691,7 +1713,7 @@ describe('speculative prefetch debounce', () => {
     for (const onRemoved of browserMock.removedListeners) {
       onRemoved(2);
     }
-    await vi.advanceTimersByTimeAsync(2000);
+    await vi.advanceTimersByTimeAsync(1000);
     expect(apiMock.prefetchSubtitleAudio).not.toHaveBeenCalled();
   });
 
@@ -1912,5 +1934,154 @@ describe('speculative prefetch debounce', () => {
     expect(apiMock.createSubtitleJob.mock.calls[0]?.[1]).toMatchObject({
       initialAiProvider: 'openai_compatible',
     });
+  });
+
+  it('re-triggers audio prefetch for non-Cohere transcription providers when transcriptionProvider changes', async () => {
+    vi.useFakeTimers();
+    seedBaseState();
+    browserMock.tabs.set(1, { id: 1, windowId: 1, active: true, url: `https://www.youtube.com/watch?v=${VIDEO_A}` });
+    const baseSettings = await apiMock.getInstanceSettings();
+    const cohereSettings = { ...baseSettings, transcriptionProvider: 'cohere_local' as const };
+    const geminiSettings = { ...baseSettings, transcriptionProvider: 'gemini_transcribe' as const };
+    apiMock.getInstanceSettings.mockResolvedValue(cohereSettings);
+
+    const listener = await loadBackground();
+    await dispatch(listener, { type: 'panel.getState', syncBackend: true, windowId: 1 }, {});
+    await dispatch(listener, { type: 'content.getState', revalidateSavedGeneration: false }, sender(1));
+    await vi.advanceTimersByTimeAsync(600);
+    expect(apiMock.prefetchSubtitleAudio).toHaveBeenCalledTimes(1);
+
+    apiMock.updateInstanceSettings.mockResolvedValueOnce(geminiSettings);
+    apiMock.getInstanceSettings.mockResolvedValue(geminiSettings);
+    apiMock.prefetchSubtitleAudio.mockResolvedValueOnce({
+      youtubeVideoId: VIDEO_A,
+      status: 'ready',
+      audioReady: true,
+      chunk0Ready: false,
+    });
+
+    await dispatch(listener, {
+      type: 'panel.saveInstanceSettings',
+      patch: { transcriptionProvider: 'gemini_transcribe' },
+      windowId: 1,
+    }, {});
+
+    await vi.advanceTimersByTimeAsync(600);
+    expect(apiMock.prefetchSubtitleAudio).toHaveBeenCalledTimes(2);
+  });
+
+  it('uses cached instanceSettings immediately without blocking POST /v1/subtitle-jobs and refreshes in background', async () => {
+    seedBaseState();
+    browserMock.tabs.set(1, { id: 1, windowId: 1, active: true, url: `https://www.youtube.com/watch?v=${VIDEO_A}` });
+    const baseSettings = await apiMock.getInstanceSettings();
+    apiMock.getInstanceSettings.mockResolvedValue(baseSettings);
+
+    const listener = await loadBackground();
+    // Warm cachedInstanceSettings via panel open.
+    await dispatch(listener, { type: 'panel.getState', syncBackend: true, windowId: 1 }, {});
+
+    // Block subsequent getInstanceSettings on an unresolved deferred promise.
+    const slowSettingsRefresh = deferred<typeof baseSettings>();
+    apiMock.getInstanceSettings.mockReturnValueOnce(slowSettingsRefresh.promise);
+    apiMock.createSubtitleJob.mockResolvedValue({
+      ...job(VIDEO_A, 'fast-job'),
+      status: 'completed',
+      track: track(VIDEO_A, 'fast-job'),
+    });
+
+    await dispatch(listener, generationRequest(), {});
+    // createSubtitleJob fires immediately without waiting for slowSettingsRefresh!
+    await waitFor(() => apiMock.createSubtitleJob.mock.calls.length === 1);
+
+    const refreshedSettings = { ...baseSettings, retentionDays: 14 };
+    slowSettingsRefresh.resolve(refreshedSettings);
+    await flushMicrotasks();
+
+    const panelAfterRefresh = await dispatch(listener, { type: 'panel.getState', syncBackend: false, windowId: 1 }, {});
+    expect(panelAfterRefresh.instanceSettings.retentionDays).toBe(14);
+  });
+
+  it('immediately publishes partialTrack from 202 createSubtitleJob before SSE stream.next() resolves', async () => {
+    seedBaseState();
+    browserMock.tabs.set(1, { id: 1, windowId: 1, active: true, url: `https://www.youtube.com/watch?v=${VIDEO_A}` });
+    const listener = await loadBackground();
+
+    const portMessages: any[] = [];
+    for (const connect of browserMock.connectListeners) {
+      connect({
+        name: 'panel',
+        postMessage: (msg: unknown) => portMessages.push(msg),
+        onDisconnect: { addListener: vi.fn() },
+      });
+    }
+
+    const previewPartialTrack = {
+      jobId: 'speed0-job',
+      youtubeVideoId: VIDEO_A,
+      revision: 1,
+      readyThroughMs: 0,
+      cues: [
+        {
+          cueId: 'preview-cue-0',
+          index: 0,
+          startMs: 0,
+          endMs: 2500,
+          sourceText: 'instant preview cue',
+          translatedText: 'aperçu instantané',
+        },
+      ],
+    };
+
+    const nextStreamEvent = deferred<any>();
+    apiMock.streamSubtitleJob.mockImplementation(() => (async function* () {
+      yield await nextStreamEvent.promise;
+    })());
+
+    apiMock.createSubtitleJob.mockResolvedValue({
+      ...job(VIDEO_A, 'speed0-job', 'running'),
+      stage: 'acquiring-audio',
+      progressPercent: 10,
+      partialTrack: previewPartialTrack,
+    });
+
+    await dispatch(listener, generationRequest(), {});
+
+    await waitFor(() =>
+      browserMock.sentTabMessages.some(
+        (entry: any) =>
+          entry.tabId === 1
+          && entry.message?.type === 'background.subtitleStateChanged'
+          && entry.message?.subtitleState?.type === 'loading'
+          && entry.message?.subtitleState?.partialTrack?.cues?.[0]?.cueId === 'preview-cue-0',
+      ),
+    );
+
+    expect(apiMock.getSubtitleJob).not.toHaveBeenCalled();
+    expect(
+      portMessages.some(
+        (msg) =>
+          msg?.type === 'background.subtitleStateChanged'
+          && msg?.subtitleState?.type === 'loading'
+          && msg?.subtitleState?.partialTrack?.cues?.[0]?.cueId === 'preview-cue-0',
+      ),
+    ).toBe(true);
+
+    // Now deliver final completion over the open SSE stream.
+    nextStreamEvent.resolve({
+      ...job(VIDEO_A, 'speed0-job'),
+      status: 'completed',
+      stage: 'finalizing',
+      progressPercent: 100,
+      track: track(VIDEO_A, 'speed0-job'),
+    });
+
+    await waitFor(() =>
+      browserMock.sentTabMessages.some(
+        (entry: any) =>
+          entry.tabId === 1
+          && entry.message?.type === 'background.subtitleStateChanged'
+          && entry.message?.subtitleState?.type === 'ready',
+      ),
+    );
   });
 });

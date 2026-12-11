@@ -74,14 +74,13 @@ export default defineContentScript({
               .filter(
                 (track): track is PlayerCaptionTrack & { languageCode: string; baseUrl: string } =>
                   Boolean(track)
-                  && track.kind !== 'asr'
                   && typeof track.languageCode === 'string'
                   && track.languageCode !== ''
                   && typeof track.baseUrl === 'string'
                   && track.baseUrl.startsWith('https://www.youtube.com/api/timedtext'),
               )
               .map((track) => ({
-                kind: track.kind,
+                ...(typeof track.kind === 'string' ? { kind: track.kind } : {}),
                 languageCode: track.languageCode,
                 baseUrl: track.baseUrl,
                 ...(typeof track.vssId === 'string' ? { vssId: track.vssId } : {}),

@@ -95,9 +95,32 @@ export async function generateSubtitlesFromPanel(youtubeVideoId: string, tabId: 
             if (!await isCurrentSession(session.sessionId)) {
                 throw new Error('The local state changed. Try again.');
             }
+            const installId = await getOrCreateInstallId();
+            const resolveInstanceSettings = async (): Promise<import('../contracts').InstanceSettings> => {
+                if (runtime.cachedInstanceSettings && !runtime.instanceSettingsError) {
+                    const refreshResetVersion = runtime.localStateResetVersion;
+                    const refreshSyncVersion = runtime.localModelSyncVersion;
+                    void runtime.subtitleApi.getInstanceSettings(installId)
+                        .then((refreshed) => {
+                        if (refreshResetVersion === runtime.localStateResetVersion
+                            && refreshSyncVersion === runtime.localModelSyncVersion) {
+                            runtime.cachedInstanceSettings = refreshed;
+                            runtime.instanceSettingsError = undefined;
+                        }
+                    })
+                        .catch(() => { });
+                    return runtime.cachedInstanceSettings;
+                }
+                const fetched = await runtime.subtitleApi.getInstanceSettings(installId);
+                if (generationResetVersion === runtime.localStateResetVersion) {
+                    runtime.cachedInstanceSettings = fetched;
+                    runtime.instanceSettingsError = undefined;
+                }
+                return fetched;
+            };
             const [settings, instanceSettings, pageSnapshot] = await Promise.all([
                 getExtensionSettings(),
-                runtime.subtitleApi.getInstanceSettings(await getOrCreateInstallId()),
+                resolveInstanceSettings(),
                 getPageSnapshotFromTab(activeTabId),
             ]);
             const providers = instanceSettings.providers;
@@ -331,7 +354,7 @@ export async function generateSubtitlesForTab(tabId: number, pageStatus: Support
 export // Chunked transcription may publish a stable draft before analysis starts.
 async function waitForCompletedSubtitleJob(tabId: number, pageStatus: SupportedYoutubePageInfo, installId: string, session: InstanceContext, initialJob: JobResponse, operation: symbol): Promise<JobResponse | null> {
     let job = initialJob;
-    let stream = runtime.subtitleApi.streamSubtitleJob(installId, job.jobId);
+    let stream: AsyncGenerator<JobResponse> | undefined;
     let streaming = true;
     let streamEventsInWindow = 0;
     let failures = 0;
@@ -411,6 +434,7 @@ async function waitForCompletedSubtitleJob(tabId: number, pageStatus: SupportedY
                 let pushed: JobResponse | undefined;
                 if (streaming) {
                     try {
+                        stream ??= runtime.subtitleApi.streamSubtitleJob(installId, job.jobId);
                         const next = await stream.next();
                         if (runtime.tabOperations.get(tabId) !== operation || isGenerationCancellationClaim(tabId, job.jobId, operation))
                             return null;
@@ -474,7 +498,7 @@ async function waitForCompletedSubtitleJob(tabId: number, pageStatus: SupportedY
         return null;
     }
     finally {
-        await stream.return(undefined);
+        await stream?.return(undefined);
     }
 }
 

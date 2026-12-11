@@ -11,8 +11,10 @@ import {
   DEFAULT_SUBTITLE_STATE,
   isRuntimeMessage,
   type PartialSubtitleTrack,
+  type PrefetchedCaptionsSnapshot,
   type SubtitleState,
 } from '../utils/messages';
+import { languageTag } from '../utils/languages';
 import { OverlayShell } from '../utils/overlay';
 import { cueForNavigation, cueForPlaybackTime, cueStartPlaybackSeconds } from '../utils/cue-navigation';
 import { CueHoldController } from '../utils/cue-hold';
@@ -29,6 +31,7 @@ const ROUTE_REHYDRATE_DELAY_MS = 150;
 const VIDEO_BIND_RETRY_LIMIT = 10;
 const VIDEO_BIND_RETRY_DELAY_MS = 300;
 const STUDY_HOVER_RELEASE_DELAY_MS = 150;
+const MAX_PREFETCHED_WEBVTT_BYTES = 524288;
 
 export default defineContentScript({
   matches: ['*://*.youtube.com/*'],
@@ -60,6 +63,13 @@ export default defineContentScript({
     let stateEpoch = 0;
     let hydrationRequest = 0;
     let lastBroadcastCue: string | null = null;
+    let cachedCaptionsEntry: {
+      videoId: string;
+      key: string;
+      promise: Promise<PrefetchedCaptionsSnapshot | undefined>;
+      settled: boolean;
+      value: PrefetchedCaptionsSnapshot | undefined;
+    } | null = null;
     const cueHold = new CueHoldController({
       holdMs: 1800,
       view: window,
@@ -88,6 +98,10 @@ export default defineContentScript({
     // until a manual refresh, because the background only pushes state on
     // panel activity — re-pull once the navigation settles.
     const handleYoutubeRouteChange = (): void => {
+      const nextPage = parseYoutubePage(window.location.href);
+      if (!nextPage.supported || (cachedCaptionsEntry && cachedCaptionsEntry.videoId !== nextPage.videoId)) {
+        cachedCaptionsEntry = null;
+      }
       clearSubtitles();
 
       if (routeHydrateTimer !== undefined) {
@@ -150,6 +164,7 @@ export default defineContentScript({
     ctx.onInvalidated(() => {
       disposed = true;
       stateEpoch += 1;
+      cachedCaptionsEntry = null;
       if (routeHydrateTimer !== undefined) {
         window.clearTimeout(routeHydrateTimer);
         routeHydrateTimer = undefined;
@@ -199,6 +214,7 @@ export default defineContentScript({
         const page = parseYoutubePage(window.location.href);
 
         if (!page.supported) {
+          cachedCaptionsEntry = null;
           sendResponse({
             ok: true,
             videoDurationSeconds,
@@ -208,8 +224,19 @@ export default defineContentScript({
           return false;
         }
 
-        void findNonAsrPlayerCaptionTrack(page.videoId)
-          .then((captionTrack) => (captionTrack ? fetchCaptionTrackWebVtt(captionTrack) : undefined))
+        const cachedPrefetchedCaptions = getCachedPrefetchedCaptions(page.videoId, settings.sourceLanguage);
+        if (cachedPrefetchedCaptions !== undefined) {
+          sendResponse({
+            ok: true,
+            videoDurationSeconds,
+            ...(playheadSeconds !== undefined ? { playheadSeconds } : {}),
+            prefetchedCaptions: cachedPrefetchedCaptions,
+          });
+
+          return false;
+        }
+
+        void resolvePrefetchedCaptions(page.videoId, settings.sourceLanguage)
           .then((prefetchedCaptions) => {
             sendResponse({
               ok: true,
@@ -269,8 +296,18 @@ export default defineContentScript({
       settingsRevision += 1;
       const timingOffsetChanged =
         nextSettings.subtitleTimingOffsetSeconds !== settings.subtitleTimingOffsetSeconds;
+      const sourceLanguageChanged = nextSettings.sourceLanguage !== settings.sourceLanguage;
 
       settings = nextSettings;
+
+      if (sourceLanguageChanged) {
+        const currentPage = parseYoutubePage(window.location.href);
+        if (currentPage.supported) {
+          void resolvePrefetchedCaptions(currentPage.videoId, settings.sourceLanguage);
+        } else {
+          cachedCaptionsEntry = null;
+        }
+      }
 
       if (!settings.overlayVisible || !settings.pauseOnWordHover) {
         releaseStudyPause();
@@ -353,7 +390,14 @@ export default defineContentScript({
     }
 
     async function hydrateContentState(): Promise<void> {
-      if (!parseYoutubePage(window.location.href).supported) return;
+      const initialPage = parseYoutubePage(window.location.href);
+      if (!initialPage.supported) {
+        cachedCaptionsEntry = null;
+        return;
+      }
+      if (cachedCaptionsEntry && cachedCaptionsEntry.videoId !== initialPage.videoId) {
+        cachedCaptionsEntry = null;
+      }
       const request = ++hydrationRequest;
       const epoch = stateEpoch;
       const url = window.location.href;
@@ -372,6 +416,11 @@ export default defineContentScript({
 
         if (replySettings) {
           settings = replySettings;
+        }
+
+        const currentPage = parseYoutubePage(window.location.href);
+        if (currentPage.supported) {
+          void resolvePrefetchedCaptions(currentPage.videoId, settings.sourceLanguage);
         }
 
         if (state?.subtitleState) {
@@ -528,31 +577,40 @@ export default defineContentScript({
         && subtitleState.type === 'loading' && subtitleState.partialTrack
         && nextSubtitleState.type === 'loading' && nextSubtitleState.partialTrack
         && subtitleState.partialTrack.jobId === nextSubtitleState.partialTrack.jobId
-        && subtitleState.partialTrack.cues.length <= nextSubtitleState.partialTrack.cues.length
-        && subtitleState.partialTrack.cues.every((cue, index) => {
-          const next = nextSubtitleState.partialTrack!.cues[index];
-          return next !== undefined && cue.cueId === next.cueId && cue.startMs === next.startMs && cue.endMs === next.endMs
-            && cue.sourceText === next.sourceText;
-        })
         && activeVideo?.isConnected && activeVideo === findActiveYoutubeVideo(document)
         && subtitleStateMatchesCurrentPage(nextSubtitleState)
       ) {
-        if (subtitleState.partialTrack.cues.length === nextSubtitleState.partialTrack.cues.length) {
+        const sameCues = subtitleState.partialTrack.cues.length === nextSubtitleState.partialTrack.cues.length
+          && subtitleState.partialTrack.cues.every((cue, index) => {
+            const next = nextSubtitleState.partialTrack!.cues[index];
+            return next !== undefined && cue.cueId === next.cueId && cue.startMs === next.startMs && cue.endMs === next.endMs
+              && cue.sourceText === next.sourceText;
+          });
+        if (sameCues) {
           subtitleState = nextSubtitleState;
           boundPartialTrackKey = nextPartialKey;
-          activePartialCue = nextSubtitleState.partialTrack!.cues.find((cue) => cue.cueId === activePartialCue?.cueId) ?? null;
+          activePartialCue = nextSubtitleState.partialTrack.cues.find((cue) => cue.cueId === activePartialCue?.cueId) ?? null;
           updateOverlay();
 
           return;
         }
+        const previousSubtitleState = subtitleState;
+        const previousPartialKey = boundPartialTrackKey;
+        const previousPartialCue = activePartialCue;
+        subtitleState = nextSubtitleState;
+        boundPartialTrackKey = nextPartialKey;
         if (stopWebVttTrack?.appendCues?.(nextSubtitleState.partialTrack)) {
-          subtitleState = nextSubtitleState;
-          boundPartialTrackKey = nextPartialKey;
-          activePartialCue = nextSubtitleState.partialTrack!.cues.find((cue) => cue.cueId === activePartialCue?.cueId) ?? activePartialCue;
+          activePartialCue = nextSubtitleState.partialTrack.cues.find((cue) => cue.cueId === activePartialCue?.cueId)
+            ?? (previousPartialCue
+              ? nextSubtitleState.partialTrack.cues.find((cue) => cue.cueId === previousPartialCue.cueId) ?? null
+              : null);
           updateOverlay();
 
           return;
         }
+        subtitleState = previousSubtitleState;
+        boundPartialTrackKey = previousPartialKey;
+        activePartialCue = previousPartialCue;
       }
 
       // Metadata-only updates do not need a native timing-track replacement.
@@ -1094,9 +1152,60 @@ export default defineContentScript({
       return Math.floor(currentTime);
     }
 
-    async function findNonAsrPlayerCaptionTrack(
+    function getCachedPrefetchedCaptions(
       videoId: string,
-    ): Promise<{ languageCode: string; baseUrl: string } | undefined> {
+      sourceLanguage: ExtensionSettings['sourceLanguage'],
+    ): PrefetchedCaptionsSnapshot | undefined {
+      const key = `${videoId}:${sourceLanguage}`;
+      if (cachedCaptionsEntry && cachedCaptionsEntry.key === key && cachedCaptionsEntry.settled) {
+        return cachedCaptionsEntry.value;
+      }
+
+      return undefined;
+    }
+
+    function resolvePrefetchedCaptions(
+      videoId: string,
+      sourceLanguage: ExtensionSettings['sourceLanguage'],
+    ): Promise<PrefetchedCaptionsSnapshot | undefined> {
+      const key = `${videoId}:${sourceLanguage}`;
+      if (cachedCaptionsEntry && cachedCaptionsEntry.key === key) {
+        return cachedCaptionsEntry.promise;
+      }
+
+      const entry: NonNullable<typeof cachedCaptionsEntry> = {
+        videoId,
+        key,
+        promise: Promise.resolve(undefined),
+        settled: false,
+        value: undefined,
+      };
+
+      entry.promise = findPlayerCaptionTrack(videoId, sourceLanguage)
+        .then((captionTrack) => (captionTrack ? fetchCaptionTrackWebVtt(captionTrack) : undefined))
+        .catch(() => undefined)
+        .then((result) => {
+          if (!disposed && cachedCaptionsEntry === entry) {
+            if (result !== undefined) {
+              entry.settled = true;
+              entry.value = result;
+            } else {
+              cachedCaptionsEntry = null;
+            }
+          }
+
+          return result;
+        });
+
+      cachedCaptionsEntry = entry;
+
+      return entry.promise;
+    }
+
+    async function findPlayerCaptionTrack(
+      videoId: string,
+      requestedSource: ExtensionSettings['sourceLanguage'],
+    ): Promise<{ kind?: string; languageCode: string; baseUrl: string } | undefined> {
       try {
         const bridgeResult = await requestMainWorldPlayerCaptions(videoId);
         let tracks = bridgeResult?.tracks;
@@ -1124,7 +1233,6 @@ export default defineContentScript({
               tracks = rawTracks.filter(
                 (track): track is { kind?: string; languageCode: string; baseUrl: string; vssId?: string } =>
                   Boolean(track)
-                  && track.kind !== 'asr'
                   && typeof track.languageCode === 'string'
                   && track.languageCode !== ''
                   && typeof track.baseUrl === 'string'
@@ -1138,17 +1246,27 @@ export default defineContentScript({
           return undefined;
         }
 
-        const requestedSource = settings.sourceLanguage;
+        let expectedLanguage: string | undefined;
         if (requestedSource !== 'auto') {
-          const expectedTag = languageTag(requestedSource).toLowerCase();
-          return tracks.find((track) => captionLanguageMatches(track.languageCode, expectedTag));
+          expectedLanguage = languageTag(requestedSource).toLowerCase();
+        } else if (defaultAudioLanguage) {
+          expectedLanguage = defaultAudioLanguage;
+        } else {
+          const asrTracks = tracks.filter((track) => track.kind === 'asr');
+          if (asrTracks.length === 1) {
+            expectedLanguage = asrTracks[0]?.languageCode;
+          }
         }
 
-        if (defaultAudioLanguage) {
-          return tracks.find((track) => captionLanguageMatches(track.languageCode, defaultAudioLanguage!));
+        if (!expectedLanguage) {
+          return undefined;
         }
 
-        return undefined;
+        const matchingTracks = tracks.filter((track) => captionLanguageMatches(track.languageCode, expectedLanguage));
+
+        // Non-ASR manual creator tracks ALWAYS take priority over auto-generated ASR tracks.
+        return matchingTracks.find((track) => track.kind !== 'asr')
+          ?? matchingTracks.find((track) => track.kind === 'asr');
       } catch {
         // Ignore unavailable player metadata.
       }
@@ -1203,8 +1321,10 @@ export default defineContentScript({
               (item): item is { kind?: string; languageCode: string; baseUrl: string; vssId?: string } =>
                 Boolean(item)
                 && typeof item === 'object'
+                && (!('kind' in item) || (item as { kind?: unknown }).kind === undefined || typeof (item as { kind?: unknown }).kind === 'string')
                 && typeof (item as { languageCode?: unknown }).languageCode === 'string'
-                && typeof (item as { baseUrl?: unknown }).baseUrl === 'string',
+                && typeof (item as { baseUrl?: unknown }).baseUrl === 'string'
+                && (item as { baseUrl: string }).baseUrl.startsWith('https://www.youtube.com/api/timedtext'),
             )
             : [];
           finish({
@@ -1227,11 +1347,11 @@ export default defineContentScript({
       });
     }
 
-    async function fetchCaptionTrackWebVtt(track: { languageCode: string; baseUrl: string }): Promise<{
-      language: string;
-      webVtt: string;
-      isAutoGenerated: false;
-    } | undefined> {
+    async function fetchCaptionTrackWebVtt(track: {
+      kind?: string;
+      languageCode: string;
+      baseUrl: string;
+    }): Promise<PrefetchedCaptionsSnapshot | undefined> {
       const controller = new AbortController();
       const timeoutId = globalThis.setTimeout(() => controller.abort(), 1200);
 
@@ -1244,14 +1364,18 @@ export default defineContentScript({
         }
 
         const webVtt = await response.text();
-        if (!webVtt.trimStart().startsWith('WEBVTT') || webVtt.length > 524288) {
+        if (
+          !webVtt.trimStart().startsWith('WEBVTT')
+          || webVtt.length > MAX_PREFETCHED_WEBVTT_BYTES
+          || new TextEncoder().encode(webVtt).byteLength > MAX_PREFETCHED_WEBVTT_BYTES
+        ) {
           return undefined;
         }
 
         return {
           language: track.languageCode,
           webVtt,
-          isAutoGenerated: false,
+          isAutoGenerated: track.kind === 'asr',
         };
       } catch {
         return undefined;

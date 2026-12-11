@@ -147,15 +147,13 @@ export async function handleRuntimeMessage(message: BackgroundRequest, sender: B
             if (transcriptionChanged) {
                 clearAllPrefetchTracking();
                 runtime.videoAudioCacheStates.clear();
-                if (isCohereTranscriptionProvider(runtime.cachedInstanceSettings.transcriptionProvider)) {
-                    if (fallbackResult.settings.speculativePrefetchEnabled) {
-                        const activeTab = await getActiveTab(message.windowId);
-                        const page = parseYoutubePage(activeTab?.url ?? '');
-                        if (activeTab?.id !== undefined && page.supported) {
-                            const currentState = runtime.tabSubtitleStates.get(activeTab.id);
-                            if (!currentState || currentState.type === 'no-track') {
-                                triggerPrefetchIfEligible(installId, page, activeTab.id, true);
-                            }
+                if (runtime.cachedInstanceSettings.transcriptionProvider && fallbackResult.settings.speculativePrefetchEnabled) {
+                    const activeTab = await getActiveTab(message.windowId);
+                    const page = parseYoutubePage(activeTab?.url ?? '');
+                    if (activeTab?.id !== undefined && page.supported) {
+                        const currentState = runtime.tabSubtitleStates.get(activeTab.id);
+                        if (!currentState || currentState.type === 'no-track') {
+                            triggerPrefetchIfEligible(installId, page, activeTab.id, true);
                         }
                     }
                 }
